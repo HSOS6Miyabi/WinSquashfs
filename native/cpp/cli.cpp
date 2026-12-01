@@ -155,12 +155,13 @@ int cli(std::vector<std::u16string> args) {
     if(args.size()==1&&(args[0]==u"--version"||args[0]==u"version")) {std::cout<<ARCHIVEFS_VERSION<<'\n';return 0;}
     if(args.empty()) throw UsageError("invalid command arguments");
     const auto command=args[0];
-    if(password&&command!=u"info"&&command!=u"list"&&command!=u"search"&&command!=u"read"&&command!=u"readlink"&&command!=u"verify"&&command!=u"unpack"&&command!=u"password-save")
+    if(password&&command!=u"info"&&command!=u"list"&&command!=u"search"&&command!=u"read"&&command!=u"readlink"&&command!=u"verify"&&command!=u"unpack"&&command!=u"password-save"&&command!=u"password-session")
         throw UsageError("Password option is only supported for archive reads and password-save");
 #ifdef _WIN32
-    if(command==u"password-save"&&args.size()==2&&password){
+    if((command==u"password-save"||command==u"password-session")&&args.size()==2&&password){
         ArchiveTree tree(open_archive(std::filesystem::path(args[1]),modules,password));
-        (void)tree.verify();save_archive_password(std::filesystem::path(args[1]),*password);return 0;
+        if(!tree.check_password())throw UsageError("Archive contains no encrypted members");
+        save_archive_password(std::filesystem::path(args[1]),*password,command==u"password-save");return 0;
     }
     if(command==u"password-forget"&&args.size()==2){forget_archive_password(std::filesystem::path(args[1]));return 0;}
 #endif

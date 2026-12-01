@@ -38,6 +38,18 @@ std::string error_text(struct archive* a) {
     const auto* message=archive_error_string(a);
     return message?message:"archive decoder failed";
 }
+[[noreturn]] void decoder_error(struct archive* a,const RandomAccessSource& source){
+    auto message=error_text(a);
+    auto folded=message;
+    for(auto& c:folded)if(c>='A'&&c<='Z')c=static_cast<char>(c-'A'+'a');
+    if(folded.find("passphrase required")!=folded.npos||
+       folded.find("incorrect passphrase")!=folded.npos||
+       folded.find("wrong password")!=folded.npos||
+       folded.find("password required")!=folded.npos||
+       (folded.find("encrypt")!=folded.npos&&folded.find("header")!=folded.npos&&folded.find("not supported")!=folded.npos))
+        throw ArchivePasswordError(source.archive_password()!=nullptr);
+    throw std::runtime_error(std::move(message));
+}
 class Cursor {
 public:
     explicit Cursor(std::shared_ptr<const RandomAccessSource> source,ArchiveFormat hint)
@@ -73,7 +85,7 @@ public:
                           archive_read_support_format_cab,archive_read_support_format_iso9660,
                           archive_read_support_format_ar,archive_read_support_format_lha,
                           archive_read_support_format_raw,archive_read_support_format_empty})
-            if(support(a)!=ARCHIVE_OK)throw std::runtime_error(error_text(a));
+            if(support(a)!=ARCHIVE_OK)decoder_error(a,*source_);
         break;
         }
         if(auto password=source_->archive_password())check(archive_read_add_passphrase(a,password));
@@ -86,7 +98,7 @@ public:
         if(failure_)std::rethrow_exception(failure_);
         if(rc<ARCHIVE_OK){
             if(hint==ArchiveFormat::unknown&&format_of(a)==ArchiveFormat::unknown)throw UnknownArchiveFormat();
-            throw std::runtime_error(error_text(a));
+            decoder_error(a,*source_);
         }
         finish();
     }
@@ -105,7 +117,7 @@ public:
         if(rc<ARCHIVE_WARN||!e){
             if(ordinal==0&&hint==ArchiveFormat::unknown&&format_of(handle())==ArchiveFormat::unknown)
                 throw UnknownArchiveFormat();
-            throw std::runtime_error(error_text(handle()));
+            decoder_error(handle(),*source_);
         }
         ++ordinal;offset=0;block_=nullptr;block_start_=block_end_=0;eof_=false;
         return e;
@@ -113,9 +125,10 @@ public:
     void skip_entry(){block_=nullptr;check(archive_read_data_skip(handle()));}
     // Use data blocks rather than materializing holes in a sparse file.
     // The returned buffer remains valid until the next libarchive call.
-    std::uint64_t scan_size(){
+    std::uint64_t scan_size(std::stop_token stop={}){
         std::uint64_t size=0;
         while(next_block()){
+            if(stop.stop_requested())throw std::runtime_error("operation cancelled");
             if(block_start_!=size)throw std::runtime_error("non-contiguous compressed stream");
             size=block_end_;
         }
@@ -150,7 +163,7 @@ private:
             auto rc=archive_read_data_block(handle(),&data,&count,&position);
             if(failure_)std::rethrow_exception(failure_);
             if(rc==ARCHIVE_EOF){eof_=true;block_=nullptr;return false;}
-            if(rc!=ARCHIVE_OK)throw std::runtime_error(error_text(handle()));
+            if(rc!=ARCHIVE_OK)decoder_error(handle(),*source_);
             if(position<0||static_cast<std::uint64_t>(position)<block_end_||
                count>static_cast<std::uint64_t>(INT64_MAX)-static_cast<std::uint64_t>(position))
                 throw std::runtime_error("invalid archive data block range");
@@ -163,7 +176,7 @@ private:
     }
     void check(int rc){
         if(failure_)std::rethrow_exception(failure_);
-        if(rc<ARCHIVE_OK)throw std::runtime_error(error_text(handle()));
+        if(rc<ARCHIVE_OK)decoder_error(handle(),*source_);
     }
     static la_ssize_t read_source(struct archive* a,void* opaque,const void** buffer)noexcept{
         auto& self=*static_cast<Cursor*>(opaque);
@@ -381,7 +394,7 @@ public:
         const auto& node=at(id);
         if(node.info.kind!=FileKind::regular||offset>node.info.size||output.size()>node.info.size-offset)
             throw std::out_of_range("archive entry read outside file");
-        if(node.encrypted&&!source_->archive_password())throw std::runtime_error("Encrypted archive entry requires a password");
+        if(node.encrypted&&!source_->archive_password())throw ArchivePasswordError(false);
         if(output.empty())return;
         if(node.direct){
             if(node.sparse)read_sparse(node,offset,output);
@@ -423,6 +436,25 @@ public:
             cursor->read_at(offset,output,node.info.size,node.holes);
             cursor->finish();release();
         }catch(...){cursor.reset();release();throw;}
+    }
+    bool check_password(std::stop_token stop={})const override{
+        const Node* candidate=nullptr;
+        bool encrypted=false;
+        for(const auto& node:nodes_)if(node.encrypted){
+            encrypted=true;
+            if(node.info.kind==FileKind::regular&&(!candidate||node.info.size<candidate->info.size))candidate=&node;
+        }
+        if(!encrypted)return false;
+        if(!source_->archive_password())throw ArchivePasswordError(false);
+        if(!candidate)throw std::runtime_error("No readable encrypted member to validate");
+        Cursor cursor(source_,info_.format);cursor.begin();
+        while(cursor.ordinal<candidate->ordinal){
+            if(stop.stop_requested())throw std::runtime_error("operation cancelled");
+            if(cursor.ordinal)cursor.skip_entry();
+            if(!cursor.next(info_.format))throw std::runtime_error("Encrypted archive member disappeared");
+        }
+        if(cursor.scan_size(stop)!=candidate->info.size)throw std::runtime_error("Encrypted member size mismatch");
+        cursor.finish();return true;
     }
     void validate_source()const override{source_->validate();}
     void validate_path()const override{source_->validate_path();}

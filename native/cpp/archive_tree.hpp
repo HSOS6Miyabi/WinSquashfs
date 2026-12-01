@@ -33,6 +33,7 @@ public:
     explicit ArchiveTree(std::shared_ptr<ArchiveReader> reader);
     NodePtr root() const { return root_; }
     ArchiveInfo info() const { return reader_->info(); }
+    bool check_password(std::stop_token stop={})const {return reader_->check_password(stop);}
     void validate_path() const { reader_->validate_path(); }
     bool source_changed() const noexcept { return reader_->source_changed(); }
     std::vector<NodePtr> children(const NodePtr& directory) const;

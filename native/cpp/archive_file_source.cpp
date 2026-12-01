@@ -414,12 +414,12 @@ std::shared_ptr<RandomAccessSource> with_saved_archive_password(const fs::path& 
     auto saved=load_password(target);
     return std::make_shared<PasswordSource>(std::move(source),std::move(saved),std::move(target));
 }
-void save_archive_password(const fs::path& path,const ArchivePassword& password){
+void save_archive_password(const fs::path& path,const ArchivePassword& password,bool remember){
     auto target=credential_target(path);
     CREDENTIALW credential{};credential.Type=CRED_TYPE_GENERIC;credential.TargetName=target.data();
     credential.CredentialBlobSize=static_cast<DWORD>(password.value().size());
     credential.CredentialBlob=reinterpret_cast<LPBYTE>(const_cast<char*>(password.value().data()));
-    credential.Persist=CRED_PERSIST_LOCAL_MACHINE;
+    credential.Persist=remember?CRED_PERSIST_LOCAL_MACHINE:CRED_PERSIST_SESSION;
     if(!CredWriteW(&credential,0))throw std::system_error(static_cast<int>(GetLastError()),std::system_category(),"Save archive credential");
 }
 void forget_archive_password(const fs::path& path){

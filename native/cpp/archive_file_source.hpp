@@ -37,7 +37,7 @@ std::shared_ptr<RandomAccessSource> open_archive_file_source(const std::filesyst
     SourcePolicy policy=SourcePolicy::protected_handle,ArchivePasswordPtr password={});
 #ifdef _WIN32
 std::shared_ptr<RandomAccessSource> with_saved_archive_password(const std::filesystem::path& path,std::shared_ptr<RandomAccessSource> source);
-void save_archive_password(const std::filesystem::path& path,const ArchivePassword& password);
+void save_archive_password(const std::filesystem::path& path,const ArchivePassword& password,bool remember=true);
 void forget_archive_password(const std::filesystem::path& path);
 #endif
 }

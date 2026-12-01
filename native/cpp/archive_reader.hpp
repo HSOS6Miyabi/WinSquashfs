@@ -14,6 +14,14 @@
 
 namespace archivefs {
 
+class ArchivePasswordError final:public std::runtime_error {
+public:
+    explicit ArchivePasswordError(bool supplied):
+        std::runtime_error(supplied?"Incorrect password or damaged encrypted data":"Archive password required"),supplied_(supplied){}
+    bool supplied()const noexcept{return supplied_;}
+private:bool supplied_;
+};
+
 enum class ArchiveFormat { squashfs, dwarfs, erofs, unknown, zip, seven_zip, rar, tar, cpio, cab, iso9660, ar, lha, compressed_stream, udf };
 inline std::string_view archive_format_name(ArchiveFormat format) noexcept {
     switch(format){
@@ -64,6 +72,9 @@ public:
         read_exact(inode,0,std::as_writable_bytes(std::span(target)));
         return target;
     }
+    // Validate encrypted headers or one encrypted member. Full archive integrity
+    // checking remains a separate operation.
+    virtual bool check_password(std::stop_token = {}) const { return false; }
     virtual void validate_source() const = 0;
     virtual void validate_path() const { validate_source(); }
     virtual bool source_changed() const noexcept { return false; }
@@ -99,6 +110,11 @@ public:
         if (!backend_ || page_size_ == 0) throw std::invalid_argument("invalid archive reader configuration");
     }
     ArchiveInfo info() const { backend_->validate_source(); return backend_->info(); }
+    bool check_password(std::stop_token stop={})const {
+        cancelled(stop);backend_->validate_source();
+        const auto encrypted=backend_->check_password(stop);
+        backend_->validate_source();cancelled(stop);return encrypted;
+    }
     void validate_path() const { backend_->validate_path(); }
     bool source_changed() const noexcept { return backend_->source_changed(); }
     FileInfo stat(InodeId id) const { backend_->validate_source(); return backend_->stat(id); }

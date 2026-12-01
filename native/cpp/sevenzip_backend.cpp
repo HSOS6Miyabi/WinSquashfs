@@ -28,7 +28,7 @@ constexpr auto seq_in_id=iid(3,1),seq_out_id=iid(3,2),in_id=iid(3,3),size_id=iid
                password_id=iid(5,0x10),open_id=iid(6,0x10),volume_id=iid(6,0x30),
                extract_id=iid(6,0x20),archive_id=iid(6,0x60),progress_id=iid(0,5),memory_id=iid(6,9);
 enum : PROPID {prop_path=3,prop_name=4,prop_dir=6,prop_size=7,prop_attrib=9,prop_mtime=12,
-    prop_anti=21,prop_posix=53,prop_symlink=54,prop_altstream=63,prop_deleted=65,prop_error=71,prop_hardlink=90};
+    prop_encrypted=15,prop_anti=21,prop_posix=53,prop_symlink=54,prop_altstream=63,prop_deleted=65,prop_error=71,prop_hardlink=90};
 struct SequentialIn:IUnknown{virtual HRESULT STDMETHODCALLTYPE Read(void*,U32,U32*)noexcept=0;};
 struct SequentialOut:IUnknown{virtual HRESULT STDMETHODCALLTYPE Write(const void*,U32,U32*)noexcept=0;};
 struct InStream:SequentialIn{virtual HRESULT STDMETHODCALLTYPE Seek(I64,U32,U64*)noexcept=0;};
@@ -154,7 +154,8 @@ public:
     ULONG STDMETHODCALLTYPE Release()noexcept override{return refs_.release(this);}
     HRESULT STDMETHODCALLTYPE SetTotal(const U64*,const U64*)noexcept override{return S_OK;}
     HRESULT STDMETHODCALLTYPE SetCompleted(const U64*,const U64*)noexcept override{return S_OK;}
-    HRESULT STDMETHODCALLTYPE CryptoGetTextPassword(BSTR* out)noexcept override{return password_value(*source_,out);}
+    HRESULT STDMETHODCALLTYPE CryptoGetTextPassword(BSTR* out)noexcept override{requested_=true;return password_value(*source_,out);}
+    bool requested_password()const noexcept{return requested_.load();}
     HRESULT STDMETHODCALLTYPE RequestMemoryUse(U32,U32,U32,const wchar_t*,U64 required,U64* allowed,U32* answer)noexcept override{return memory_limit(required,allowed,answer);}
     HRESULT STDMETHODCALLTYPE GetProperty(PROPID id,PROPVARIANT* value)noexcept override{
         if(!value)return E_POINTER;*value={};
@@ -179,6 +180,7 @@ public:
     }
 private:
     RefCount refs_;std::shared_ptr<const RandomAccessSource> source_,current_;
+    std::atomic_bool requested_{false};
 };
 class RangeSink final:public SequentialOut {
 public:
@@ -203,8 +205,8 @@ private:
 };
 class ExtractCallback final:public ExtractCallbackApi,public Password,public MemoryCallback{
 public:
-    ExtractCallback(std::shared_ptr<const RandomAccessSource> source,U32 index,RangeSink* sink):
-        source_(std::move(source)),index_(index),sink_(sink){sink_->AddRef();}
+    ExtractCallback(std::shared_ptr<const RandomAccessSource> source,U32 index,RangeSink* sink,std::stop_token stop={}):
+        source_(std::move(source)),index_(index),sink_(sink),stop_(stop){sink_->AddRef();}
     ~ExtractCallback(){sink_->Release();}
     HRESULT STDMETHODCALLTYPE QueryInterface(REFIID id,void** out)noexcept override{
         if(!out)return E_POINTER;*out=nullptr;
@@ -215,8 +217,8 @@ public:
     }
     ULONG STDMETHODCALLTYPE AddRef()noexcept override{return refs_.add();}
     ULONG STDMETHODCALLTYPE Release()noexcept override{return refs_.release(this);}
-    HRESULT STDMETHODCALLTYPE SetTotal(U64)noexcept override{return S_OK;}
-    HRESULT STDMETHODCALLTYPE SetCompleted(const U64*)noexcept override{return S_OK;}
+    HRESULT STDMETHODCALLTYPE SetTotal(U64)noexcept override{return stop_.stop_requested()?E_ABORT:S_OK;}
+    HRESULT STDMETHODCALLTYPE SetCompleted(const U64*)noexcept override{return stop_.stop_requested()?E_ABORT:S_OK;}
     HRESULT STDMETHODCALLTYPE PrepareOperation(I32)noexcept override{return S_OK;}
     HRESULT STDMETHODCALLTYPE GetStream(U32 index,SequentialOut** out,I32 mode)noexcept override{
         if(!out)return E_POINTER;*out=nullptr;target_=index==index_&&mode==0;
@@ -224,14 +226,17 @@ public:
     }
     HRESULT STDMETHODCALLTYPE SetOperationResult(I32 result)noexcept override{
         if(result!=0)error_=true;
+        if(result==9)wrong_password_=true;
         if(target_)finished_=true;
         return S_OK;
     }
-    HRESULT STDMETHODCALLTYPE CryptoGetTextPassword(BSTR* out)noexcept override{return password_value(*source_,out);}
+    HRESULT STDMETHODCALLTYPE CryptoGetTextPassword(BSTR* out)noexcept override{requested_=true;return password_value(*source_,out);}
+    bool password_failure()const noexcept{return wrong_password_||(requested_.load()&&!source_->archive_password());}
     HRESULT STDMETHODCALLTYPE RequestMemoryUse(U32,U32,U32,const wchar_t*,U64 required,U64* allowed,U32* answer)noexcept override{return memory_limit(required,allowed,answer);}
     bool good()const noexcept{return finished_&&!error_&&sink_->complete();}
 private:
-    RefCount refs_;std::shared_ptr<const RandomAccessSource> source_;U32 index_;RangeSink* sink_;bool target_=false,finished_=false,error_=false;
+    RefCount refs_;std::shared_ptr<const RandomAccessSource> source_;U32 index_;RangeSink* sink_;std::stop_token stop_;bool target_=false,finished_=false,error_=false,wrong_password_=false;
+    std::atomic_bool requested_{false};
 };
 std::wstring env(const wchar_t* name){
     auto n=GetEnvironmentVariableW(name,nullptr,0);if(!n)return {};
@@ -269,7 +274,7 @@ private:HMODULE handle_=nullptr;
 };
 struct Node{
     FileInfo info{};std::map<std::string,InodeId,std::less<>> children;
-    std::optional<U32> item;std::string link;bool hard=false;
+    std::optional<U32> item;std::string link;bool hard=false,encrypted=false;
 };
 std::vector<std::string> path_parts(std::u16string_view path){
     if(path.empty()||path.size()>32767||path.front()==u'/'||path.front()==u'\\'||path.find(u'\0')!=path.npos)throw std::runtime_error("invalid 7-Zip entry path");
@@ -297,8 +302,13 @@ public:
         }
         archive_=module_.create(type);
         ComPtr<Stream> stream(new Stream(source_));ComPtr<OpenCallback> callback(new OpenCallback(source_));
-        checked(archive_->Open(stream.get(),nullptr,callback.get()),"Cannot open 7-Zip archive; check password and volume set");
+        auto opened=archive_->Open(stream.get(),nullptr,callback.get());
+        if(opened!=S_OK&&callback->requested_password()&&(opened==S_FALSE||opened==E_ABORT||opened==E_FAIL))
+            throw ArchivePasswordError(source_->archive_password()!=nullptr);
+        checked(opened,"Cannot open 7-Zip archive; check password and volume set");
+        header_encrypted_=callback->requested_password();
         Variant errors;checked(archive_->GetArchiveProperty(prop_error,&errors.value),"Cannot query archive status");
+        if(number(errors)&U64{1u<<2})throw ArchivePasswordError(source_->archive_password()!=nullptr);
         if(number(errors)&~U64{1u<<6})throw std::runtime_error("Incomplete or damaged archive volume set");
         U32 count=0;checked(archive_->GetNumberOfItems(&count),"Cannot enumerate archive");if(count>500000)throw std::length_error("archive item limit exceeded");
         nodes_.push_back({{1,FileKind::directory,0,0},{},{},{},false});
@@ -307,7 +317,7 @@ public:
             auto& n=at(i);if(!n.hard)continue;
             auto target=resolve(n.link);auto& t=at(target);
             if(t.hard||t.info.kind!=FileKind::regular||!t.item)throw std::runtime_error("invalid hard link");
-            n.item=t.item;n.info.size=t.info.size;n.link.clear();n.hard=false;
+            n.item=t.item;n.info.size=t.info.size;n.link.clear();n.hard=false;n.encrypted=t.encrypted;
         }
         source_->validate();
     }
@@ -323,15 +333,31 @@ public:
     void read_exact(InodeId id,U64 offset,std::span<std::byte> output)const override{
         const auto& n=at(id);
         if(n.info.kind!=FileKind::regular||!n.item||offset>n.info.size||output.size()>n.info.size-offset)throw std::out_of_range("7-Zip read outside file");
+        if(n.encrypted&&!source_->archive_password())throw ArchivePasswordError(false);
         if(output.empty())return;
         std::lock_guard lock(mutex_);source_->validate();
         if(cached_&&*cached_==*n.item){std::copy_n(data_.data()+static_cast<std::size_t>(offset),output.size(),output.data());return;}
         if(n.info.size<=reserved_){
             cached_.reset();data_.resize(static_cast<std::size_t>(n.info.size));
-            extract(*n.item,n.info.size,0,data_);cached_=*n.item;
+            extract(*n.item,n.info.size,0,data_,n.encrypted);cached_=*n.item;
             std::copy_n(data_.data()+static_cast<std::size_t>(offset),output.size(),output.data());
-        }else extract(*n.item,n.info.size,offset,output);
+        }else extract(*n.item,n.info.size,offset,output,n.encrypted);
         source_->validate();
+    }
+    bool check_password(std::stop_token stop={})const override{
+        if(header_encrypted_)return true;
+        const Node* candidate=nullptr;
+        bool encrypted=false;
+        for(const auto& n:nodes_)if(n.encrypted){
+            encrypted=true;
+            if(n.item&&n.info.kind==FileKind::regular&&(!candidate||n.info.size<candidate->info.size))candidate=&n;
+        }
+        if(!encrypted)return false;
+        if(!source_->archive_password())throw ArchivePasswordError(false);
+        if(!candidate)throw std::runtime_error("No readable encrypted member to validate");
+        std::lock_guard lock(mutex_);source_->validate();
+        extract(*candidate->item,candidate->info.size,0,{},true,stop);
+        source_->validate();return true;
     }
     void validate_source()const override{source_->validate();}
     void validate_path()const override{source_->validate_path();}
@@ -347,10 +373,10 @@ private:
     void insert(U32 item){
         Variant anti,deleted,alt;property(item,prop_anti,anti);property(item,prop_deleted,deleted);property(item,prop_altstream,alt);
         if(boolean(anti)||boolean(deleted)||boolean(alt))return;
-        Variant path,folder,size,mtime,symlink,hardlink,posix,attrib;
+        Variant path,folder,size,mtime,symlink,hardlink,posix,attrib,encrypted;
         property(item,prop_path,path);property(item,prop_dir,folder);property(item,prop_size,size);
         property(item,prop_mtime,mtime);property(item,prop_symlink,symlink);property(item,prop_hardlink,hardlink);
-        property(item,prop_posix,posix);property(item,prop_attrib,attrib);
+        property(item,prop_posix,posix);property(item,prop_attrib,attrib);property(item,prop_encrypted,encrypted);
         auto parts=path_parts(str(path));
         auto link=to_utf8(str(symlink)),hard=to_utf8(str(hardlink));
         auto mode=number(posix)&0170000;
@@ -375,15 +401,21 @@ private:
             time=std::clamp<I64>(static_cast<I64>(ticks/10000000)-11644473600LL,-11644473600LL,253402300799LL);
         }
         auto& n=at(id);n.info={id,kind,kind==FileKind::regular?number(size):kind==FileKind::symlink?link.size():0,time};
-        n.item=item;n.hard=kind==FileKind::regular&&!hard.empty();n.link=n.hard?std::move(hard):std::move(link);
+        n.item=item;n.encrypted=boolean(encrypted);n.hard=kind==FileKind::regular&&!hard.empty();n.link=n.hard?std::move(hard):std::move(link);
     }
-    void extract(U32 item,U64 size,U64 offset,std::span<std::byte> output)const{
-        ComPtr<RangeSink> sink(new RangeSink(size,offset,output));ComPtr<ExtractCallback> callback(new ExtractCallback(source_,item,sink.get()));
-        checked(archive_->Extract(&item,1,0,callback.get()),"7-Zip decode failed");
-        if(!callback->good())throw std::runtime_error("7-Zip data validation failed; check password and volume set");
+    void extract(U32 item,U64 size,U64 offset,std::span<std::byte> output,bool encrypted,std::stop_token stop={})const{
+        ComPtr<RangeSink> sink(new RangeSink(size,offset,output));ComPtr<ExtractCallback> callback(new ExtractCallback(source_,item,sink.get(),stop));
+        auto hr=archive_->Extract(&item,1,0,callback.get());
+        if(stop.stop_requested())throw std::runtime_error("operation cancelled");
+        if(callback->password_failure())throw ArchivePasswordError(source_->archive_password()!=nullptr);
+        checked(hr,"7-Zip decode failed");
+        if(!callback->good()){
+            if(encrypted)throw ArchivePasswordError(source_->archive_password()!=nullptr);
+            throw std::runtime_error("7-Zip data validation failed");
+        }
     }
     std::shared_ptr<const RandomAccessSource> source_;
-    ArchiveFormat format_;std::size_t reserved_,name_bytes_=0;
+    ArchiveFormat format_;std::size_t reserved_,name_bytes_=0;bool header_encrypted_=false;
     HandlerModule module_;ComPtr<InArchive> archive_;std::vector<Node> nodes_;
     mutable std::mutex mutex_;mutable std::optional<U32> cached_;mutable std::vector<std::byte> data_;
 };
