@@ -396,13 +396,34 @@ public:
     }
     bool copy(std::string_view from,std::string_view to,bool overwrite)override{
         writable();
-        if(is_dav()){
-            Request req{"COPY",url(from)};req.headers={"Destination: "+url(to),std::string("Overwrite: ")+(overwrite?"T":"F"),"Depth: infinity"};success(request(req));return true;
-        }
-        if(!is_s3())return false;
-        if(from==to||to=="/")throw std::invalid_argument("Invalid S3 copy destination");
+        if(!is_dav()&&!is_s3())return false;
+        validate_remote_path(from);validate_remote_path(to);
+        if(from=="/"||to=="/"||from==to)throw std::invalid_argument("Invalid remote copy destination");
         auto source=stat(from);
-        if(source.directory)return false;
+        if(source.directory&&(to.starts_with(std::string(from)+"/")||from.starts_with(std::string(to)+"/")))
+            throw std::invalid_argument("Cannot copy overlapping remote directories");
+        if(is_dav()){
+            Request req{"COPY",url(from)};req.headers={"Destination: "+url(to),std::string("Overwrite: ")+(overwrite?"T":"F"),"Depth: infinity"};
+            if(!source.directory&&strong_etag(source.revision))req.headers.push_back("If-Match: "+source.revision);
+            auto response=request(std::move(req));
+            // A collection COPY can return a multistatus with failed members.
+            // Do not report a partially copied directory as successful.
+            if(response.status==207)failure(RemoteError::conflict,"WebDAV COPY returned a partial or multistatus result");
+            if(response.status==405||response.status==501)return false;
+            success(response);return true;
+        }
+        if(source.directory){
+            try{(void)stat(to);failure(RemoteError::exists,"S3 directory destination exists");}
+            catch(const RemoteFailure& e){if(e.code()!=RemoteError::missing)throw;}
+            auto source_prefix=physical(from).substr(1)+"/";
+            auto target_prefix=physical(to).substr(1)+"/";
+            auto objects=raw_objects(source_prefix);
+            if(objects.empty())failure(RemoteError::missing,"S3 directory disappeared");
+            for(auto& object:objects)copy_object(object,target_prefix+object.key.substr(source_prefix.size()),false);
+            if(raw_objects(source_prefix)!=objects)
+                failure(RemoteError::conflict,"S3 source directory changed during copy");
+            return true;
+        }
         copy_object({physical(from).substr(1),source.revision,source.size},physical(to).substr(1),overwrite);
         return true;
     }

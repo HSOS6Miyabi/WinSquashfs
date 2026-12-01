@@ -3,10 +3,115 @@
 #include <algorithm>
 #include <cctype>
 #include <limits>
+#include <map>
+#include <exception>
+#include <random>
+#include <set>
 
 namespace archivefs {
 namespace {
 bool control(std::string_view s){return std::any_of(s.begin(),s.end(),[](unsigned char c){return c<32||c==127;});}
+}
+bool copy_remote_directory(RemoteTransport& transport,std::string_view from,std::string_view to){
+    validate_remote_path(from);validate_remote_path(to);
+    if(from=="/"||to=="/"||from==to||to.starts_with(std::string(from)+"/")||
+       from.starts_with(std::string(to)+"/"))throw std::invalid_argument("Overlapping remote directory copy");
+    auto absent=[&](std::string_view path){
+        try{(void)transport.stat(path);return false;}
+        catch(const RemoteFailure& e){if(e.code()!=RemoteError::missing)throw;return true;}
+    };
+    if(!absent(to))throw RemoteFailure(RemoteError::exists,"Remote directory destination exists");
+    struct Item {std::string source,relative;RemoteStat info;unsigned depth;};
+    std::vector<Item> plan{{std::string(from),{},transport.stat(from),0}};
+    if(!plan.front().info.directory)throw std::invalid_argument("Remote source is not a directory");
+    for(std::size_t i=0;i<plan.size();++i){
+        const auto parent=plan[i];
+        if(!parent.info.directory)continue;
+        if(parent.depth>=128)throw std::length_error("Remote directory copy depth exceeded");
+        std::set<std::string> names;
+        for(auto& row:transport.list(parent.source)){
+            if(!names.insert(row.name).second)throw RemoteFailure(RemoteError::conflict,"Duplicate remote directory member");
+            if(plan.size()>=100000)throw std::length_error("Remote directory copy entry limit exceeded");
+            auto path=remote_join(parent.source,row.name);
+            auto relative=parent.relative+"/"+row.name;
+            plan.push_back({std::move(path),std::move(relative),std::move(row),parent.depth+1});
+        }
+    }
+    // No final destination is touched until the entire staged tree is copied.
+    std::random_device random;
+    std::string stage;
+    for(unsigned attempt=0;attempt<16;++attempt){
+        auto candidate=remote_join(remote_parent(to),".archivefs-tree-"+std::to_string(random())+"-"+std::to_string(random())+"-"+std::to_string(random()));
+        if(!absent(candidate))continue;
+        transport.mkdir(candidate);
+        stage=std::move(candidate);break;
+    }
+    if(stage.empty())throw RemoteFailure(RemoteError::conflict,"Cannot reserve remote staging directory");
+    std::size_t attempted=1;
+    auto cleanup=[&]{
+        // Only remove paths in the private directory created by this operation.
+        std::exception_ptr error;
+        while(attempted){
+            auto& item=plan[--attempted];
+            auto path=stage+item.relative;
+            try{if(!absent(path))transport.remove(path,item.info.directory);}
+            catch(...){if(!error)error=std::current_exception();}
+        }
+        if(error)std::rethrow_exception(error);
+    };
+    auto unchanged=[](const RemoteStat& a,const RemoteStat& b){
+        return a.directory==b.directory&&a.size==b.size&&a.modified==b.modified&&
+            (a.revision.empty()||a.revision==b.revision);
+    };
+    bool unsupported=false;
+    try{
+        for(std::size_t i=1;i<plan.size();++i){
+            const auto& item=plan[i];auto target=stage+item.relative;
+            attempted=i+1;
+            if(!unchanged(item.info,transport.stat(item.source)))
+                throw RemoteFailure(RemoteError::conflict,"Remote source changed during directory copy");
+            if(item.info.directory)transport.mkdir(target);
+            else if(!transport.copy(item.source,target,false)){unsupported=true;break;}
+            if(!item.info.directory){
+                auto result=transport.stat(target);
+                if(result.directory||result.size!=item.info.size)
+                    throw RemoteFailure(RemoteError::protocol,"Incomplete remote file copy");
+                if(transport.supports_time_update(item.info.accessed.has_value(),true))
+                    (void)transport.set_times(target,item.info.accessed,item.info.modified);
+            }
+        }
+        if(!unsupported){
+            // Detect added, removed or replaced members before publishing.
+            std::map<std::string,std::vector<const Item*>,std::less<>> children;
+            for(std::size_t i=1;i<plan.size();++i)children[remote_parent(plan[i].source)].push_back(&plan[i]);
+            for(const auto& item:plan){
+                if(!unchanged(item.info,transport.stat(item.source)))
+                    throw RemoteFailure(RemoteError::conflict,"Remote source changed during directory copy");
+                if(item.info.directory){
+                    auto entries=transport.list(item.source);
+                    auto& expected=children[item.source];
+                    if(entries.size()!=expected.size())throw RemoteFailure(RemoteError::conflict,"Remote directory changed during copy");
+                    std::sort(entries.begin(),entries.end(),[](auto& a,auto& b){return a.name<b.name;});
+                    std::sort(expected.begin(),expected.end(),[](auto* a,auto* b){return a->info.name<b->info.name;});
+                    for(std::size_t i=0;i<entries.size();++i)if(entries[i].name!=expected[i]->info.name||!unchanged(entries[i],expected[i]->info))
+                        throw RemoteFailure(RemoteError::conflict,"Remote directory member changed during copy");
+                }
+            }
+            // Set directory times after creating their children.
+            for(auto i=plan.rbegin();i!=plan.rend();++i)
+                if(i->info.directory&&transport.supports_time_update(i->info.accessed.has_value(),true))
+                    (void)transport.set_times(stage+i->relative,i->info.accessed,i->info.modified);
+            if(!absent(to))throw RemoteFailure(RemoteError::exists,"Remote directory destination appeared during copy");
+            transport.rename(stage,to,false);
+            return true;
+        }
+    }catch(...){
+        auto original=std::current_exception();
+        try{cleanup();}
+        catch(...){throw RemoteFailure(RemoteError::conflict,"Directory copy failed and remote staging cleanup was incomplete");}
+        std::rethrow_exception(original);
+    }
+    cleanup();return false;
 }
 std::string_view remote_protocol_name(RemoteProtocol p)noexcept{
     switch(p){case RemoteProtocol::dav:return "dav";case RemoteProtocol::s3:return "s3";

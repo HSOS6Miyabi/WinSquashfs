@@ -540,20 +540,47 @@ public:
         if(m!=dest)return false;
         std::lock_guard lock(m->mutex);auto& source=*node->remote;
         m->check_writable(source);
-        if(source.meta.directory)return false;
+        if(!parent->remote->meta.directory)throw std::invalid_argument("Remote copy parent is not a directory");
         auto target=remote_join(parent->remote->path,new_component(name));
         for(auto& entry:m->listing(parent->remote->path,true))if(equal(entry.name,name)){
             if(!replace)fail(RemoteError::exists,"Remote destination exists");
-            if(entry.info.directory)fail(RemoteError::permission,"Remote copy destination is a directory");
+            if(entry.info.directory||source.meta.directory)fail(RemoteError::exists,"Directory copy requires a new destination");
             target=remote_join(parent->remote->path,entry.info.name);break;
         }
-        if(target==source.path)throw std::invalid_argument("Source and destination are identical");
+        if(target==source.path||(source.meta.directory&&(target.starts_with(source.path+"/")||source.path.starts_with(target+"/"))))
+            throw std::invalid_argument("Overlapping remote copy paths");
         m->check_recovery(target);
         if(auto it=m->states.find(target);it!=m->states.end()&&!it->second.expired())
             fail(RemoteError::conflict,"Remote destination is open");
+        if(source.meta.directory){
+            const auto source_prefix=source.path+"/",target_prefix=target+"/";
+            for(const auto& key:m->blocked)
+                if(key.starts_with(source_prefix)||key.starts_with(target_prefix))
+                    fail(RemoteError::conflict,"Directory contains incomplete cached writes");
+            for(const auto& [key,value]:m->states)
+                if(key.starts_with(target_prefix)&&!value.expired())
+                    fail(RemoteError::conflict,"Remote destination has active descendants");
+            std::vector<std::shared_ptr<RemoteFileState>> dirty;
+            for(const auto& [key,value]:m->pending){
+                if(key.starts_with(target_prefix))fail(RemoteError::conflict,"Remote destination contains pending writes");
+                if(key.starts_with(source_prefix))dirty.push_back(value);
+            }
+            for(auto& value:dirty)m->flush(*value);
+        }
         m->flush(source);
-        if(!m->transport->copy(source.path,target,replace))return false;
-        m->invalidate(target);m->states.erase(target);return true;
+        // Invalidate even if a remote server reports a partial collection copy.
+        auto invalidate=[&]{
+            m->invalidate(target);m->states.erase(target);
+            if(source.meta.directory){
+                auto prefix=target+"/";
+                std::erase_if(m->listings,[&](auto& row){return row.first.starts_with(prefix);});
+                std::erase_if(m->states,[&](auto& row){return row.first.starts_with(prefix)&&row.second.expired();});
+            }
+        };
+        bool copied=false;
+        try{copied=m->transport->copy(source.path,target,replace);}
+        catch(...){invalidate();throw;}
+        invalidate();return copied;
     }
     void operation_error(std::string_view message)noexcept override{if(error_)try{error_(message);}catch(...){}}
 private:

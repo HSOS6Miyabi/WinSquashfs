@@ -23,6 +23,7 @@ class Server(ThreadingHTTPServer):
         self.puts = 0
         self.patches = 0
         self.copies = 0
+        self.partial_copy = False
         self.lose_response = False
         self.expected_auth = None
 
@@ -135,9 +136,25 @@ class Handler(BaseHTTPRequestHandler):
     def do_COPY(self):
         path = self.path_value()
         dest = unquote(urlparse(self.headers["Destination"]).path)
-        if dest in self.server.files and self.headers.get("Overwrite") == "F":
+        if (dest in self.server.files or dest in self.server.dirs) and self.headers.get("Overwrite") == "F":
             return self.response(412)
-        self.server.files[dest] = self.server.files[path]
+        if not self.condition(path):
+            return self.response(412)
+        if path in self.server.dirs:
+            assert self.headers.get("Depth") == "infinity"
+            self.server.dirs.add(dest)
+            if self.server.partial_copy:
+                return self.response(207, b'<d:multistatus xmlns:d="DAV:"><d:response><d:href>/blocked</d:href><d:status>HTTP/1.1 403 Forbidden</d:status></d:response></d:multistatus>', Content_Type="application/xml")
+            for entry in list(self.server.dirs):
+                if entry.startswith(path + "/"):
+                    self.server.dirs.add(dest + entry[len(path):])
+            for entry, data in list(self.server.files.items()):
+                if entry.startswith(path + "/"):
+                    self.server.files[dest + entry[len(path):]] = data
+        elif path in self.server.files:
+            self.server.files[dest] = self.server.files[path]
+        else:
+            return self.response(404)
         self.server.copies += 1
         self.response(201)
 
@@ -189,7 +206,8 @@ if len(sys.argv) == 4 and sys.argv[1] == "--serve":
     from pathlib import Path
     server = Server(True)
     server.expected_auth = "Basic " + base64.b64encode(("ui:" + sys.argv[3]).encode()).decode()
-    server.dirs.update({"/dav/destination", "/dav/destination2"})
+    server.dirs.update({"/dav/destination", "/dav/destination2", "/dav/source", "/dav/source/nested", "/dav/source/nested/empty"})
+    server.files["/dav/source/nested/file.txt"]=b"tree"
     Path(sys.argv[2]).write_text(str(server.server_port), encoding="ascii")
     server.serve_forever()
     sys.exit(0)
@@ -219,6 +237,28 @@ def exercise_archives(mode):
         worker.join()
 
 
+def exercise_directory_copy(mode):
+    server=Server(True)
+    server.dirs.update({"/dav/source","/dav/source/nested","/dav/source/nested/empty"})
+    server.files["/dav/source/nested/file.txt"]=b"tree"
+    server.partial_copy=mode=="copy-tree-partial"
+    worker=Thread(target=server.serve_forever,daemon=True)
+    worker.start()
+    try:
+        with tempfile.TemporaryDirectory() as directory:
+            subprocess.run([sys.argv[1],f"http://127.0.0.1:{server.server_port}",directory,mode],check=True,timeout=30)
+        assert server.files["/dav/source/nested/file.txt"]==b"tree"
+        if not server.partial_copy:
+            assert server.copies==1
+            assert server.files["/dav/copy-tree/nested/file.txt"]==b"tree"
+            assert "/dav/copy-tree/nested/empty" in server.dirs
+        assert server.puts==server.patches==0
+    finally:
+        server.shutdown()
+        server.server_close()
+        worker.join()
+
+
 def exercise_credentials():
     from pathlib import Path
     lines=(Path(__file__).with_name("fixtures")/"test_read_format_zip_traditional_encryption_data.zip.uu").read_bytes().splitlines()
@@ -242,6 +282,7 @@ if len(sys.argv)>2 and sys.argv[2]=="--winfsp":
     exercise(True, "winfsp", 2, 2)
     exercise_archives("archives-winfsp")
     exercise_credentials()
+    exercise_directory_copy("copy-tree-winfsp")
 else:
     recovery("recover", b"012AB56789")
     recovery("conflict", b"XXXXXXXXXX")
@@ -250,4 +291,6 @@ else:
     exercise(False, "auto", 0, 4)
     exercise(True, "writeback", 0, 4)
     exercise_archives("archives")
+    exercise_directory_copy("copy-tree")
+    exercise_directory_copy("copy-tree-partial")
     print("PASS HTTP PATCH selected only for advertised capability; cache policy and whole-file fallback")

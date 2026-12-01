@@ -70,6 +70,9 @@ std::string remote_name(std::string_view path);
 void validate_remote_path(std::string_view path);
 std::string remote_url_path(std::string_view path);
 std::string remote_shell_quote(std::string_view value);
+// Copy a directory using server-side file copies and a staging directory.
+// Return false only if the server cannot perform a file copy and staging was removed.
+bool copy_remote_directory(RemoteTransport& transport,std::string_view from,std::string_view to);
 std::shared_ptr<RemoteTransport> make_remote_transport(RemoteConnection connection);
 std::shared_ptr<RemoteTransport> make_http_ftp_transport(RemoteConnection connection);
 std::shared_ptr<RemoteTransport> make_ssh_transport(RemoteConnection connection);

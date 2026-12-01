@@ -81,7 +81,13 @@ try{
     $copied2=$remote+'\destination2\a.txt'
     for($i=0;$i -lt 120 -and ![IO.File]::Exists($copied2);$i++){Start-Sleep -Milliseconds 250}
     if([IO.File]::ReadAllText($copied2) -ne '0123456789'){throw 'Remote selected-directory paste content mismatch'}
-    Write-Host 'PASS Explorer server-side paste COM command through active UNC mount'
+    & $Harness --server-paste-selection ($remote+'\destination2') ($remote+'\source')
+    if($LASTEXITCODE){throw 'Remote folder paste COM command failed'}
+    $tree=$remote+'\destination2\source\nested\file.txt'
+    for($i=0;$i -lt 120 -and ![IO.File]::Exists($tree);$i++){Start-Sleep -Milliseconds 250}
+    if([IO.File]::ReadAllText($tree) -ne 'tree'){throw 'Remote directory paste content mismatch'}
+    if(![IO.Directory]::Exists($remote+'\destination2\source\nested\empty')){throw 'Remote directory paste lost an empty directory'}
+    Write-Host 'PASS Explorer server-side file and directory paste through active UNC mount'
   }finally{
     & $cli unc-stop
     if($server -and !$server.HasExited){$server.Kill();$server.WaitForExit()}

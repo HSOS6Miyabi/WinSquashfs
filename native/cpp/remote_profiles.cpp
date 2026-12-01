@@ -127,7 +127,7 @@ void paste_remote_files(const std::filesystem::path& directory,const std::vector
         if(target.empty())throw std::invalid_argument("Server paste requires different paths in the same remote connection");
         auto attrs=GetFileAttributesW(path.c_str());
         if(attrs==INVALID_FILE_ATTRIBUTES)detail::file_error(GetLastError(),"Open remote source file");
-        if(attrs&FILE_ATTRIBUTE_DIRECTORY)throw RemoteFailure(RemoteError::unsupported,"Server paste accepts regular files");
+        if(attrs&FILE_ATTRIBUTE_REPARSE_POINT)throw RemoteFailure(RemoteError::unsupported,"Server paste does not follow reparse points");
         if(std::any_of(destinations.begin(),destinations.end(),[&](auto& value){return unc_equal(value,target);}))
             throw RemoteFailure(RemoteError::exists,"Duplicate server paste destination");
         auto target_path=directory/std::filesystem::path(source->leaf);

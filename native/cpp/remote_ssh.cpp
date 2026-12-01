@@ -411,9 +411,13 @@ public:
         (void)command((overwrite?std::string{}:"test ! -e "+b+" && ")+"mv -f -- "+a+" "+b,65536);
     }
     bool copy(std::string_view from,std::string_view to,bool overwrite)override{
-        writable(to);std::lock_guard lock(mutex_);ensure();auto info=stat_locked(from);
-        if(info.directory)return false;
+        writable(to);std::unique_lock lock(mutex_);ensure();auto info=stat_locked(from);
         if(from==to)throw std::invalid_argument("Source and destination are identical");
+        if(info.directory){
+            if(sftp_&&!sftp_->supports("copy-data")&&!c_.ssh_helper)return false;
+            lock.unlock();
+            return copy_remote_directory(*this,from,to);
+        }
         if(sftp_&&sftp_->supports("copy-data")){
             auto temporary=remote_join(remote_parent(to),".archivefs-copy-"+std::to_string(std::random_device{}())+"-"+std::to_string(std::random_device{}()));
             auto path=physical(c_.root,temporary);

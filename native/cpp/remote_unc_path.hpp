@@ -59,6 +59,8 @@ inline std::wstring server_paste_target(const RemoteUncPath& directory,const Rem
     if(!same_remote_connection(directory,source)||source.leaf.empty())return {};
     auto result=directory.relative;if(result!=L"/")result+=L'/';result+=source.leaf;
     if(unc_equal(result,source.relative))return {};
+    if(result.size()>source.relative.size()&&result[source.relative.size()]==L'/'&&
+       unc_equal(std::wstring_view(result).substr(0,source.relative.size()),source.relative))return {};
     return result;
 }
 }

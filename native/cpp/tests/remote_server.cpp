@@ -105,6 +105,33 @@ int main(int argc,char** argv){
             check(t->copy("/test-dir/data","/test-dir/copy",false),"server-side copy");
             check(read(*t,"/test-dir/copy")==read(*t,"/test-dir/data"),"copied bytes");
             t->remove("/test-dir/copy",false);
+            t->mkdir("/test-dir/nested");
+            t->mkdir("/test-dir/nested/empty");
+            t->replace("/test-dir/nested/payload.bin",4,bytes("tree"),{},true);
+            auto cache=std::filesystem::temp_directory_path()/("archivefs-copy-tree-"+std::to_string(std::random_device{}()));
+            auto projection=remote_projection(c.protocol,{c},cache,{},[&](RemoteConnection){return t;});
+            auto source=projection->open(u"\\test\\test-dir");
+            check(source&&source->info.directory,"directory copy source");
+            bool overlapping=false;
+            try{projection->server_copy(source,u"\\test\\test-dir\\nested\\bad",false);}
+            catch(const std::invalid_argument&){overlapping=true;}
+            check(overlapping,"reject recursive destination");
+            check(projection->server_copy(source,u"\\test\\copy-tree",false),"server-side directory copy");
+            check(t->stat("/copy-tree/nested/empty").directory,"empty remote directory preserved");
+            check(read(*t,"/copy-tree/nested/payload.bin")=="tree","nested remote copied data");
+            check(read(*t,"/copy-tree/data")==read(*t,"/test-dir/data"),"remote copied data and unchanged source");
+            bool exists=false;
+            try{projection->server_copy(source,u"\\test\\copy-tree",false);}
+            catch(const RemoteFailure& e){exists=e.code()==RemoteError::exists;}
+            check(exists,"existing directory is not overwritten");
+            check(!std::filesystem::exists(cache),"directory copy did not create local staging files");
+            for(auto path:{"/copy-tree","/test-dir"}){
+                t->remove(std::string(path)+"/nested/payload.bin",false);
+                t->remove(std::string(path)+"/nested/empty",true);
+                t->remove(std::string(path)+"/nested",true);
+            }
+            t->remove("/copy-tree/data",false);t->remove("/copy-tree",true);
+            std::cout<<"PASS server-side directory copy, empty folders and collision handling\n";
         }
         t->rename("/test-dir/data","/test-dir/moved",false);
         check(!read(*t,"/test-dir/moved").empty(),"renamed content");

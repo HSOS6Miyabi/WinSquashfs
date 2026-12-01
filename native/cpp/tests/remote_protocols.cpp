@@ -71,6 +71,9 @@ int main(int argc,char** argv){
         check(source_path&&destination_path&&server_paste_target(*destination_path,*source_path)==L"/target/a.bin","server paste path aliases");
         check(!parse_remote_unc(L"\\\\$sfs\\ftp\\nas\\a.bin")&&!parse_remote_unc(L"\\\\$sfs\\sftp\\nas\\..\\file"),"server paste path rejection");
         check(server_paste_target(*source_path,*destination_path).size()>0,"same connection path mapping");
+        auto folder_path=parse_remote_unc(L"\\\\$sfs\\sftp\\NAS\\folder");
+        auto child_path=parse_remote_unc(L"\\\\$sfs\\sftp\\NAS\\folder\\nested");
+        check(folder_path&&child_path&&server_paste_target(*child_path,*folder_path).empty(),"reject paste into descendant");
         auto control=encode_remote_control(RemoteCommand::copy,u"\\test\\destination");
         check(decode_remote_control(control).destination==u"\\test\\destination","remote control encoding");
         control.pop_back();bool invalid=false;
@@ -126,6 +129,46 @@ int main(int argc,char** argv){
             std::cout<<"PASS remote archive credentials and cache invalidation\n";return 0;
         }
 #endif
+        if(mode=="copy-tree"||mode=="copy-tree-partial"||mode=="copy-tree-winfsp"){
+            auto source=p->open(u"\\test\\source");
+            check(source&&source->info.directory,"remote directory source");
+            if(mode=="copy-tree-partial"){
+                bool failed=false;
+                try{p->server_copy(source,u"\\test\\copy-tree",false);}
+                catch(const RemoteFailure& e){failed=e.code()==RemoteError::conflict;}
+                check(failed,"WebDAV multistatus cannot report success");
+                check(p->open(u"\\test\\source\\nested\\file.txt")!=nullptr,"source preserved on partial copy");
+                return 0;
+            }
+#ifdef ARCHIVEFS_WITH_WINFSP
+            if(mode=="copy-tree-winfsp"){
+                NativeMount mount(p,u"",u"\\$sfs\\dav");
+                HANDLE h=CreateFileW(L"\\\\$sfs\\dav\\test\\source",GENERIC_READ,FILE_SHARE_READ|FILE_SHARE_WRITE|FILE_SHARE_DELETE,nullptr,OPEN_EXISTING,FILE_FLAG_BACKUP_SEMANTICS,nullptr);
+                check(h!=INVALID_HANDLE_VALUE,"mounted source directory");
+                auto command=encode_remote_control(RemoteCommand::copy,u"\\test\\copy-tree");
+                DWORD transferred=0;
+                auto ok=DeviceIoControl(h,remote_control_code,command.data(),static_cast<DWORD>(command.size()),nullptr,0,&transferred,nullptr)!=FALSE;
+                CloseHandle(h);
+                check(ok,"mounted recursive server copy");
+            }else
+#endif
+                check(p->server_copy(source,u"\\test\\copy-tree",false),"WebDAV directory COPY");
+            check(p->open(u"\\test\\copy-tree\\nested\\empty")!=nullptr,"empty copied directory");
+            auto file=p->open(u"\\test\\copy-tree\\nested\\file.txt");
+            std::array<std::byte,4> bytes{};
+            check(file&&p->read(file,0,bytes)==4&&!std::memcmp(bytes.data(),"tree",4),"copied WebDAV data");
+            check(p->open(u"\\test\\source\\nested\\file.txt")!=nullptr,"original directory preserved");
+            bool collision=false;
+            try{p->server_copy(source,u"\\test\\copy-tree",false);}
+            catch(const RemoteFailure& e){collision=e.code()==RemoteError::exists;}
+            check(collision,"directory collision");
+            bool overlap=false;
+            try{p->server_copy(source,u"\\test\\source\\nested\\copy",false);}
+            catch(const std::invalid_argument&){overlap=true;}
+            check(overlap,"directory recursion rejected");
+            check(!std::filesystem::exists(argv[2])||std::filesystem::is_empty(argv[2]),"no local copy cache");
+            std::cout<<"PASS WebDAV directory copy and collision checks\n";return 0;
+        }
         if(mode=="archives"||mode=="archives-winfsp"){
             auto opener=make_archive_source_opener({},1u<<20,4u<<20);
             auto pool=std::make_shared<ImagePool>([opener](const std::filesystem::path& path,SourcePolicy policy){return opener(open_file_source(path,policy));},ImagePool::Settings{},opener);
