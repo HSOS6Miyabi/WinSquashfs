@@ -317,13 +317,16 @@ public:
     }
     void replace(std::string_view path,std::uint64_t size,const RemoteInput& input,std::string_view revision,bool exclusive)override{
         writable();if(path=="/")failure(RemoteError::permission,"Cannot replace connection root");
+        std::unique_lock mutation(s3_mutations_,std::defer_lock);
+        if(is_s3())mutation.lock();
         if(is_ftp()&&exclusive){
             try{(void)stat(path);failure(RemoteError::exists,"Remote file already exists");}
             catch(const RemoteFailure& e){if(e.code()!=RemoteError::missing)throw;}
         }
         if(is_ftp()&&!revision.empty()&&stat(path).revision!=revision)failure(RemoteError::conflict,"FTP file changed");
         if(is_s3()&&size>=s3_multipart_threshold){
-            multipart(url(path),size,input,nullptr,revision,exclusive);return;
+            multipart(url(path),size,input,nullptr,revision,exclusive);
+            prune_parent_marker(path);return;
         }
         Request req{is_ftp()?"":"PUT",url(path)};
         req.ftp=is_ftp();req.upload=true;req.length=size;req.input=input;
@@ -333,6 +336,7 @@ public:
             else if(strong_etag(revision))req.headers.push_back("If-Match: "+std::string(revision));
         }
         auto response=request(req);success(response);
+        if(is_s3())prune_parent_marker(path);
     }
     bool supports_time_update(bool accessed,bool)const noexcept override{
         return (c_.protocol==RemoteProtocol::ftp||c_.protocol==RemoteProtocol::ftps)&&!accessed;
@@ -351,13 +355,38 @@ public:
         writable();if(path=="/")failure(RemoteError::exists,"Connection root already exists");
         if(is_dav()){success(request({"MKCOL",url(path)}));return;}
         if(is_ftp()){ftp_command({"MKD "+physical(path)});return;}
-        Request req{"PUT",url(path)+"/"};req.upload=true;req.headers={"If-None-Match: *"};success(request(req));
+        std::lock_guard mutation(s3_mutations_);
+        try{(void)stat(path);failure(RemoteError::exists,"S3 path already exists");}
+        catch(const RemoteFailure& e){if(e.code()!=RemoteError::missing)throw;}
+        create_directory_marker(path,true);
+        prune_parent_marker(path);
     }
     void remove(std::string_view path,bool directory)override{
         writable();if(path=="/")failure(RemoteError::permission,"Cannot remove connection root");
+        if(is_s3()){
+            std::lock_guard mutation(s3_mutations_);
+            S3Object object;
+            if(directory){
+                if(has_directory_child(path))failure(RemoteError::not_empty,"S3 directory is not empty");
+                auto marker=directory_marker(path);
+                if(!marker)failure(RemoteError::missing,"S3 directory does not exist");
+                if(marker->size)failure(RemoteError::not_empty,"S3 directory key contains object data");
+                object=std::move(*marker);
+            }else{
+                auto info=stat(path);
+                if(info.directory)failure(RemoteError::conflict,"S3 path is a directory");
+                object={physical(path).substr(1),info.revision,info.size};
+            }
+            // Preserve an empty parent before deleting its final child.
+            preserve_parent_marker(path);
+            try{delete_object(object);}
+            catch(...){prune_parent_marker(path);throw;}
+            prune_parent_marker(path);
+            return;
+        }
         if(directory&&!list(path).empty())failure(RemoteError::not_empty,"Remote directory is not empty");
         if(is_ftp()){ftp_command({std::string(directory?"RMD ":"DELE ")+physical(path)});return;}
-        success(request({"DELETE",url(path)+(is_s3()&&directory?"/":"")}));
+        success(request({"DELETE",url(path)}));
     }
     void rename(std::string_view from,std::string_view to,bool overwrite)override{
         writable();if(from=="/"||to=="/")failure(RemoteError::permission,"Cannot rename connection root");
@@ -369,6 +398,7 @@ public:
             ftp_command({"RNFR "+physical(from),"RNTO "+physical(to)});return;
         }
         if(from==to)return;
+        std::lock_guard mutation(s3_mutations_);
         auto source=stat(from);
         if(source.directory){
             if(to.starts_with(std::string(from)+"/")||from.starts_with(std::string(to)+"/"))
@@ -379,26 +409,33 @@ public:
             auto target_prefix=physical(to).substr(1)+"/";
             auto objects=raw_objects(source_prefix);
             if(objects.empty())failure(RemoteError::missing,"S3 directory disappeared");
-            for(auto& object:objects){
-                auto key=target_prefix+object.key.substr(source_prefix.size());
-                copy_object(object,key,false);
-            }
+            copy_directory_objects(objects,source_prefix,target_prefix);
+            prune_parent_marker(to);
             // Copy every object before deleting anything. Recheck the source
             // generation and use conditional deletion for each object.
             if(raw_objects(source_prefix)!=objects)failure(RemoteError::conflict,"S3 directory changed during copy; original objects retained");
-            for(auto& object:objects)delete_object(object);
+            preserve_parent_marker(from);
+            try{for(auto& object:objects)delete_object(object);}
+            catch(...){prune_parent_marker(from);throw;}
+            prune_parent_marker(from);
             return;
         }
         require_etag(source.revision);
         S3Object object{physical(from).substr(1),source.revision,source.size};
         copy_object(object,physical(to).substr(1),overwrite);
-        delete_object(object);
+        prune_parent_marker(to);
+        preserve_parent_marker(from);
+        try{delete_object(object);}
+        catch(...){prune_parent_marker(from);throw;}
+        prune_parent_marker(from);
     }
     bool copy(std::string_view from,std::string_view to,bool overwrite)override{
         writable();
         if(!is_dav()&&!is_s3())return false;
         validate_remote_path(from);validate_remote_path(to);
         if(from=="/"||to=="/"||from==to)throw std::invalid_argument("Invalid remote copy destination");
+        std::unique_lock mutation(s3_mutations_,std::defer_lock);
+        if(is_s3())mutation.lock();
         auto source=stat(from);
         if(source.directory&&(to.starts_with(std::string(from)+"/")||from.starts_with(std::string(to)+"/")))
             throw std::invalid_argument("Cannot copy overlapping remote directories");
@@ -419,19 +456,21 @@ public:
             auto target_prefix=physical(to).substr(1)+"/";
             auto objects=raw_objects(source_prefix);
             if(objects.empty())failure(RemoteError::missing,"S3 directory disappeared");
-            for(auto& object:objects)copy_object(object,target_prefix+object.key.substr(source_prefix.size()),false);
+            copy_directory_objects(objects,source_prefix,target_prefix);
+            prune_parent_marker(to);
             if(raw_objects(source_prefix)!=objects)
                 failure(RemoteError::conflict,"S3 source directory changed during copy");
             return true;
         }
         copy_object({physical(from).substr(1),source.revision,source.size},physical(to).substr(1),overwrite);
+        prune_parent_marker(to);
         return true;
     }
 private:
     RemoteConnection c_;
     std::string base_;
     CURL* easy_=nullptr;
-    std::mutex mutex_;
+    std::mutex mutex_,s3_mutations_;
     bool is_dav()const{return c_.protocol==RemoteProtocol::dav;}
     bool is_s3()const{return c_.protocol==RemoteProtocol::s3;}
     bool is_ftp()const{return !is_dav()&&!is_s3();}
@@ -455,6 +494,88 @@ private:
         require_etag(object.etag);
         Request req{"DELETE",key_url(object.key)};
         req.headers={"If-Match: "+object.etag};success(request(std::move(req)));
+    }
+    std::string directory_prefix(std::string_view path)const{
+        auto key=physical(path).substr(1);
+        if(!key.empty()&&key.back()!='/')key+='/';
+        return key;
+    }
+    std::optional<S3Object> directory_marker(std::string_view path){
+        auto key=directory_prefix(path);
+        if(key.empty())return {};
+        auto response=request({"HEAD",key_url(key)},true);
+        if(response.code==CURLE_OK&&response.status==404)return {};
+        success(response);
+        return S3Object{std::move(key),response.header("etag"),number(response.header("content-length"))};
+    }
+    void create_directory_marker(std::string_view path,bool exclusive){
+        if(path=="/")return;
+        Request req{"PUT",key_url(directory_prefix(path))};
+        req.upload=true;
+        req.headers={"If-None-Match: *","Content-Type: application/octet-stream"};
+        auto response=request(std::move(req));
+        if(response.code==CURLE_OK&&response.status==412){
+            if(exclusive)failure(RemoteError::exists,"S3 directory already exists");
+            return;
+        }
+        success(response);
+    }
+    // A delimiter makes this a bounded probe of immediate children even
+    // when the directory being removed contains many descendant objects.
+    bool has_directory_child(std::string_view path,std::string_view excluded={}){
+        const auto prefix=directory_prefix(path);
+        std::string continuation;
+        for(unsigned page=0;page<10000;++page){
+            auto target=base_+"/?list-type=2&encoding-type=url&delimiter=%2F&max-keys=3&prefix="+query_value(prefix);
+            if(!continuation.empty())target+="&continuation-token="+query_value(continuation);
+            auto response=request({"GET",target});success(response);Xml xml(response.body);
+            if(!named(xml.root(),"ListBucketResult"))failure(RemoteError::protocol,"Invalid S3 directory listing");
+            bool encoded=field(xml.root(),"EncodingType")=="url";
+            for(auto node=xml.root()->children;node;node=node->next){
+                bool directory=named(node,"CommonPrefixes");
+                if(!directory&&!named(node,"Contents"))continue;
+                auto key=field(node,directory?"Prefix":"Key");if(encoded)key=decode_url(key);
+                if(!key.starts_with(prefix))failure(RemoteError::protocol,"S3 returned a key outside the requested prefix");
+                auto name=std::string_view(key).substr(prefix.size());
+                if(name.empty())continue;
+                if(directory&&name.back()=='/')name.remove_suffix(1);
+                if(name.empty()||excluded.empty()||name!=excluded)return true;
+            }
+            if(lower(field(xml.root(),"IsTruncated"))!="true")return false;
+            auto next=field(xml.root(),"NextContinuationToken");
+            if(next.empty()||next==continuation)failure(RemoteError::protocol,"S3 listing did not advance");
+            continuation=std::move(next);
+        }
+        failure(RemoteError::protocol,"S3 pagination exceeds limit");
+    }
+    void preserve_parent_marker(std::string_view path){
+        auto parent=remote_parent(path);
+        if(parent=="/")return;
+        if(!has_directory_child(parent,remote_name(path)))create_directory_marker(parent,false);
+    }
+    void prune_parent_marker(std::string_view path)noexcept{
+        try{
+            auto parent=remote_parent(path);
+            if(parent=="/")return;
+            auto marker=directory_marker(parent);
+            // Never delete an object containing actual data. Recheck that
+            // another object exists and delete only the observed revision.
+            if(marker&&!marker->size&&strong_etag(marker->etag)&&has_directory_child(parent))
+                delete_object(*marker);
+        }catch(...){
+            // A committed upload/copy must not be replayed because optional
+            // marker cleanup failed. A later mutation can retry the cleanup.
+        }
+    }
+    void copy_directory_objects(const std::vector<S3Object>& objects,std::string_view source_prefix,std::string_view target_prefix){
+        // raw_objects returns sorted keys. A zero-byte marker is necessary
+        // in the destination only when its prefix has no descendants.
+        for(std::size_t i=0;i<objects.size();++i){
+            const auto& object=objects[i];
+            if(!object.size&&object.key.ends_with('/')&&i+1<objects.size()&&objects[i+1].key.starts_with(object.key))
+                continue;
+            copy_object(object,std::string(target_prefix)+object.key.substr(source_prefix.size()),false);
+        }
     }
     std::vector<S3Object> raw_objects(std::string_view prefix){
         std::vector<S3Object> result;
@@ -675,28 +796,21 @@ private:
         return entries;
     }
     std::vector<RemoteStat> s3_list(std::string_view path,bool probe){
-        auto prefix=physical(path);if(prefix.front()=='/')prefix.erase(0,1);
-        if(!prefix.empty()&&prefix.back()!='/')prefix+='/';
+        auto prefix=directory_prefix(path);
         std::vector<RemoteStat> result;
         std::string continuation;
         for(unsigned page=0;page<10000;++page){
-            auto encoded_prefix=remote_url_path(prefix);
-            for(std::size_t i=0;(i=encoded_prefix.find('/',i))!=encoded_prefix.npos;i+=3)encoded_prefix.replace(i,1,"%2F");
-            auto request_url=base_+"/?list-type=2&delimiter=%2F&prefix="+encoded_prefix;
+            auto request_url=base_+"/?list-type=2&encoding-type=url&delimiter=%2F&prefix="+query_value(prefix);
             if(probe)request_url+="&max-keys=1";
-            if(!continuation.empty()){
-                auto encoded=remote_url_path(continuation);
-                // A continuation token is a query component, not a path.
-                for(std::size_t i=0;(i=encoded.find('/',i))!=encoded.npos;i+=3)encoded.replace(i,1,"%2F");
-                request_url+="&continuation-token="+encoded;
-            }
+            if(!continuation.empty())request_url+="&continuation-token="+query_value(continuation);
             auto response=request({"GET",request_url});success(response);
             Xml xml(response.body);
             if(!named(xml.root(),"ListBucketResult"))failure(RemoteError::protocol,"Invalid S3 listing");
+            const bool encoded=field(xml.root(),"EncodingType")=="url";
             for(auto node=xml.root()->children;node;node=node->next){
                 bool directory=named(node,"CommonPrefixes");
                 if(!directory&&!named(node,"Contents"))continue;
-                auto key=field(node,directory?"Prefix":"Key");
+                auto key=field(node,directory?"Prefix":"Key");if(encoded)key=decode_url(key);
                 if(!key.starts_with(prefix))continue;
                 auto name=key.substr(prefix.size());
                 if(directory&&!name.empty()&&name.back()=='/')name.pop_back();
