@@ -69,7 +69,7 @@ void remote_grid_columns(Grid const& grid,unsigned count){
         RowDefinition row;row.Height(GridLength{1,GridUnitType::Auto});grid.RowDefinitions().Append(row);
     }
     for(unsigned i=0;i<size;++i){
-        auto element=grid.Children().GetAt(i);
+        auto element=grid.Children().GetAt(i).as<FrameworkElement>();
         Grid::SetColumn(element,static_cast<int>(i%count));
         Grid::SetRow(element,static_cast<int>(i/count));
     }
