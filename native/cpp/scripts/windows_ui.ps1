@@ -200,6 +200,25 @@ try{
   & $cli unc-stop
   if($LASTEXITCODE){throw 'Cannot stop UNC agent after password test'}
   Write-Host 'PASS automatic password prompt, cancellation, incorrect password retry, session sharing and direct UNC unlock'
+  # A batch continues at the encrypted member after password entry.
+  $batchPlain=Join-Path $root 'batch-plain.zip'
+  $batchOut=Join-Path $root 'batch-unlock'
+  New-Item -ItemType Directory $batchOut|Out-Null
+  & python -c "import zipfile,sys; z=zipfile.ZipFile(sys.argv[1],'w'); z.writestr('plain.txt','plain'); z.close()" $batchPlain
+  if($LASTEXITCODE){throw 'Cannot create batch archive fixture'}
+  $p=Start-Process $gui -ArgumentList @('--batch-extract',('"'+$batchOut+'"'),('"'+$batchPlain+'"'),('"'+$encrypted+'"')) -PassThru
+  $w=Window $p 'ArchivePassword'
+  if([IO.File]::ReadAllText((Join-Path $batchOut 'batch-plain.zip.extracted\plain.txt')) -ne 'plain'){throw 'Earlier batch member was not extracted'}
+  $dialog=Find-Id $w 'ArchivePasswordDialog'
+  if(!$dialog -or !(Find-Id $dialog 'ArchivePassword')){$dialog=$w}
+  Set-ArchivePassword $dialog '12345678'
+  (Password-Button $dialog $unlockLabel).GetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern).Invoke()
+  $null=Wait-Until {Test-Path (Join-Path $batchOut 'encrypted.zip.extracted\foo.txt')} 'batch extraction resumed'
+  $null=Wait-Until {!(Find-Id $w 'ArchivePassword')} 'batch password dialog dismissed'
+  Close-Gui
+  & $cli password-forget $encrypted
+  if($LASTEXITCODE){throw 'Cannot forget batch session password'}
+  Write-Host 'PASS password-protected batch extraction'
   $p=Start-Process $gui -ArgumentList @('--pack',('"'+"$root\source"+'"'),('"'+"$root\extra.txt"+'"')) -PassThru
   $w=Window $p 'SourceList'
   $null=Wait-Until {(Items $w 'SourceList').Count -eq 2} 'two selected sources'

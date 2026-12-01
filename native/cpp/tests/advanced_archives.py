@@ -5,6 +5,8 @@ import ctypes
 from ctypes import wintypes
 import io
 import pathlib
+import queue
+import threading
 import random
 import struct
 import subprocess
@@ -90,6 +92,32 @@ with tempfile.TemporaryDirectory(prefix='archivefs-advanced-') as tmp:
         cli('password-forget',image)
     assert credential_persistence(image) is None
     cli('verify',image,ok=False)
+    # A direct mount can retain an explicitly supplied password only in memory.
+    cli('mount',image,secret='wrong-password',ok=False)
+    mounted=subprocess.Popen([str(exe),'--password-stdin','mount',str(image)],
+                             stdin=subprocess.PIPE,stdout=subprocess.PIPE,stderr=subprocess.PIPE)
+    lines=queue.Queue()
+    drive=None
+    try:
+        mounted.stdin.write((password+'\n').encode());mounted.stdin.close()
+        threading.Thread(target=lambda: lines.put(mounted.stdout.readline()),daemon=True).start()
+        drive=lines.get(timeout=60).decode('utf-8').strip()
+        assert len(drive)==2 and drive[1]==':',drive
+        with open(pathlib.Path(drive+'\\')/'data.bin','rb') as member:
+            for offset in (0,65529,len(data)-64):
+                member.seek(offset);assert member.read(64)==data[offset:offset+64]
+        assert credential_persistence(image) is None
+        cli('eject',drive)
+        assert mounted.wait(timeout=30)==0
+    finally:
+        if mounted.poll() is None:
+            if drive and len(drive)==2 and drive[1]==':':
+                try: cli('eject',drive)
+                except Exception: pass
+            if mounted.poll() is None: mounted.kill()
+            mounted.wait(timeout=10)
+        mounted.stdout.close();mounted.stderr.close()
+    assert credential_persistence(image) is None
     # Read an encrypted inner archive using its own credential, without extraction.
     outer=root/'outer.zip'
     with zipfile.ZipFile(outer,'w',compression=zipfile.ZIP_DEFLATED) as z:

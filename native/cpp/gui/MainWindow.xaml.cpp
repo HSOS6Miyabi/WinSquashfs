@@ -238,7 +238,7 @@ void MainWindow::browser(){
     commands.Children().Append(up_button_);
     commands.Children().Append(button(tr(L"Batch extract",L"批量提取"),[this]{try{
         auto images=pick(false,true,false,true);if(images.empty())return;auto destination=pick(true);if(destination.empty())return;auto output=destination.front();
-        run([this,images,output](std::stop_token s){extract_batch(images,output,make_archive_opener(application_directory()),s);return [this,output]{status_.Text(text(output.u16string()));};},tr(L"Extracting archives",L"正在提取存档"));
+        extract_batch_gui(std::make_shared<BatchExtraction>(BatchExtraction{std::move(images),std::move(output),{},0}));
     }catch(...){report(std::current_exception());}},L"BatchExtract"));children.Append(commands);
     auto mount_row=panel(true);drive_choice_=identify(combo(tr(L"Drive letter",L"盘符"),{tr(L"Automatic",L"自动")}),L"DriveChoice");drive_choice_.MinWidth(100);refresh_drive_choices();mount_row.Children().Append(drive_choice_);
     mount_button_=button(tr(L"Mount image",L"挂载镜像"),[this]{mount_image();},L"MountImage");accent(mount_button_);mount_row.Children().Append(mount_button_);
@@ -247,7 +247,7 @@ void MainWindow::browser(){
     auto actions=panel(true);
     extract_selected_button_=button(tr(L"Extract selected",L"提取选中项"),[this]{extract(false);},L"ExtractSelected");
     extract_all_button_=button(tr(L"Extract all",L"全部提取"),[this]{extract(true);},L"ExtractAll");
-    open_unc_button_=button(tr(L"Open UNC",L"打开 UNC"),[this]{if(!image_.empty()){auto p=image_;run([p](std::stop_token s){open_unc(p,s);return std::function<void()>{};},tr(L"Opening UNC path",L"正在打开 UNC 路径"));}},L"OpenUnc");
+    open_unc_button_=button(tr(L"Open UNC",L"打开 UNC"),[this]{if(!image_.empty())open_image(image_,4);},L"OpenUnc");
     copy_unc_button_=button(tr(L"Copy UNC path",L"复制 UNC 路径"),[this]{try{if(image_.empty())return;Windows::ApplicationModel::DataTransfer::DataPackage data;data.SetText(text(Settings::load().unc_path(image_)));Windows::ApplicationModel::DataTransfer::Clipboard::SetContent(data);}catch(...){report(std::current_exception());}},L"CopyUnc");
     for(auto const& b:{extract_selected_button_,extract_all_button_,open_unc_button_,copy_unc_button_})actions.Children().Append(b);
     page_actions_.Children().Append(actions);
@@ -294,6 +294,34 @@ fire_and_forget MainWindow::preview_selected(){
     apartment_context ui;std::u16string value;std::exception_ptr error;co_await resume_background();try{if(node->info.kind==FileKind::symlink){auto target=tree->read_link(node);value=u"→ "+to_utf16(target);}else{std::vector<std::byte> bytes(static_cast<size_t>(std::min<uint64_t>(node->info.size,4096)));auto n=tree->read(node,0,bytes,token);std::string content;if(n)content.assign(reinterpret_cast<const char*>(bytes.data()),n);try{if(content.find('\0')!=std::string::npos)throw std::runtime_error("binary");value=to_utf16(content);}catch(...){std::ostringstream out;out<<std::hex<<std::setfill('0');for(size_t k=0;k<n;++k){out<<std::setw(2)<<std::to_integer<unsigned>(bytes[k])<<((k%16==15)?'\n':' ');}value=to_utf16(out.str());}}}catch(...){error=std::current_exception();}try{co_await ui;}catch(...){co_return;}if(closing_||page_!=0||revision!=preview_revision_||token.stop_requested())co_return;if(error){report(error);co_return;}preview_.Text(text(heading+u"\n"+value));
 }
 fire_and_forget MainWindow::accept_drop(DragEventArgs args,bool create){auto lifetime=get_strong();auto deferral=args.GetDeferral();try{if(!busy_&&!closing_&&args.DataView().Contains(Windows::ApplicationModel::DataTransfer::StandardDataFormats::StorageItems())){auto items=co_await args.DataView().GetStorageItemsAsync();if(!closing_&&!busy_){std::vector<fs::path> paths;for(auto item:items)if(!item.Path().empty())paths.emplace_back(u16(item.Path()));if(create){for(auto& p:paths)if(std::find(sources_.begin(),sources_.end(),p)==sources_.end())sources_.push_back(p);refresh_sources();}else if(!paths.empty())open_image(paths.front());}}}catch(...){if(!closing_)report(std::current_exception());}deferral.Complete();}
+void MainWindow::extract_batch_gui(std::shared_ptr<BatchExtraction> batch){
+    if(!batch||batch->sources.empty())return;
+    auto opener=make_archive_opener(application_directory());
+    run([this,batch,opener](std::stop_token stop)->std::function<void()>{
+        if(batch->outputs.empty()){
+            batch->outputs=plan_batch_outputs(batch->sources,batch->destination,u".extracted");
+            for(const auto& path:batch->sources)
+                if(!fs::is_regular_file(path))throw std::invalid_argument("Source is not an archive file");
+        }
+        for(;batch->next<batch->sources.size();++batch->next){
+            if(stop.stop_requested())throw std::runtime_error("operation cancelled");
+            auto tree=opener(batch->sources[batch->next],SourcePolicy::transient_handle);
+            tree->check_password(stop);
+            tree->extract(tree->root(),batch->outputs[batch->next],stop);
+        }
+        return [this,batch]{
+            auto count=text(std::to_string(batch->outputs.size()));
+            status_.Text(hstring(std::wstring(count)+std::wstring(tr(L" archives extracted to ",L" 个存档已提取至 "))+std::wstring(text(batch->destination.u16string()))));
+        };
+    },tr(L"Extracting archives",L"正在提取存档"),[this,batch](std::exception_ptr error){
+        try{std::rethrow_exception(error);}
+        catch(const ArchivePasswordError& e){
+            if(batch->next>=batch->sources.size()){report(error);return;}
+            auto path=e.path().empty()?batch->sources[batch->next]:e.path();
+            unlock_archive_path(std::move(path),0,{},e.supplied(),{},[this,batch]{extract_batch_gui(batch);});
+        }catch(...){report(error);}
+    });
+}
 void MainWindow::unlock_archive(){
     try{
         if(busy_||closing_)return;
@@ -309,7 +337,7 @@ void MainWindow::open_error(fs::path path,int mode,std::u16string drive,std::exc
     }
     catch(...){report(error);}
 }
-fire_and_forget MainWindow::unlock_archive_path(fs::path path,int mode,std::u16string drive,bool rejected,fs::path resume_path){
+fire_and_forget MainWindow::unlock_archive_path(fs::path path,int mode,std::u16string drive,bool rejected,fs::path resume_path,std::function<void()> on_unlocked){
     auto lifetime=get_strong();
     if(busy_||closing_)co_return;
     busy_=true;
@@ -359,21 +387,26 @@ fire_and_forget MainWindow::unlock_archive_path(fs::path path,int mode,std::u16s
         auto result=co_await dialog.ShowAsync();
         input.Password(L"");busy_=false;cancel_password_dialog_={};
         if(closing_)co_return;
-        if(result==ContentDialogResult::Primary)open_image(resume_path.empty()?std::move(path):std::move(resume_path),mode,std::move(drive));
-        else status_.Text(tr(L"Archive opening cancelled",L"已取消打开存档"));
+        if(result==ContentDialogResult::Primary){
+            if(on_unlocked)on_unlocked();
+            else open_image(resume_path.empty()?std::move(path):std::move(resume_path),mode,std::move(drive));
+        }else if(mode==3)Close();
+        else status_.Text(on_unlocked?tr(L"Batch extraction cancelled",L"已取消批量提取"):tr(L"Archive opening cancelled",L"已取消打开存档"));
     }catch(...){busy_=false;cancel_password_dialog_={};if(!closing_)report(std::current_exception());}
 }
 void MainWindow::open_image(fs::path path,int mode,std::u16string drive){
     auto opener=make_archive_source_opener(application_directory());
     run([this,path,mode,drive,opener](std::stop_token stop)->std::function<void()>{
         auto source=open_archive_path_source(path,opener,SourcePolicy::transient_handle);
-        if(mode==3){
+        if(mode==3||mode==4){
             auto format=detect_format(*source);
             if(format==ArchiveFormat::zip||format==ArchiveFormat::seven_zip||format==ArchiveFormat::rar||source->has_archive_volumes()){
                 auto tree=opener(source);tree->check_password(stop);
             }
             source.reset();
-            open_unc(path,stop);return [this]{Close();};
+            open_unc(path,stop);
+            if(mode==3)return [this]{Close();};
+            return {};
         }
         auto tree=opener(std::move(source));tree->check_password(stop);
         if(stop.stop_requested())throw std::runtime_error("cancelled");
@@ -382,7 +415,7 @@ void MainWindow::open_image(fs::path path,int mode,std::u16string drive){
             if(mode==1){if(drive.empty())mount_image();else mount_path(path,drive);}
             if(mode==2)extract(true);
         };
-    },mode==3?tr(L"Opening UNC path",L"正在打开 UNC 路径"):tr(L"Opening image",L"正在打开镜像"),
+    },(mode==3||mode==4)?tr(L"Opening UNC path",L"正在打开 UNC 路径"):tr(L"Opening image",L"正在打开镜像"),
         [this,path,mode,drive](std::exception_ptr error){open_error(path,mode,drive,error);});
 }
 void MainWindow::extract(bool all){try{if(!archive_)return;auto index=entries_.SelectedIndex();auto node=all?archive_->root():(index>=0&&static_cast<size_t>(index)<visible_.size()?visible_[index]:Node{});if(!node)return;auto p=pick(true);if(p.empty())return;auto destination=p.front()/(all?image_.stem():fs::path(node->windows_name));auto tree=archive_;run([tree,node,destination](std::stop_token s){tree->extract(node,destination,s);return std::function<void()>{};},tr(L"Extracting",L"正在提取"));}catch(...){report(std::current_exception());}}
@@ -442,7 +475,7 @@ void MainWindow::mount_page(){
     mount_list_.SelectionChanged([this](auto const&,auto const&){auto i=mount_list_.SelectedIndex();bool valid=i>=0&&static_cast<size_t>(i)<mounts_.size();mount_open_button_.IsEnabled(valid);mount_eject_button_.IsEnabled(valid);});
     body_.Children().Append(mount_list_);refresh_mounts();
 }
-void MainWindow::unc_page(){auto children=body_.Children();children.Append(label(tr(L"UNC access",L"UNC 访问"),24));try{settings_=Settings::load();}catch(...){report(std::current_exception());}auto state=identify(label(agent_running()?tr(L"Running",L"运行中"):tr(L"Stopped",L"已停止")),L"UncStatus");children.Append(state);if(!image_.empty()){try{auto unc=Settings::load().unc_path(image_);auto target=identify(box(tr(L"Current image path",L"当前镜像路径"),text(unc)),L"UncImagePath");target.IsReadOnly(true);children.Append(target);auto links=panel(true);links.Children().Append(button(tr(L"Copy UNC path",L"复制 UNC 路径"),[this,unc]{try{Windows::ApplicationModel::DataTransfer::DataPackage d;d.SetText(text(unc));Windows::ApplicationModel::DataTransfer::Clipboard::SetContent(d);}catch(...){report(std::current_exception());}},L"CopyUnc"));links.Children().Append(button(tr(L"Open UNC",L"打开 UNC"),[this]{auto image=image_;run([image](std::stop_token s){open_unc(image,s);return std::function<void()>{};},tr(L"Opening UNC path",L"正在打开 UNC 路径"));},L"OpenUnc"));children.Append(links);}catch(...){}}auto root=box(tr(L"Source directory",L"源目录"),text(settings_.root.u16string()));auto alias=box(tr(L"Share name",L"共享名称"),text(settings_.alias));auto idle=numeric(tr(L"Idle timeout (seconds)",L"空闲超时（秒）"),0,86400,settings_.idle_seconds);auto max=numeric(tr(L"Maximum idle images",L"最大空闲镜像数"),0,1024,settings_.max_idle_images);auto memory=numeric(tr(L"Cache per image (MiB)",L"每个镜像的缓存（MiB）"),0,4096,settings_.cache_mib);auto total_memory=numeric(tr(L"Total decoded-data cache (MiB)",L"解压数据缓存总容量（MiB）"),0,4096,settings_.total_cache_mib);auto drives=check(tr(L"Expose local and mapped drives",L"公开本地和映射的驱动器"),settings_.include_drives);auto login=check(tr(L"Start at login",L"登录时启动"),settings_.start_at_login);auto tray=identify(check(tr(L"Show notification area icon",L"显示通知区域图标"),settings_.show_tray_icon),L"UncTray");auto language=combo(tr(L"Language (restart application)",L"语言（重启应用后生效）"),{L"system",L"en-US",L"zh-CN"},settings_.language=="zh-CN"?2:settings_.language=="en-US"?1:0);Grid root_row;root_row.ColumnSpacing(8);ColumnDefinition root_column;root_column.Width(GridLength{1,GridUnitType::Star});root_row.ColumnDefinitions().Append(root_column);ColumnDefinition browse_column;browse_column.Width(GridLength{1,GridUnitType::Auto});root_row.ColumnDefinitions().Append(browse_column);root_row.Children().Append(root);auto browse_root=button(tr(L"Browse",L"浏览"),[this,root]{try{auto p=pick(true);if(!p.empty())root.Text(text(p.front().u16string()));}catch(...){report(std::current_exception());}},L"BrowseUncRoot");browse_root.VerticalAlignment(VerticalAlignment::Bottom);Grid::SetColumn(browse_root,1);root_row.Children().Append(browse_root);children.Append(root_row);children.Append(alias);
+void MainWindow::unc_page(){auto children=body_.Children();children.Append(label(tr(L"UNC access",L"UNC 访问"),24));try{settings_=Settings::load();}catch(...){report(std::current_exception());}auto state=identify(label(agent_running()?tr(L"Running",L"运行中"):tr(L"Stopped",L"已停止")),L"UncStatus");children.Append(state);if(!image_.empty()){try{auto unc=Settings::load().unc_path(image_);auto target=identify(box(tr(L"Current image path",L"当前镜像路径"),text(unc)),L"UncImagePath");target.IsReadOnly(true);children.Append(target);auto links=panel(true);links.Children().Append(button(tr(L"Copy UNC path",L"复制 UNC 路径"),[this,unc]{try{Windows::ApplicationModel::DataTransfer::DataPackage d;d.SetText(text(unc));Windows::ApplicationModel::DataTransfer::Clipboard::SetContent(d);}catch(...){report(std::current_exception());}},L"CopyUnc"));links.Children().Append(button(tr(L"Open UNC",L"打开 UNC"),[this]{if(!image_.empty())open_image(image_,4);},L"OpenUnc"));children.Append(links);}catch(...){}}auto root=box(tr(L"Source directory",L"源目录"),text(settings_.root.u16string()));auto alias=box(tr(L"Share name",L"共享名称"),text(settings_.alias));auto idle=numeric(tr(L"Idle timeout (seconds)",L"空闲超时（秒）"),0,86400,settings_.idle_seconds);auto max=numeric(tr(L"Maximum idle images",L"最大空闲镜像数"),0,1024,settings_.max_idle_images);auto memory=numeric(tr(L"Cache per image (MiB)",L"每个镜像的缓存（MiB）"),0,4096,settings_.cache_mib);auto total_memory=numeric(tr(L"Total decoded-data cache (MiB)",L"解压数据缓存总容量（MiB）"),0,4096,settings_.total_cache_mib);auto drives=check(tr(L"Expose local and mapped drives",L"公开本地和映射的驱动器"),settings_.include_drives);auto login=check(tr(L"Start at login",L"登录时启动"),settings_.start_at_login);auto tray=identify(check(tr(L"Show notification area icon",L"显示通知区域图标"),settings_.show_tray_icon),L"UncTray");auto language=combo(tr(L"Language (restart application)",L"语言（重启应用后生效）"),{L"system",L"en-US",L"zh-CN"},settings_.language=="zh-CN"?2:settings_.language=="en-US"?1:0);Grid root_row;root_row.ColumnSpacing(8);ColumnDefinition root_column;root_column.Width(GridLength{1,GridUnitType::Star});root_row.ColumnDefinitions().Append(root_column);ColumnDefinition browse_column;browse_column.Width(GridLength{1,GridUnitType::Auto});root_row.ColumnDefinitions().Append(browse_column);root_row.Children().Append(root);auto browse_root=button(tr(L"Browse",L"浏览"),[this,root]{try{auto p=pick(true);if(!p.empty())root.Text(text(p.front().u16string()));}catch(...){report(std::current_exception());}},L"BrowseUncRoot");browse_root.VerticalAlignment(VerticalAlignment::Bottom);Grid::SetColumn(browse_root,1);root_row.Children().Append(browse_root);children.Append(root_row);children.Append(alias);
     auto alias_editor=panel();
     auto extra=std::make_shared<std::vector<LocalAlias>>(settings_.extra_shares);
     auto list=identify(ListView(),L"ExtraShareList");list.Height(120);alias_editor.Children().Append(list);
@@ -913,5 +946,5 @@ void MainWindow::about_page(){body_.Children().Append(label(L"WinArchiveFSPro",2
     remove_menu.IsEnabled(installed&&state!=MountMenuState::absent);
     menu_actions.Children().Append(register_menu);menu_actions.Children().Append(remove_menu);
     body_.Children().Append(menu_actions);body_.Children().Append(label(tr(L"Read-only archive filesystem manager\nSquashFS · DwarFS · EROFS\nC++23 · WinUI 3 · WinFsp",L"只读存档文件系统管理器\nSquashFS · DwarFS · EROFS\nC++23 · WinUI 3 · WinFsp")));body_.Children().Append(button(tr(L"Check WinFsp runtime",L"检查 WinFsp 运行时"),[this]{try{status_.Text(text(winfsp_runtime_info()));}catch(...){report(std::current_exception());}}));body_.Children().Append(button(tr(L"Open tools folder",L"打开工具目录"),[this]{try{open_in_explorer((application_directory()/L"tools").u16string());}catch(...){report(std::current_exception());}}));}
-void MainWindow::apply_command_line(){try{int count=0;auto raw=CommandLineToArgvW(GetCommandLineW(),&count);if(!raw)return;struct Guard{LPWSTR* p;~Guard(){LocalFree(p);}}guard{raw};std::vector<fs::path> args;for(int i=1;i<count;++i)args.emplace_back(raw[i]);if(args.empty())return;if((args[0]==L"--pack-list"||args[0]==L"--server-paste-list")&&args.size()==2){auto list=fs::absolute(args[1]);if(fs::file_size(list)>16u<<20)throw std::runtime_error("selection list too large");std::ifstream in(list,std::ios::binary);if(!in)throw std::runtime_error("cannot read selection list");std::vector<char> bytes((std::istreambuf_iterator<char>(in)),{});if(bytes.size()%2||bytes.size()>16u<<20)throw std::runtime_error("invalid selection list");std::u16string name;for(size_t i=0;i<bytes.size();i+=2){auto ch=static_cast<char16_t>(static_cast<unsigned char>(bytes[i])|(static_cast<unsigned>(static_cast<unsigned char>(bytes[i+1]))<<8));if(ch)name+=ch;else if(!name.empty()){sources_.emplace_back(name);name.clear();}}if(!name.empty())throw std::runtime_error("invalid selection list");in.close();if(fs::equivalent(list.parent_path(),fs::temp_directory_path())&&list.filename().wstring().starts_with(L"wsq")){std::error_code ec;fs::remove(list,ec);}if(args[0]==L"--server-paste-list"){if(sources_.size()<2)throw std::invalid_argument("Invalid server paste selection");auto paths=std::move(sources_);sources_.clear();auto target=paths.front();paths.erase(paths.begin());run([this,target,paths=std::move(paths)](std::stop_token stop){paste_remote_files(target,paths,stop);return [this]{Close();};},tr(L"Copying on remote server",L"正在服务器上复制文件"));}else navigate(1);}else if(args[0]==L"--pack"&&args.size()>1){sources_.assign(args.begin()+1,args.end());navigate(1);}else if(args[0]==L"--unc"&&args.size()==2){open_image(args[1],3);}else if(args[0]==L"--eject"&&args.size()==2){auto d=args[1].u16string();run([this,d](std::stop_token){eject_volume(d);return [this]{Close();};},tr(L"Ejecting",L"正在弹出"));}else if(args.size()==1)open_image(args[0]);else if(args.size()==2&&(args[0]==L"--open"||args[0]==L"--mount"||args[0]==L"--extract"))open_image(args[1],args[0]==L"--mount"?1:args[0]==L"--extract"?2:0);else throw std::invalid_argument("invalid command line");}catch(...){report(std::current_exception());}}
+void MainWindow::apply_command_line(){try{int count=0;auto raw=CommandLineToArgvW(GetCommandLineW(),&count);if(!raw)return;struct Guard{LPWSTR* p;~Guard(){LocalFree(p);}}guard{raw};std::vector<fs::path> args;for(int i=1;i<count;++i)args.emplace_back(raw[i]);if(args.empty())return;if((args[0]==L"--pack-list"||args[0]==L"--server-paste-list")&&args.size()==2){auto list=fs::absolute(args[1]);if(fs::file_size(list)>16u<<20)throw std::runtime_error("selection list too large");std::ifstream in(list,std::ios::binary);if(!in)throw std::runtime_error("cannot read selection list");std::vector<char> bytes((std::istreambuf_iterator<char>(in)),{});if(bytes.size()%2||bytes.size()>16u<<20)throw std::runtime_error("invalid selection list");std::u16string name;for(size_t i=0;i<bytes.size();i+=2){auto ch=static_cast<char16_t>(static_cast<unsigned char>(bytes[i])|(static_cast<unsigned>(static_cast<unsigned char>(bytes[i+1]))<<8));if(ch)name+=ch;else if(!name.empty()){sources_.emplace_back(name);name.clear();}}if(!name.empty())throw std::runtime_error("invalid selection list");in.close();if(fs::equivalent(list.parent_path(),fs::temp_directory_path())&&list.filename().wstring().starts_with(L"wsq")){std::error_code ec;fs::remove(list,ec);}if(args[0]==L"--server-paste-list"){if(sources_.size()<2)throw std::invalid_argument("Invalid server paste selection");auto paths=std::move(sources_);sources_.clear();auto target=paths.front();paths.erase(paths.begin());run([this,target,paths=std::move(paths)](std::stop_token stop){paste_remote_files(target,paths,stop);return [this]{Close();};},tr(L"Copying on remote server",L"正在服务器上复制文件"));}else navigate(1);}else if(args[0]==L"--pack"&&args.size()>1){sources_.assign(args.begin()+1,args.end());navigate(1);}else if(args[0]==L"--batch-extract"&&args.size()>=3){std::vector<fs::path> images(args.begin()+2,args.end());extract_batch_gui(std::make_shared<BatchExtraction>(BatchExtraction{std::move(images),args[1],{},0}));}else if(args[0]==L"--unc"&&args.size()==2){open_image(args[1],3);}else if(args[0]==L"--eject"&&args.size()==2){auto d=args[1].u16string();run([this,d](std::stop_token){eject_volume(d);return [this]{Close();};},tr(L"Ejecting",L"正在弹出"));}else if(args.size()==1)open_image(args[0]);else if(args.size()==2&&(args[0]==L"--open"||args[0]==L"--mount"||args[0]==L"--extract"))open_image(args[1],args[0]==L"--mount"?1:args[0]==L"--extract"?2:0);else throw std::invalid_argument("invalid command line");}catch(...){report(std::current_exception());}}
 }

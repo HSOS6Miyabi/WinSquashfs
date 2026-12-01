@@ -52,8 +52,15 @@ private:
     fire_and_forget refresh_devices(archivefs::Settings settings,Microsoft::UI::Xaml::Controls::ListView list,
         std::shared_ptr<std::vector<std::u16string>> paths,Microsoft::UI::Xaml::Controls::TextBlock state,Microsoft::UI::Xaml::Controls::Button refresh);
     void open_image(std::filesystem::path path,int mode=0,std::u16string drive={});
-    fire_and_forget unlock_archive_path(std::filesystem::path path,int mode,std::u16string drive,bool rejected,std::filesystem::path resume_path={});
+    fire_and_forget unlock_archive_path(std::filesystem::path path,int mode,std::u16string drive,bool rejected,std::filesystem::path resume_path={},std::function<void()> on_unlocked={});
     void unlock_archive();
+    struct BatchExtraction {
+        std::vector<std::filesystem::path> sources;
+        std::filesystem::path destination;
+        std::vector<std::filesystem::path> outputs;
+        std::size_t next=0;
+    };
+    void extract_batch_gui(std::shared_ptr<BatchExtraction> batch);
     void open_error(std::filesystem::path path,int mode,std::u16string drive,std::exception_ptr error);
     void refresh_entries();
     void search_subtree();fire_and_forget preview_selected();void extract(bool all);void mount_image();

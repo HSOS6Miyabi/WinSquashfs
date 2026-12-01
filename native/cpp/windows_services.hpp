@@ -49,7 +49,7 @@ std::u16string register_unc_alias(const std::filesystem::path& source,std::stop_
 void open_unc(const std::filesystem::path& source,std::stop_token stop={});
 class MountedVolume {
 public:
-    MountedVolume(const std::filesystem::path& source,const std::filesystem::path& decoders,std::u16string drive={});
+    MountedVolume(const std::filesystem::path& source,const std::filesystem::path& decoders,std::u16string drive={},ArchivePasswordPtr password={});
     ~MountedVolume();
     MountedVolume(const MountedVolume&)=delete;
     MountedVolume& operator=(const MountedVolume&)=delete;

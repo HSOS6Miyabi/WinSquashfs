@@ -155,8 +155,12 @@ int cli(std::vector<std::u16string> args) {
     if(args.size()==1&&(args[0]==u"--version"||args[0]==u"version")) {std::cout<<ARCHIVEFS_VERSION<<'\n';return 0;}
     if(args.empty()) throw UsageError("invalid command arguments");
     const auto command=args[0];
-    if(password&&command!=u"info"&&command!=u"list"&&command!=u"search"&&command!=u"read"&&command!=u"readlink"&&command!=u"verify"&&command!=u"unpack"&&command!=u"password-save"&&command!=u"password-session")
-        throw UsageError("Password option is only supported for archive reads and password-save");
+    if(password&&command!=u"info"&&command!=u"list"&&command!=u"search"&&command!=u"read"&&command!=u"readlink"&&command!=u"verify"&&command!=u"unpack"&&command!=u"password-save"&&command!=u"password-session"
+#ifdef ARCHIVEFS_WITH_WINFSP
+       &&command!=u"mount"
+#endif
+       )
+        throw UsageError("Password option is only supported for archive reads, mounting and credential commands");
 #ifdef _WIN32
     if((command==u"password-save"||command==u"password-session")&&args.size()==2&&password){
         ArchiveTree tree(open_archive(std::filesystem::path(args[1]),modules,password));
@@ -204,7 +208,7 @@ int cli(std::vector<std::u16string> args) {
     if(command==u"unc-alias"&&args.size()==2){ConsoleCancellation c;std::cout<<to_utf8(register_unc_alias(args[1],c.stop.get_token()))<<'\n';return 0;}
     if(command==u"unc-open"&&args.size()==2){ConsoleCancellation c;open_unc(args[1],c.stop.get_token());return 0;}
     if(command==u"eject"&&args.size()==2){eject_volume(args[1]);return 0;}
-    if(command==u"mount"&&(args.size()==2||args.size()==3)){ConsoleCancellation c;MountedVolume mount(args[1],modules,args.size()==3?args[2]:u"");std::cout<<to_utf8(mount.drive())<<std::endl;mount.wait(c.stop.get_token());return 0;}
+    if(command==u"mount"&&(args.size()==2||args.size()==3)){ConsoleCancellation c;MountedVolume mount(args[1],modules,args.size()==3?args[2]:u"",password);std::cout<<to_utf8(mount.drive())<<std::endl;mount.wait(c.stop.get_token());return 0;}
     if(command==u"serve"&&(args.size()==3||args.size()==4)){auto idle=args.size()==4?number(args[3]):60;if(idle>86400)throw std::invalid_argument("invalid idle timeout");ConsoleCancellation c;serve_share({args[1],args[2]},modules,static_cast<unsigned>(idle),c.stop.get_token());return 0;}
 #endif
     if(args.size()<2)throw UsageError("invalid command arguments");
