@@ -17,6 +17,14 @@ jobs:
       - uses: ilammy/msvc-dev-cmd@v1
         with:
           arch: arm64
+      - name: Validate PowerShell test scripts
+        shell: pwsh
+        run: |
+          foreach($path in @('tests/prepare-ci-desktop.ps1','tests/modern-mount-ui.ps1','tests/focused-explorer-package.ps1')){
+            $tokens=$null;$errors=$null
+            [void][System.Management.Automation.Language.Parser]::ParseFile((Resolve-Path $path).Path,[ref]$tokens,[ref]$errors)
+            if($errors.Count){throw ($errors | Out-String)}
+          }
       - name: Compile native Explorer components and isolated command harness
         shell: pwsh
         run: |
