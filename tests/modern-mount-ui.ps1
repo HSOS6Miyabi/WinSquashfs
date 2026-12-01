@@ -35,16 +35,49 @@ public static class ArchiveFSExplorerInput {
     [DllImport("user32.dll")] public static extern bool ShowWindowAsync(IntPtr window,int command);
     [DllImport("user32.dll")] public static extern bool SetCursorPos(int x,int y);
     [DllImport("user32.dll")] public static extern IntPtr SetThreadDpiAwarenessContext(IntPtr value);
-    [DllImport("user32.dll")] public static extern void mouse_event(uint flags,uint dx,uint dy,uint data,UIntPtr info);
-    public static void RightClick(int x,int y) {
-        if(!SetCursorPos(x,y)) throw new InvalidOperationException("Could not position cursor");
-        mouse_event(0x0008,0,0,0,UIntPtr.Zero);
-        mouse_event(0x0010,0,0,0,UIntPtr.Zero);
+    [StructLayout(LayoutKind.Sequential)] public struct MouseInput {
+        public int X,Y;
+        public uint Data,Flags,Time;
+        public UIntPtr Extra;
     }
-    public static void LeftClick(int x,int y) {
+    [StructLayout(LayoutKind.Sequential)] public struct KeyboardInput {
+        public ushort Key,Scan;
+        public uint Flags,Time;
+        public UIntPtr Extra;
+    }
+    [StructLayout(LayoutKind.Explicit)] public struct InputUnion {
+        [FieldOffset(0)] public MouseInput Mouse;
+        [FieldOffset(0)] public KeyboardInput Keyboard;
+    }
+    [StructLayout(LayoutKind.Sequential)] public struct Input {
+        public uint Type;
+        public InputUnion Value;
+    }
+    [DllImport("user32.dll",SetLastError=true)]
+    static extern uint SendInput(uint count,Input[] inputs,int size);
+    static void Send(Input input) {
+        if(SendInput(1,new[]{input},Marshal.SizeOf(typeof(Input)))!=1)
+            throw new System.ComponentModel.Win32Exception(Marshal.GetLastWin32Error(),"SendInput failed");
+    }
+    static void Mouse(uint flags) {
+        Send(new Input{Type=0,Value=new InputUnion{Mouse=new MouseInput{Flags=flags}}});
+    }
+    static void Key(ushort key,uint flags) {
+        Send(new Input{Type=1,Value=new InputUnion{Keyboard=new KeyboardInput{Key=key,Flags=flags}}});
+    }
+    static void Click(int x,int y,uint down,uint up) {
         if(!SetCursorPos(x,y)) throw new InvalidOperationException("Could not position cursor");
-        mouse_event(0x0002,0,0,0,UIntPtr.Zero);
-        mouse_event(0x0004,0,0,0,UIntPtr.Zero);
+        System.Threading.Thread.Sleep(100);
+        Mouse(down);
+        System.Threading.Thread.Sleep(100);
+        Mouse(up);
+    }
+    public static void RightClick(int x,int y) { Click(x,y,0x0008,0x0010); }
+    public static void LeftClick(int x,int y) { Click(x,y,0x0002,0x0004); }
+    public static void MenuKey() {
+        Key(0x5D,1);
+        System.Threading.Thread.Sleep(100);
+        Key(0x5D,3);
     }
 }
 '@
@@ -145,12 +178,25 @@ try{
         [ArchiveFSExplorerInput]::SetForegroundWindow($hwnd)|Out-Null
         throw "File selection is covered by $([ArchiveFSExplorerInput]::Describe($visible))"
     } 'Explorer file is visible at its clickable point' 20
+    $item.SetFocus()
+    [ArchiveFSExplorerInput]::SetForegroundWindow($hwnd)|Out-Null
+    Start-Sleep -Milliseconds 400
     [ArchiveFSExplorerInput]::RightClick([int]$point.X,[int]$point.Y)
-    $null=Wait-Explorer {
+    $modernMenu={
         $more=Find-MenuElement 'Show more options'
         if(!$more){$more=Find-MenuElement '显示更多选项'}
         $more
-    } 'Windows 11 modern context menu'
+    }
+    try{$null=Wait-Explorer $modernMenu 'Windows 11 modern context menu' 8}
+    catch{
+        Save-MenuScreenshot 'win11-right-click-attempt.png'
+        [ArchiveFSExplorerInput]::SetForegroundWindow($hwnd)|Out-Null
+        $window.Document.SelectItem($shellItem,0x1d)
+        $item=Wait-Explorer {Find-FileElement $automation} 'selected archive item'
+        $item.SetFocus()
+        [ArchiveFSExplorerInput]::MenuKey()
+        $null=Wait-Explorer $modernMenu 'Windows 11 modern context menu from keyboard'
+    }
     $mount=Wait-Explorer {Find-MenuElement 'Mount (WinArchiveFSPro)'} 'first-level WinArchiveFSPro Mount command'
     Save-MenuScreenshot 'win11-modern-mount-menu.png'
     $invoke=$null
