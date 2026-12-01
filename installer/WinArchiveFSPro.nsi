@@ -95,8 +95,8 @@ LangString MountMenuPageSubtitle ${LANG_ENGLISH} "Choose whether to register the
 LangString MountMenuPageSubtitle ${LANG_SIMPCHINESE} "选择是否注册挂载命令。"
 LangString MountMenuCheckbox ${LANG_ENGLISH} "Add Mount (WinArchiveFSPro) to supported file types"
 LangString MountMenuCheckbox ${LANG_SIMPCHINESE} "为受支持的文件类型添加挂载（WinArchiveFSPro）菜单"
-LangString MountMenuHint ${LANG_ENGLISH} "You can change this later in Tools and about. On Windows 11, open Show more options to access the classic menu."
-LangString MountMenuHint ${LANG_SIMPCHINESE} "安装后可以在工具与关于页面修改此选项。Windows 11 中可通过显示更多选项访问传统右键菜单。"
+LangString MountMenuHint ${LANG_ENGLISH} "You can change this later in Tools and about. On Windows 11, a signed Explorer package enables the modern menu; otherwise use Show more options."
+LangString MountMenuHint ${LANG_SIMPCHINESE} "安装后可以在工具与关于页面修改此选项。Windows 11 中，已签名的扩展包可启用新版右键菜单；其他情况可通过显示更多选项访问。"
 LangString MountMenuError ${LANG_ENGLISH} "Could not update the Explorer Mount command."
 LangString MountMenuError ${LANG_SIMPCHINESE} "无法更新资源管理器挂载命令。"
 
@@ -297,6 +297,8 @@ Section "WinArchiveFSPro"
   SetRegView ${PRODUCT_REGVIEW}
   SetShellVarContext all
   SetOutPath "$INSTDIR\app"
+  Delete "$INSTDIR\app\WinArchiveFSPro.Explorer-x64.msix"
+  Delete "$INSTDIR\app\WinArchiveFSPro.Explorer-arm64.msix"
   File /r "${DIST_DIR}\*"
   ExecWait '"$INSTDIR\app\archivefs.exe" migrate-settings' $1
   ${If} $1 != 0
@@ -407,6 +409,16 @@ Function un.onInit
 FunctionEnd
 
 Section "Uninstall"
+  IfFileExists "$INSTDIR\app\archivefs.exe" 0 mount_cleanup_done
+  ClearErrors
+  ExecWait '"$INSTDIR\app\archivefs.exe" mount-menu disable' $1
+  ${If} ${Errors}
+  ${OrIf} $1 != 0
+    MessageBox MB_ICONSTOP "$(MountMenuError)" /SD IDOK
+    SetErrorLevel 1
+    Quit
+  ${EndIf}
+  mount_cleanup_done:
   IfFileExists "$INSTDIR\app\WinArchiveFSPro.Unc.exe" 0 +2
     ExecWait '"$INSTDIR\app\WinArchiveFSPro.Unc.exe" --stop'
   ReadRegStr $0 HKCU "Software\Microsoft\Windows\CurrentVersion\Run" "WinArchiveFSProUNC"

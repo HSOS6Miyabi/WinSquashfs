@@ -4,6 +4,8 @@
 #include <windows.h>
 #include <shellapi.h>
 #include <shlobj.h>
+#include <appmodel.h>
+#include <cwchar>
 #include <iterator>
 #include <optional>
 #include <stdexcept>
@@ -61,6 +63,63 @@ bool open_associations(RegistryKey& key,REGSAM access){
     check_registry(rc,"open Explorer integration");
     return true;
 }
+
+std::wstring native_architecture(){
+    USHORT process=0,native=0;
+    using Query=BOOL (WINAPI*)(HANDLE,USHORT*,USHORT*);
+    auto fn=reinterpret_cast<Query>(GetProcAddress(GetModuleHandleW(L"kernel32.dll"),"IsWow64Process2"));
+    if(fn&&fn(GetCurrentProcess(),&process,&native)){
+        if(native==IMAGE_FILE_MACHINE_AMD64)return L"x64";
+        if(native==IMAGE_FILE_MACHINE_ARM64)return L"arm64";
+        return L"other";
+    }
+    SYSTEM_INFO info{};GetNativeSystemInfo(&info);
+    if(info.wProcessorArchitecture==PROCESSOR_ARCHITECTURE_AMD64)return L"x64";
+    if(info.wProcessorArchitecture==PROCESSOR_ARCHITECTURE_ARM64)return L"arm64";
+    return L"other";
+}
+bool supports_modern_menu(){
+    auto build=registry_string(HKEY_LOCAL_MACHINE,L"Software\\Microsoft\\Windows NT\\CurrentVersion",L"CurrentBuildNumber");
+    if(!build)return false;
+    wchar_t* end=nullptr;auto number=wcstoul(build->c_str(),&end,10);
+    return end&&!*end&&number>=22000&&native_architecture()!=L"other";
+}
+std::optional<std::wstring> package_family(){
+    return registry_string(HKEY_LOCAL_MACHINE,L"Software\\WinArchiveFSPro",L"ExplorerPackageFamily");
+}
+bool package_available(){
+    return supports_modern_menu()&&fs::is_regular_file(application_directory()/(L"WinArchiveFSPro.Explorer-"+native_architecture()+L".msix"));
+}
+bool package_registered_for_user(){
+    auto family=package_family();if(!family||family->empty())return false;
+    UINT32 count=0,length=0;
+    auto rc=GetPackagesByPackageFamily(family->c_str(),&count,nullptr,&length,nullptr);
+    return (rc==ERROR_SUCCESS||rc==ERROR_INSUFFICIENT_BUFFER)&&count!=0;
+}
+void update_explorer_package(std::wstring_view operation){
+    auto app=application_directory();
+    auto script=app/L"modern-menu.ps1";
+    if(!fs::is_regular_file(script))throw std::runtime_error("Explorer package registration script is missing");
+    // Sysnative bypasses WOW64 redirection when the application is 32-bit.
+    wchar_t windows[32768]{};
+    auto count=GetWindowsDirectoryW(windows,static_cast<UINT>(std::size(windows)));
+    if(!count||count>=std::size(windows))fail("GetWindowsDirectoryW");
+    auto system=fs::path(windows)/L"System32";
+    if(sizeof(void*)==4&&native_architecture()!=L"other")system=fs::path(windows)/L"Sysnative";
+    auto powershell=system/L"WindowsPowerShell"/L"v1.0"/L"powershell.exe";
+    auto command=L"\""+powershell.wstring()+L"\" -NoLogo -NoProfile -NonInteractive -ExecutionPolicy Bypass -File \""+
+        script.wstring()+L"\" -Mode "+std::wstring(operation)+L" -Architecture "+native_architecture()+
+        L" -RegistryView "+(sizeof(void*)==4?L"32":L"64");
+    STARTUPINFOW si{};si.cb=sizeof(si);PROCESS_INFORMATION pi{};
+    if(!CreateProcessW(powershell.c_str(),command.data(),nullptr,nullptr,FALSE,CREATE_NO_WINDOW,nullptr,
+                       app.c_str(),&si,&pi))fail("start Explorer package registration");
+    ProcessHandle process,thread;process.value=pi.hProcess;thread.value=pi.hThread;
+    if(WaitForSingleObject(process.value,INFINITE)!=WAIT_OBJECT_0)fail("wait for Explorer package registration");
+    DWORD result=0;
+    if(!GetExitCodeProcess(process.value,&result))fail("Explorer package registration exit code");
+    if(result)throw std::runtime_error("Windows 11 Explorer package registration failed (exit "+std::to_string(result)+")");
+}
+
 void notify_explorer(){SHChangeNotify(SHCNE_ASSOCCHANGED,SHCNF_IDLIST,nullptr,nullptr);}
 }
 
@@ -87,8 +146,11 @@ MountMenuState mount_menu_state(){
         if(actual&&CompareStringOrdinal(actual->c_str(),-1,expected.c_str(),-1,TRUE)==CSTR_EQUAL)
             ++complete;
     }
-    if(!present)return MountMenuState::absent;
-    return complete==std::size(mount_extensions)?MountMenuState::registered:MountMenuState::incomplete;
+    if(!present)return package_family()?MountMenuState::incomplete:MountMenuState::absent;
+    if(complete!=std::size(mount_extensions))return MountMenuState::incomplete;
+    if(package_available()&&!package_registered_for_user())return MountMenuState::incomplete;
+    if(!package_available()&&package_family())return MountMenuState::incomplete;
+    return MountMenuState::registered;
 }
 
 void set_mount_menu(bool enable,bool chinese){
@@ -99,11 +161,11 @@ void set_mount_menu(bool enable,bool chinese){
     if(enable){
         check_registry(RegCreateKeyExW(HKEY_LOCAL_MACHINE,mount_associations,0,nullptr,0,
             KEY_READ|KEY_WRITE|DELETE|KEY_WOW64_64KEY,nullptr,&root.value,nullptr),"open Explorer integration");
-    }else if(!open_associations(root,KEY_READ|KEY_WRITE|DELETE))return;
+    }else open_associations(root,KEY_READ|KEY_WRITE|DELETE);
     struct NotifyOnExit{~NotifyOnExit(){notify_explorer();}} notify;
     auto command=command_line();
     auto icon=L"\""+(application_directory()/L"Assets"/L"app-icon.ico").wstring()+L"\",0";
-    for(auto ext:mount_extensions){
+    if(root.value)for(auto ext:mount_extensions){
         auto path=verb_key(ext);
         if(!enable){
             auto rc=RegDeleteTreeW(root.value,path.c_str());
@@ -119,6 +181,11 @@ void set_mount_menu(bool enable,bool chinese){
         check_registry(RegCreateKeyExW(key.value,L"command",0,nullptr,0,KEY_WRITE,nullptr,&verb.value,nullptr),
             "register Mount command");
         write_string(verb.value,nullptr,command);
+    }
+    if(enable&&package_available()){
+        update_explorer_package(L"enable");
+    }else if(package_family()||(!enable&&package_available())){
+        update_explorer_package(L"disable");
     }
     if(mount_menu_state()!=(enable?MountMenuState::registered:MountMenuState::absent))
         throw std::runtime_error("Explorer Mount command registration is incomplete");
@@ -144,7 +211,10 @@ void request_mount_menu(bool enable,bool chinese){
     if(!process.value)throw std::runtime_error("Explorer integration helper did not start");
     if(WaitForSingleObject(process.value,INFINITE)!=WAIT_OBJECT_0)fail("wait for Explorer integration");
     DWORD result=0;if(!GetExitCodeProcess(process.value,&result))fail("Explorer integration exit code");
-    if(result||mount_menu_state()!=(enable?MountMenuState::registered:MountMenuState::absent))
+    if(result)throw std::runtime_error("Could not update the Explorer Mount command");
+    if(enable&&package_available()&&!package_registered_for_user())
+        update_explorer_package(L"register-user");
+    if(mount_menu_state()!=(enable?MountMenuState::registered:MountMenuState::absent))
         throw std::runtime_error("Could not update the Explorer Mount command");
 }
 }

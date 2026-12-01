@@ -24,8 +24,17 @@ foreach($arch in $architectures){
 }
 New-Item -ItemType Directory -Path $output | Out-Null
 $env:ARCHIVEFS_SIGN_SCRIPT=$signScript
+$explorerPackages=@{}
+$packageStage=Join-Path $output 'explorer-packages'
 $manifest=@()
 try{
+    New-Item -ItemType Directory -Path $packageStage|Out-Null
+    foreach($nativeArch in @('x64','arm64')){
+        $nativeDir=if($nativeArch -eq 'x64'){'dist'}else{"dist-$nativeArch"}
+        $package=Join-Path $packageStage "WinArchiveFSPro.Explorer-$nativeArch.msix"
+        & (Join-Path $PSScriptRoot 'build-explorer-package.ps1') -AppDirectory (Join-Path $source $nativeDir) -Architecture $nativeArch -CertificateThumbprint $env:ARCHIVEFS_SIGNING_CERT_SHA1 -Output $package
+        $explorerPackages[$nativeArch]=$package
+    }
     foreach($arch in $architectures){
         $directory=if($arch -eq 'x64'){'dist'}else{"dist-$arch"}
         $dist=Join-Path $output $directory
@@ -34,6 +43,11 @@ try{
             $file=Join-Path $dist $name
             & $signScript -Path $file
             $manifest+= [ordered]@{architecture=$arch;file="$directory/$name";sha256=(Get-FileHash -Algorithm SHA256 -LiteralPath $file).Hash.ToLowerInvariant()}
+        }
+        foreach($nativeArch in @('x64','arm64')){
+            $file=Join-Path $dist "WinArchiveFSPro.Explorer-$nativeArch.msix"
+            Copy-Item -LiteralPath $explorerPackages[$nativeArch] -Destination $file
+            $manifest+=[ordered]@{architecture=$arch;file="$directory/WinArchiveFSPro.Explorer-$nativeArch.msix";sha256=(Get-FileHash -Algorithm SHA256 -LiteralPath $file).Hash.ToLowerInvariant()}
         }
         $setup=Join-Path $output "WinArchiveFSPro-Setup-$arch.exe"
         & $nsis "/DPRODUCT_VERSION=$($props.Version)" "/DWINFSP_MIN_VERSION=$($props.WinFspRuntimeVersion).0" "/DPRODUCT_ARCH=$arch" "/DDIST_DIR=$dist" "/DSETUP_OUTPUT=$setup" '/DARCHIVEFS_SIGN_INSTALLER' (Join-Path $root 'installer/WinArchiveFSPro.nsi')
@@ -45,4 +59,5 @@ try{
     Write-Host 'PASS all three signed application distributions and installers'
 }finally{
     Remove-Item Env:\ARCHIVEFS_SIGN_SCRIPT -ErrorAction SilentlyContinue
+    Remove-Item -LiteralPath $packageStage -Recurse -Force -ErrorAction SilentlyContinue
 }
