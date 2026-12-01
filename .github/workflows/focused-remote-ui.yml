@@ -1,0 +1,69 @@
+name: Focused remote connection UI integration
+on:
+  push:
+    branches: ['test/remote-ui-7306c3e']
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: focused-remote-ui-${ github.ref }
+  cancel-in-progress: true
+jobs:
+  remote-ui:
+    runs-on: windows-2025
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Restore verified WinFsp installer
+        uses: actions/cache@v4
+        with:
+          path: artifacts/winfsp.msi
+          key: archivefs-winfsp-msi-v1-${ hashFiles('Directory.Build.props') }
+      - name: Install WinFsp SDK and driver
+        shell: pwsh
+        run: ./scripts/install-winfsp.ps1
+      - uses: ilammy/msvc-dev-cmd@v1
+      - uses: actions/cache@v4
+        with:
+          path: .deps/vcpkg-installed
+          key: archivefs-core-static-md-v2-${ runner.os }
+      - uses: actions/cache@v4
+        with:
+          path: ~/.nuget/packages
+          key: archivefs-winui-v1-x64-${ hashFiles('native/cpp/gui/WinArchiveFSPro.vcxproj') }
+      - name: Build native core, UNC service and WinUI
+        shell: pwsh
+        run: |
+          $vcpkg=$env:VCPKG_INSTALLATION_ROOT
+          if(!$vcpkg){$vcpkg=$env:VCPKG_ROOT}
+          $ports=Join-Path $PWD '.deps/vcpkg-installed'
+          & "$vcpkg/vcpkg.exe" install 'libarchive[core,bzip2,lz4,lzma,zstd]' nlohmann-json xxhash 'curl[core,ssl]' 'libxml2[core]' 'libssh2[core,zlib]' --classic --recurse --triplet=x64-windows-static-md "--x-install-root=$ports"
+          if($LASTEXITCODE){exit $LASTEXITCODE}
+          cmake -S native/cpp -B build/remote-ui -G Ninja -DCMAKE_BUILD_TYPE=Release "-DCMAKE_TOOLCHAIN_FILE=$vcpkg/scripts/buildsystems/vcpkg.cmake" -DVCPKG_TARGET_TRIPLET=x64-windows-static-md "-DVCPKG_INSTALLED_DIR=$ports" -DCMAKE_MSVC_RUNTIME_LIBRARY=MultiThreadedDLL -DARCHIVEFS_WITH_DWARFS=OFF -DBUILD_TESTING=OFF -DVCPKG_MANIFEST_MODE=OFF
+          if($LASTEXITCODE){exit $LASTEXITCODE}
+          cmake --build build/remote-ui --target archivefs-read WinArchiveFSPro.Unc --parallel 4
+          if($LASTEXITCODE){exit $LASTEXITCODE}
+          $out=Join-Path $PWD 'artifacts/dist'
+          New-Item -ItemType Directory -Force $out,"$out/Assets"|Out-Null
+          Copy-Item build/remote-ui/archivefs_core.dll,build/remote-ui/WinArchiveFSPro.Unc.exe $out
+          Copy-Item build/remote-ui/archivefs-read.exe "$out/archivefs.exe"
+          Copy-Item src/App/Assets/*.ico "$out/Assets"
+          $core=(Resolve-Path build/remote-ui/archivefs_core.lib).Path
+          msbuild native/cpp/gui/WinArchiveFSPro.vcxproj /restore /m /p:Configuration=Release /p:Platform=x64 "/p:ArchiveFSCoreLib=$core" "/p:OutDir=$out/" /p:WindowsAppSDKSelfContained=true
+          if($LASTEXITCODE){exit $LASTEXITCODE}
+      - name: Install S3 test server
+        run: python -m pip install 'moto[server]' boto3
+      - name: Exercise bilingual remote connection UI
+        shell: powershell
+        run: |
+          ./native/cpp/scripts/windows_ui.ps1 -AppDirectory artifacts/dist -Language en-US -RemoteOnly
+          ./native/cpp/scripts/windows_ui.ps1 -AppDirectory artifacts/dist -Language zh-CN -RemoteOnly
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: focused-remote-ui-screenshots
+          path: artifacts/screenshots/
+          if-no-files-found: ignore

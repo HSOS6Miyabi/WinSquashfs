@@ -172,7 +172,26 @@ def ssh(root):
             process.communicate()
 
 
-if __name__ == "__main__" and "--s3-winfsp" in sys.argv[2:]:
+def serve_s3(port_file):
+    import boto3
+    from moto.server import ThreadedMotoServer
+    p = port()
+    server = ThreadedMotoServer(ip_address="127.0.0.1", port=p, verbose=False)
+    server.start()
+    try:
+        client = boto3.client("s3", endpoint_url=f"http://127.0.0.1:{p}", region_name="us-east-1",
+                              aws_access_key_id="ui-access-key", aws_secret_access_key="test")
+        client.create_bucket(Bucket="ui-test-bucket")
+        client.put_object(Bucket="ui-test-bucket", Key="documents/projects/sample.txt", Body=b"S3 remote UI test")
+        Path(port_file).write_text(str(p), encoding="ascii")
+        threading.Event().wait()
+    finally:
+        server.stop()
+
+
+if __name__ == "__main__" and len(sys.argv) == 3 and sys.argv[1] == "--serve-s3":
+    serve_s3(sys.argv[2])
+elif __name__ == "__main__" and "--s3-winfsp" in sys.argv[2:]:
     s3(winfsp=True)
 elif __name__ == "__main__":
     with tempfile.TemporaryDirectory(prefix="archivefs-remote-") as tmp:
