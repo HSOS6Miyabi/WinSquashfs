@@ -56,12 +56,12 @@ try{
     $native=@([regex]::Matches($header,'L"(\.[A-Za-z0-9]+)"')|ForEach-Object {$_.Groups[1].Value})
     if(!$extensions.Count -or ($extensions -join ',') -ne ($native -join ',')){throw 'Mount format registrations differ'}
     $types=foreach($ext in $extensions){
-        '            <desktop4:ItemType Type="'+$ext+'"><desktop4:Verb Id="Mount" Clsid="85452db8-bebe-4aa8-8fef-91ae433c5e76"/></desktop4:ItemType>'
+        '            <desktop4:ItemType Type="'+$ext+'"><desktop4:Verb Id="Mount'+$ext.Substring(1)+'" Clsid="85452db8-bebe-4aa8-8fef-91ae433c5e76"/></desktop4:ItemType>'
     }
-    $manifest=(Get-Content (Join-Path $root 'installer\Explorer.AppxManifest.xml') -Raw).
-        Replace('@PUBLISHER@',[Security.SecurityElement]::Escape($cert.Subject)).
-        Replace('@VERSION@',"$version.0").Replace('@ARCH@',$Architecture).
-        Replace('@ITEMTYPES@',($types -join [Environment]::NewLine))
+    $manifest=Get-Content (Join-Path $root 'installer\Explorer.AppxManifest.xml') -Raw
+    $manifest=$manifest.Replace('@PUBLISHER@',[Security.SecurityElement]::Escape($cert.Subject))
+    $manifest=$manifest.Replace('@VERSION@',"$version.0").Replace('@ARCH@',$Architecture)
+    $manifest=$manifest.Replace('@ITEMTYPES@',($types -join [Environment]::NewLine))
     [xml]$xml=$manifest
     [IO.File]::WriteAllText("$stage\AppxManifest.xml",$manifest,[Text.UTF8Encoding]::new($false))
     New-Item -ItemType Directory -Force (Split-Path -Parent $outputPath)|Out-Null

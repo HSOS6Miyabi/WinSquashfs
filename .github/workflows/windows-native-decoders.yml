@@ -259,6 +259,13 @@ jobs:
             if($registry.OpenSubKey('SOFTWARE\WinArchiveFSPro')){throw 'Application registry key remains after uninstall'}
             $registry.Dispose()
           }
+      - name: Validate signed Windows 11 Explorer command package
+        if: matrix.arch == 'arm64'
+        shell: pwsh
+        timeout-minutes: 30
+        run: |
+          $nsis=Join-Path ([Environment]::GetEnvironmentVariable('ProgramFiles(x86)')) 'NSIS\makensis.exe'
+          ./tests/modern-mount.ps1 -Distribution artifacts/dist-arm64 -Harness build/production/archivefs-modern-mount-test.exe -MakeNsis $nsis -Architecture arm64
       - uses: actions/upload-artifact@v4
         if: always()
         with:

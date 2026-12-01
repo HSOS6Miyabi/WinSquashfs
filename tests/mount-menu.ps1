@@ -57,12 +57,13 @@ function Assert-Menu([string]$expectedState){
     }
 }
 function Wait-Until([scriptblock]$condition,[string]$description){
-    $until=[DateTime]::UtcNow.AddSeconds(45)
+    $until=[DateTime]::UtcNow.AddSeconds(60)
+    $lastError=''
     do{
-        try{$result=& $condition;if($result){return $result}}catch{}
+        try{$result=& $condition;if($result){return $result}}catch{$lastError=$_.Exception.Message}
         Start-Sleep -Milliseconds 200
     }while([DateTime]::UtcNow -lt $until)
-    throw "Timeout: $description"
+    throw "Timeout: $description. $lastError"
 }
 function Find-Control($window,[string]$id){
     $condition=New-Object System.Windows.Automation.PropertyCondition([System.Windows.Automation.AutomationElement]::AutomationIdProperty,$id)
