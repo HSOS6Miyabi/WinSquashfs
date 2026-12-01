@@ -4,7 +4,7 @@ $ErrorActionPreference='Stop'
 $repo=(Resolve-Path (Join-Path $PSScriptRoot '..')).Path
 $build=(Resolve-Path -LiteralPath $BuildDirectory).Path
 $name='HSOS6Miyabi.WinArchiveFSPro.Explorer'
-$root=Join-Path $env:TEMP ('ArchiveFSExplorerIsolated-'+[guid]::NewGuid().ToString('N'))
+$root=Join-Path $env:USERPROFILE ('ArchiveFSExplorerIsolated-'+[guid]::NewGuid().ToString('N'))
 $app=Join-Path $root 'app'
 $cert=$null
 $registered=$false
@@ -57,8 +57,12 @@ try{
     $dll=Join-Path $app 'WinArchiveFSPro.ExplorerCommand.dll'
     Invoke-Checked $harness @('dll',$dll,$image,"$root\unrelated.txt","$root\folder.zip")
     Invoke-Checked $harness @('package',$dll,$image,"$root\unrelated.txt","$root\folder.zip")
-    Invoke-Checked $harness @('invoke',$dll,$image,"$root\unrelated.txt","$root\folder.zip")
     $marker=Join-Path $app 'mount-invocation.txt'
+    $target=Join-Path $app 'WinArchiveFSPro.exe'
+    Invoke-Checked $target @('--mount',$image)
+    if(!(Test-Path $marker) -or [IO.File]::ReadAllText($marker) -ne $image){throw 'Direct launch of isolated target failed'}
+    Remove-Item -LiteralPath $marker -Force
+    Invoke-Checked $harness @('invoke',$dll,$image,"$root\unrelated.txt","$root\folder.zip")
     function Assert-Invocation{
         $deadline=[DateTime]::UtcNow.AddSeconds(30)
         do{
@@ -67,7 +71,8 @@ try{
             }
             Start-Sleep -Milliseconds 200
         }while([DateTime]::UtcNow -lt $deadline)
-        throw 'Explorer command did not forward the selected filename'
+        if(Test-Path $marker){throw "Explorer command forwarded '$([IO.File]::ReadAllText($marker))'; expected '$image'"}
+        throw "Explorer command did not create its invocation file at $marker"
     }
     Assert-Invocation
     Remove-Item -LiteralPath $marker -Force

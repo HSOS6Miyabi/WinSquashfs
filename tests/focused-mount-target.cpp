@@ -1,9 +1,12 @@
 // SPDX-License-Identifier: GPL-3.0-only
 #include <windows.h>
+#include <appmodel.h>
 #include <filesystem>
 #include <fstream>
 #include <cwchar>
 int wmain(int argc,wchar_t** argv){
+    UINT32 length=0;
+    if(GetCurrentPackageFullName(&length,nullptr)!=APPMODEL_ERROR_NO_PACKAGE)return 5;
     if(argc!=3||std::wcscmp(argv[1],L"--mount"))return 2;
     wchar_t path[32768]{};
     auto n=GetModuleFileNameW(nullptr,path,32768);
