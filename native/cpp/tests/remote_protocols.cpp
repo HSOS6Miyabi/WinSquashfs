@@ -78,6 +78,7 @@ int main(int argc,char** argv){
         RemoteConnection c;c.name="test";c.endpoint=argv[1];c.root="/dav";c.cache_mib=8;c.read_cache_mib=0;c.metadata_seconds=0;
         auto mode=std::string_view(argv[3]);
         if(mode=="writeback"||mode=="recover"||mode=="conflict"||mode=="lost-response")c.cache_mode="writeback";
+        if(mode=="archives"||mode=="archives-winfsp"){c.metadata_seconds=2;c.read_cache_mib=1;}
         auto p=remote_projection(RemoteProtocol::dav,{c},argv[2]);
         auto n=namespace_projection();n->replace_routes({{u"dav",p}});
 #ifdef ARCHIVEFS_WITH_WINFSP

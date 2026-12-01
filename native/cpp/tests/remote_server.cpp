@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-only
 #include "remote_transport.hpp"
 #include "remote_projection.hpp"
+#include <archive.h>
+#include <archive_entry.h>
 #include <random>
 #include <algorithm>
 #include <array>
@@ -16,6 +18,41 @@ std::string read(RemoteTransport& t,std::string_view path){
     auto info=t.stat(path);std::string value(static_cast<std::size_t>(info.size),'\0');
     t.read(path,0,std::as_writable_bytes(std::span(value)),info.revision);return value;
 }
+std::string make_archive(){
+    std::string buffer(65536,'\0'),data(8192,'\0');std::size_t used=0;
+    for(std::size_t i=0;i<data.size();++i)data[i]=static_cast<char>(i%251);
+    std::unique_ptr<struct archive,decltype(&archive_write_free)> writer(archive_write_new(),archive_write_free);
+    check(static_cast<bool>(writer),"archive writer");
+    check(archive_write_set_format_zip(writer.get())==ARCHIVE_OK,"ZIP format");
+    check(archive_write_open_memory(writer.get(),buffer.data(),buffer.size(),&used)==ARCHIVE_OK,"ZIP memory writer");
+    std::unique_ptr<struct archive_entry,decltype(&archive_entry_free)> entry(archive_entry_new(),archive_entry_free);
+    check(static_cast<bool>(entry),"ZIP entry");
+    archive_entry_set_pathname(entry.get(),"member.bin");archive_entry_set_filetype(entry.get(),AE_IFREG);
+    archive_entry_set_perm(entry.get(),0644);archive_entry_set_size(entry.get(),static_cast<la_int64_t>(data.size()));
+    check(archive_write_header(writer.get(),entry.get())==ARCHIVE_OK,"ZIP header");
+    check(archive_write_data(writer.get(),data.data(),data.size())==static_cast<la_ssize_t>(data.size()),"ZIP data");
+    check(archive_write_close(writer.get())==ARCHIVE_OK,"ZIP close");
+    buffer.resize(used);return buffer;
+}
+void test_archive(const RemoteConnection& c,const std::shared_ptr<RemoteTransport>& t){
+    auto archive=make_archive();t->replace("/test-dir/archive.zip",archive.size(),bytes(archive),{},true);
+    auto cache=std::filesystem::temp_directory_path()/("archivefs-remote-archive-"+std::to_string(std::random_device{}()));
+    auto opener=make_archive_source_opener({},1u<<20,4u<<20);
+    auto pool=std::make_shared<ImagePool>([opener](const std::filesystem::path& path,SourcePolicy policy){return opener(open_file_source(path,policy));},ImagePool::Settings{},opener);
+    auto raw=remote_projection(c.protocol,{c},cache,{},[&](RemoteConnection){return t;});
+    auto root=namespace_projection();root->replace_routes({{to_utf16(remote_protocol_name(c.protocol)),raw}});
+    auto view=remote_archive_projection(root,pool);
+    auto prefix=u"\\"+to_utf16(remote_protocol_name(c.protocol))+u"\\test\\test-dir\\archive.zip";
+    auto original=root->open(prefix);check(original&&!original->info.directory&&root->writable(original),"raw archive is a writable file");
+    auto folder=view->open(prefix);check(folder&&folder->info.directory,"remote ZIP directory");
+    auto children=view->list(folder);check(children.size()==1&&children[0]->name==u"member.bin","remote ZIP listing");
+    auto file=view->open(prefix+u"\\member.bin");check(file&&file->info.size==8192,"remote ZIP member");
+    std::array<std::byte,123> result{};
+    check(view->read(file,7001,result)==result.size(),"remote ZIP random read");
+    for(std::size_t i=0;i<result.size();++i)check(result[i]==static_cast<std::byte>((7001+i)%251),"remote ZIP contents");
+    check(!std::filesystem::exists(cache),"read-only archive does not stage data");
+    t->remove("/test-dir/archive.zip",false);
+}
 }
 int main(int argc,char** argv){
     try{
@@ -26,6 +63,7 @@ int main(int argc,char** argv){
         auto t=make_remote_transport(c);
         check(t->list("/").empty(),"remote test directory not empty");
         t->mkdir("/test-dir");
+        test_archive(c,t);
         t->replace("/test-dir/data",10,bytes("0123456789"),{},true);
         check(t->stat("/test-dir/data").size==10,"remote stat");
         std::array<std::byte,4> output{};t->read("/test-dir/data",3,output);

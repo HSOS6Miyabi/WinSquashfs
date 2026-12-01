@@ -124,6 +124,11 @@ jobs:
           name: WinArchiveFSPro-benchmarks
           path: artifacts/benchmarks/
           if-no-files-found: ignore
+      - name: Cache WinUI NuGet packages
+        uses: actions/cache@v4
+        with:
+          path: ~/.nuget/packages
+          key: archivefs-winui-v1-x64-${{ hashFiles('native/cpp/gui/WinArchiveFSPro.vcxproj') }}
       - name: Compile and package WinUI
         shell: pwsh
         run: ./native/cpp/scripts/build.ps1 -Stage Gui
