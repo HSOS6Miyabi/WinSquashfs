@@ -14,6 +14,24 @@ using System.Runtime.InteropServices;
 public static class ArchiveFSExplorerInput {
     [DllImport("user32.dll")] public static extern bool SetForegroundWindow(IntPtr window);
     [DllImport("user32.dll")] public static extern IntPtr GetForegroundWindow();
+    [StructLayout(LayoutKind.Sequential)] public struct Point {public int X,Y;}
+    [DllImport("user32.dll")] public static extern bool SetWindowPos(IntPtr window,IntPtr after,int x,int y,int width,int height,uint flags);
+    [DllImport("user32.dll")] public static extern IntPtr WindowFromPoint(Point point);
+    [DllImport("user32.dll")] public static extern IntPtr GetAncestor(IntPtr window,uint flags);
+    [DllImport("user32.dll")] public static extern uint GetWindowThreadProcessId(IntPtr window,out uint process);
+    [DllImport("user32.dll",CharSet=CharSet.Unicode)] public static extern int GetWindowText(IntPtr window,System.Text.StringBuilder text,int count);
+    public static IntPtr RootAt(int x,int y) {
+        return GetAncestor(WindowFromPoint(new Point{X=x,Y=y}),2);
+    }
+    public static string Describe(IntPtr window) {
+        uint process;
+        GetWindowThreadProcessId(window,out process);
+        var title=new System.Text.StringBuilder(256);
+        GetWindowText(window,title,title.Capacity);
+        string name="unknown";
+        try {name=System.Diagnostics.Process.GetProcessById((int)process).ProcessName;} catch {}
+        return name+" ("+process+"): "+title;
+    }
     [DllImport("user32.dll")] public static extern bool ShowWindowAsync(IntPtr window,int command);
     [DllImport("user32.dll")] public static extern bool SetCursorPos(int x,int y);
     [DllImport("user32.dll")] public static extern IntPtr SetThreadDpiAwarenessContext(IntPtr value);
@@ -94,6 +112,7 @@ try{
     } 'Explorer folder'
     $hwnd=[IntPtr]([Int64]$window.HWND)
     [ArchiveFSExplorerInput]::ShowWindowAsync($hwnd,9)|Out-Null
+    [ArchiveFSExplorerInput]::SetWindowPos($hwnd,[IntPtr](-1),0,0,0,0,0x0043)|Out-Null
     [ArchiveFSExplorerInput]::SetForegroundWindow($hwnd)|Out-Null
     $null=Wait-Explorer {
         if([ArchiveFSExplorerInput]::GetForegroundWindow() -eq $hwnd){return $true}
@@ -105,6 +124,12 @@ try{
     $automation=[System.Windows.Automation.AutomationElement]::FromHandle($hwnd)
     $item=Wait-Explorer {Find-FileElement $automation} 'archive item in Explorer'
     $point=$item.GetClickablePoint()
+    $null=Wait-Explorer {
+        $visible=[ArchiveFSExplorerInput]::RootAt([int]$point.X,[int]$point.Y)
+        if($visible -eq $hwnd){return $true}
+        [ArchiveFSExplorerInput]::SetWindowPos($hwnd,[IntPtr](-1),0,0,0,0,0x0043)|Out-Null
+        throw "File selection is covered by $([ArchiveFSExplorerInput]::Describe($visible))"
+    } 'Explorer file is visible at its clickable point' 10
     [ArchiveFSExplorerInput]::RightClick([int]$point.X,[int]$point.Y)
     $null=Wait-Explorer {
         $more=Find-MenuElement 'Show more options'
@@ -125,6 +150,9 @@ try{
     try{Save-MenuScreenshot 'win11-modern-mount-menu-failure.png'}catch{}
     throw
 }finally{
-    if($window -and [Int64]$window.HWND -notin $existing){try{$window.Quit()}catch{}}
+    if($window){
+        try{[ArchiveFSExplorerInput]::SetWindowPos([IntPtr]([Int64]$window.HWND),[IntPtr](-2),0,0,0,0,0x0013)|Out-Null}catch{}
+        if([Int64]$window.HWND -notin $existing){try{$window.Quit()}catch{}}
+    }
     if($previousDpi -ne [IntPtr]::Zero){[ArchiveFSExplorerInput]::SetThreadDpiAwarenessContext($previousDpi)|Out-Null}
 }
