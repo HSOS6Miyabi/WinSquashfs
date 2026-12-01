@@ -63,7 +63,18 @@ function Password-Button($w,[string]$name){
   $condition=New-Object System.Windows.Automation.AndCondition(
     (New-Object System.Windows.Automation.PropertyCondition([System.Windows.Automation.AutomationElement]::NameProperty,$name)),
     (New-Object System.Windows.Automation.PropertyCondition([System.Windows.Automation.AutomationElement]::ControlTypeProperty,[System.Windows.Automation.ControlType]::Button)))
-  Wait-Until { $button=$w.FindFirst([System.Windows.Automation.TreeScope]::Descendants,$condition);if($button -and $button.Current.IsEnabled -and !$button.Current.IsOffscreen){return $button} } "password dialog button $name"
+  Wait-Until {
+    foreach($button in $w.FindAll([System.Windows.Automation.TreeScope]::Descendants,$condition)){
+      if($button.Current.IsEnabled -and !$button.Current.IsOffscreen){return $button}
+    }
+    $desktop=[System.Windows.Automation.AutomationElement]::RootElement
+    $processCondition=New-Object System.Windows.Automation.PropertyCondition([System.Windows.Automation.AutomationElement]::ProcessIdProperty,$p.Id)
+    foreach($window in $desktop.FindAll([System.Windows.Automation.TreeScope]::Children,$processCondition)){
+      foreach($button in $window.FindAll([System.Windows.Automation.TreeScope]::Descendants,$condition)){
+        if($button.Current.IsEnabled -and !$button.Current.IsOffscreen){return $button}
+      }
+    }
+  } "password dialog button $name"
 }
 function Close-Gui {if($script:p -and !$script:p.HasExited){$script:p.CloseMainWindow()|Out-Null;if(!$script:p.WaitForExit(10000)){$script:p.Kill();throw 'GUI did not exit'}};$script:p=$null}
 try{
@@ -83,7 +94,8 @@ try{
   $cancelLabel=if($Language -eq 'zh-CN'){'取消'}else{'Cancel'}
   $p=Start-Process $gui -ArgumentList @('--open',('"'+$encrypted+'"')) -PassThru
   $w=Window $p 'ArchivePassword'
-  $dialog=$w
+  $dialog=Find-Id $w 'ArchivePasswordDialog'
+  if(!$dialog -or !(Find-Id $dialog 'ArchivePassword')){$dialog=$w}
   $remember=(Control $w 'ArchiveRememberPassword').GetCurrentPattern([System.Windows.Automation.TogglePattern]::Pattern)
   if($remember.Current.ToggleState -ne [System.Windows.Automation.ToggleState]::Off){throw 'Archive password must not persist by default'}
   Save-WindowScreenshot $p 'password-required'
@@ -94,7 +106,8 @@ try{
   Close-Gui
   $p=Start-Process $gui -ArgumentList @('--open',('"'+$encrypted+'"')) -PassThru
   $w=Window $p 'ArchivePassword'
-  $dialog=$w
+  $dialog=Find-Id $w 'ArchivePasswordDialog'
+  if(!$dialog -or !(Find-Id $dialog 'ArchivePassword')){$dialog=$w}
   Set-ArchivePassword $dialog 'incorrect'
   (Password-Button $dialog $unlockLabel).GetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern).Invoke()
   $null=Wait-Until {$errorText=Find-Id $w 'ArchivePasswordError';$errorText -and ($errorText.Current.Name -match 'Incorrect password|密码错误')} 'incorrect password retry'
@@ -115,7 +128,8 @@ try{
   if([IO.Directory]::Exists($unc)){throw 'Locked UNC archive opened before password entry'}
   $p=Wait-Until {Get-Process WinArchiveFSPro -ErrorAction SilentlyContinue|Where-Object {$_.Id -notin $existing}|Select-Object -First 1} 'automatic UNC password dialog'
   $w=Window $p 'ArchivePassword'
-  $dialog=$w
+  $dialog=Find-Id $w 'ArchivePasswordDialog'
+  if(!$dialog -or !(Find-Id $dialog 'ArchivePassword')){$dialog=$w}
   Set-ArchivePassword $dialog '12345678'
   (Password-Button $dialog $unlockLabel).GetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern).Invoke()
   $null=Wait-Until {[IO.File]::Exists($unc+'\foo.txt')} 'unlocked UNC archive'
