@@ -41,7 +41,7 @@ private:
     Microsoft::UI::Xaml::Controls::TextBox address_{nullptr},filter_{nullptr},preview_{nullptr};
     hstring tr(std::wstring_view en,std::wstring_view zh)const{return hstring(chinese_?zh:en);}
     HWND hwnd();
-    fire_and_forget run(Task task,hstring message,std::function<void(std::exception_ptr)> on_error={});
+    fire_and_forget run(Task task,hstring message,std::function<void(std::exception_ptr)> on_error={},bool cancellable=true);
     void report(std::exception_ptr error);
     void navigate(int page);
     void browser();void creator();void mount_page();void unc_page();void about_page();void device_page();void remote_page();

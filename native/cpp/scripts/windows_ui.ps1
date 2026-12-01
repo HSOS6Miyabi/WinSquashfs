@@ -100,6 +100,15 @@ function Set-RemoteNumber($w,[string]$id,[double]$value){
     [System.Windows.Forms.SendKeys]::SendWait('{TAB}')
   }
 }
+function Read-RemoteNumber($w,[string]$id){
+  $element=Control $w $id $false
+  $pattern=$null
+  if($element.TryGetCurrentPattern([System.Windows.Automation.RangeValuePattern]::Pattern,[ref]$pattern)){return $pattern.Current.Value}
+  $condition=New-Object System.Windows.Automation.PropertyCondition([System.Windows.Automation.AutomationElement]::ControlTypeProperty,[System.Windows.Automation.ControlType]::Edit)
+  $edit=$element.FindFirst([System.Windows.Automation.TreeScope]::Descendants,$condition)
+  if(!$edit){$edit=$element}
+  return [double]$edit.GetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern).Current.Value
+}
 function Set-RemotePassword($w,[string]$id,[string]$secret){
   $element=Show-Control $w $id
   $pattern=$null
@@ -448,6 +457,9 @@ try{
   & $cli remote-copy dav $remoteName /a.txt /copied.txt
   if($LASTEXITCODE -or [IO.File]::ReadAllText($remotePath+'\copied.txt') -ne '0123456789'){throw 'Mounted server-side copy failed'}
   Invoke-Control $w 'RemoteNew'
+  Set-Value $w 'RemoteName' ($remoteName.ToUpperInvariant())
+  Set-Value $w 'RemoteEndpoint' $remoteEndpoint
+  Assert-RemoteEnabled $w 'RemoteSave' $false
   Choose-Remote $w 'RemoteProtocol' 'S3'
   $null=Control $w 'RemoteBucket'
   $null=Control $w 'RemoteRegion'
@@ -487,6 +499,7 @@ try{
   # A failed test is non-destructive and does not prevent saving a valid configuration.
   Invoke-Control $w 'RemoteTest'
   $null=Wait-Until {(Control $w 'RemoteTest' $false).Current.IsEnabled -and
+    (Control $w 'RemoteTestStatus' $false).Current.Name -notmatch '^Testing directory access|^正在测试目录访问' -and
     (Control $w 'RemoteTestStatus' $false).Current.Name -ne ''} 'failed connection test result'
   if((Control $w 'StatusText' $false).Current.Name -eq $expectedComplete){throw 'Unreachable S3 endpoint unexpectedly passed the connection test'}
   Invoke-Control $w 'RemoteSave'
@@ -507,6 +520,7 @@ try{
   Invoke-Control $w 'RemoteEdit'
   Assert-RemoteEnabled $w 'RemoteProtocol' $false
   if((Value $w 'RemoteBucket') -ne 'ui-test-bucket'){throw 'S3 bucket not restored'}
+  if((Read-RemoteNumber $w 'RemoteCacheMiB') -ne 43 -or (Read-RemoteNumber $w 'RemoteReadCacheMiB') -ne 8 -or (Read-RemoteNumber $w 'RemoteMetadataSeconds') -ne 23){throw 'S3 cache controls did not restore saved values'}
   Set-Value $w 'RemoteBucket' 'discarded-bucket'
   Navigate $w 'NavTools'
   Remote-DialogButton $w 'RemoteDiscardDialog' $keep
@@ -528,6 +542,7 @@ try{
   Invoke-Control $w 'RemoteEdit'
   if((Value $w 'RemoteName') -ne $remoteName){throw 'Incorrect selected WebDAV connection'}
   if((Value $w 'RemoteEndpoint') -ne $remoteEndpoint){throw 'WebDAV connection settings changed when editing S3'}
+  if((Read-RemoteNumber $w 'RemoteCacheMiB') -ne 17 -or (Read-RemoteNumber $w 'RemoteReadCacheMiB') -ne 0 -or (Read-RemoteNumber $w 'RemoteMetadataSeconds') -ne 0){throw 'WebDAV cache controls did not restore independent values'}
   Invoke-Control $w 'RemoteCancel'
   Invoke-Control $w 'RemoteNew'
   foreach($protocol in @('FTP','FTPS','SFTP','SCP')){

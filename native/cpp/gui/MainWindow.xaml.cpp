@@ -7,6 +7,7 @@
 #include "MainWindow.g.cpp"
 #endif
 #include <fstream>
+#include <algorithm>
 #include <charconv>
 #include <iomanip>
 #include <sstream>
@@ -176,7 +177,17 @@ MainWindow::MainWindow(){
     scroll_=ScrollViewer();scroll_.VerticalScrollBarVisibility(ScrollBarVisibility::Auto);identify(scroll_,L"PageScroll");body_=panel();body_.DragOver([this](auto const&,DragEventArgs const& args){if(!busy_&&(page_==0||page_==1)&&args.DataView().Contains(Windows::ApplicationModel::DataTransfer::StandardDataFormats::StorageItems()))args.AcceptedOperation(Windows::ApplicationModel::DataTransfer::DataPackageOperation::Copy);});body_.Drop([this](auto const&,DragEventArgs const& args){if(page_==0||page_==1)accept_drop(args,page_==1);});body_.Margin(Thickness{12,12,12,12});scroll_.Content(body_);content.Children().Append(scroll_);
     page_actions_=panel(true);page_actions_.Margin(Thickness{12,8,12,8});Grid::SetRow(page_actions_,1);content.Children().Append(page_actions_);
     nav_host_.Content(content);Grid::SetRow(nav_host_,1);root.Children().Append(nav_host_);
-    auto footer=panel(true);progress_=ProgressRing();progress_.Width(20);progress_.Height(20);progress_.IsActive(false);progress_.Visibility(Visibility::Collapsed);footer.Children().Append(progress_);status_=identify(label(tr(L"Ready",L"就绪")),L"StatusText");cancel_=button(tr(L"Cancel",L"取消"),[this]{stop_.request_stop();});cancel_.IsEnabled(false);footer.Children().Append(cancel_);footer.Children().Append(status_);Grid::SetRow(footer,2);root.Children().Append(footer);
+    Grid footer;footer.ColumnSpacing(8);
+    for(auto unit:{GridUnitType::Auto,GridUnitType::Auto,GridUnitType::Star}){
+        ColumnDefinition column;column.Width(GridLength{1,unit});footer.ColumnDefinitions().Append(column);
+    }
+    progress_=ProgressRing();progress_.Width(20);progress_.Height(20);progress_.IsActive(false);
+    progress_.Visibility(Visibility::Collapsed);progress_.VerticalAlignment(VerticalAlignment::Center);footer.Children().Append(progress_);
+    cancel_=button(tr(L"Cancel operation",L"取消操作"),[this]{stop_.request_stop();},L"OperationCancel");
+    cancel_.IsEnabled(false);cancel_.Visibility(Visibility::Collapsed);Grid::SetColumn(cancel_,1);footer.Children().Append(cancel_);
+    status_=identify(label(tr(L"Ready",L"就绪")),L"StatusText");status_.VerticalAlignment(VerticalAlignment::Center);
+    status_.MaxLines(3);status_.TextTrimming(TextTrimming::CharacterEllipsis);
+    Grid::SetColumn(status_,2);footer.Children().Append(status_);Grid::SetRow(footer,2);root.Children().Append(footer);
     mount_timer_=DispatcherQueue().CreateTimer();mount_timer_.Interval(std::chrono::seconds(1));mount_timer_.Tick([this](auto const&,auto const&){auto count=mounts_.size();std::erase_if(mounts_,[](auto& m){return !m->mounted();});if(count!=mounts_.size()&&!busy_){refresh_mounts();refresh_drive_choices();}if(!busy_)check_source();});mount_timer_.Start();
     AppWindow().Closing([this](auto const&,Microsoft::UI::Windowing::AppWindowClosingEventArgs const& args){
         if(!busy_&&page_==6&&remote_dirty_&&remote_dirty_()){args.Cancel(true);confirm_remote_leave(-1);}
@@ -203,8 +214,8 @@ fire_and_forget MainWindow::check_source(){
     status_.Text(tr(L"Source image removed or modified",L"源镜像已删除或修改"));
 }
 void MainWindow::report(std::exception_ptr error){try{if(error)std::rethrow_exception(error);}catch(const hresult_error& e){status_.Text(e.message());}catch(const std::exception& e){status_.Text(text(e.what()));}catch(...){status_.Text(tr(L"Operation failed",L"操作失败"));}}
-fire_and_forget MainWindow::run(Task task,hstring message,std::function<void(std::exception_ptr)> on_error){auto lifetime=get_strong();if(busy_||closing_)co_return;busy_=true;stop_=std::stop_source();auto token=stop_.get_token();nav_host_.IsEnabled(false);scroll_.IsEnabled(false);page_actions_.IsHitTestVisible(false);progress_.Visibility(Visibility::Visible);progress_.IsActive(true);cancel_.IsEnabled(true);status_.Text(message);apartment_context ui;std::exception_ptr error;std::function<void()> finish;
-    co_await resume_background();try{finish=task(token);}catch(...){error=std::current_exception();}try{co_await ui;}catch(...){co_return;}if(closing_)co_return;busy_=false;nav_host_.IsEnabled(true);scroll_.IsEnabled(true);page_actions_.IsHitTestVisible(true);progress_.IsActive(false);progress_.Visibility(Visibility::Collapsed);cancel_.IsEnabled(false);if(error){if(on_error&&!token.stop_requested()){try{on_error(error);}catch(...){report(std::current_exception());}}else report(error);co_return;}status_.Text(tr(L"Completed",L"已完成"));try{if(finish)finish();}catch(...){report(std::current_exception());}}
+fire_and_forget MainWindow::run(Task task,hstring message,std::function<void(std::exception_ptr)> on_error,bool cancellable){auto lifetime=get_strong();if(busy_||closing_)co_return;busy_=true;stop_=std::stop_source();auto token=stop_.get_token();nav_host_.IsEnabled(false);scroll_.IsEnabled(false);page_actions_.IsHitTestVisible(false);progress_.Visibility(Visibility::Visible);progress_.IsActive(true);cancel_.IsEnabled(cancellable);cancel_.Visibility(cancellable?Visibility::Visible:Visibility::Collapsed);status_.Text(message);apartment_context ui;std::exception_ptr error;std::function<void()> finish;
+    co_await resume_background();try{finish=task(token);}catch(...){error=std::current_exception();}try{co_await ui;}catch(...){co_return;}if(closing_)co_return;busy_=false;nav_host_.IsEnabled(true);scroll_.IsEnabled(true);page_actions_.IsHitTestVisible(true);progress_.IsActive(false);progress_.Visibility(Visibility::Collapsed);cancel_.IsEnabled(false);cancel_.Visibility(Visibility::Collapsed);if(error){if(on_error&&!token.stop_requested()){try{on_error(error);}catch(...){report(std::current_exception());}}else report(error);co_return;}status_.Text(tr(L"Completed",L"已完成"));try{if(finish)finish();}catch(...){report(std::current_exception());}}
 std::vector<fs::path> MainWindow::pick(bool folder,bool multi,bool save,bool archives){com_ptr<IFileDialog> dialog;if(save){auto value=create_instance<IFileSaveDialog>(CLSID_FileSaveDialog);dialog=value.as<IFileDialog>();}else dialog=create_instance<IFileOpenDialog>(CLSID_FileOpenDialog).as<IFileDialog>();DWORD flags=0;check_hresult(dialog->GetOptions(&flags));check_hresult(dialog->SetOptions(flags|FOS_FORCEFILESYSTEM|FOS_NOCHANGEDIR|(folder?FOS_PICKFOLDERS:0)|(multi?FOS_ALLOWMULTISELECT:0)));if(archives&&!folder&&!save){auto supported=tr(L"Supported archives and images",L"支持的存档和镜像");auto all=tr(L"All files",L"所有文件");COMDLG_FILTERSPEC types[]={{supported.c_str(),L"*.squashfs;*.sqfs;*.sfs;*.dwarfs;*.erofs;*.zip;*.zipx;*.7z;*.rar;*.tar;*.tgz;*.tbz;*.tbz2;*.txz;*.tzst;*.tlz;*.gz;*.bz2;*.xz;*.zst;*.lz4;*.lz;*.lzma;*.z;*.cpio;*.cab;*.iso;*.udf;*.ar;*.deb;*.lha;*.lzh;*.001"},{all.c_str(),L"*.*"}};check_hresult(dialog->SetFileTypes(2,types));}auto hr=dialog->Show(hwnd());if(hr==HRESULT_FROM_WIN32(ERROR_CANCELLED))return {};check_hresult(hr);std::vector<fs::path> result;auto append=[&](IShellItem* item){PWSTR p=nullptr;check_hresult(item->GetDisplayName(SIGDN_FILESYSPATH,&p));result.emplace_back(p);CoTaskMemFree(p);};if(multi){auto open=dialog.as<IFileOpenDialog>();com_ptr<IShellItemArray> items;check_hresult(open->GetResults(items.put()));DWORD n=0;check_hresult(items->GetCount(&n));for(DWORD i=0;i<n;++i){com_ptr<IShellItem> item;check_hresult(items->GetItemAt(i,item.put()));append(item.get());}}else{com_ptr<IShellItem> item;check_hresult(dialog->GetResult(item.put()));append(item.get());}return result;}
 void MainWindow::navigate(int page){
     if(busy_||closing_||page<0||page>6)return;
@@ -625,7 +636,7 @@ void MainWindow::apply_remote_profiles(std::vector<RemoteConnection> expected,st
             if(restart_error)status_.Text(tr(L"Connection saved. UNC service could not restart; open the connection to retry.",L"连接已保存，但 UNC 服务未能重新启动。请打开连接以重试。"));
             else status_.Text(tr(L"Connections saved",L"连接已保存"));
         };
-    },tr(L"Applying remote connection settings",L"正在应用远程连接设置"));
+    },tr(L"Applying remote connection settings",L"正在应用远程连接设置"),{},false);
 }
 
 fire_and_forget MainWindow::confirm_remote_remove(std::vector<RemoteConnection> profiles,int index){
@@ -796,8 +807,9 @@ void MainWindow::remote_editor(std::vector<RemoteConnection> profiles,int index)
         p.username=to_utf8(u16(user.Text()));p.secret=to_utf8(u16(secret.Password()));
         if(p.protocol==RemoteProtocol::s3){p.bucket=to_utf8(u16(bucket.Text()));p.region=to_utf8(u16(region.Text()));p.session_token=to_utf8(u16(session.Password()));}
         if(p.protocol==RemoteProtocol::sftp||p.protocol==RemoteProtocol::scp){
-            p.host_key=to_utf8(u16(fingerprint.Text()));p.private_key=to_utf8(u16(key.Text()));p.shell_root=to_utf8(u16(shell_root.Text()));
-            p.ssh_helper=checked(ssh);p.sudo=p.protocol==RemoteProtocol::scp&&checked(sudo);
+            p.host_key=to_utf8(u16(fingerprint.Text()));p.private_key=to_utf8(u16(key.Text()));
+            p.ssh_helper=p.protocol==RemoteProtocol::scp||checked(ssh);p.sudo=p.protocol==RemoteProtocol::scp&&checked(sudo);
+            if(p.ssh_helper)p.shell_root=to_utf8(u16(shell_root.Text()));
         }
         if(p.protocol==RemoteProtocol::dav||p.protocol==RemoteProtocol::s3||p.protocol==RemoteProtocol::ftps)p.ca_file=to_utf8(u16(ca.Text()));
         p.partial_put=p.protocol==RemoteProtocol::dav&&checked(partial);p.implicit_tls=p.protocol==RemoteProtocol::ftps&&checked(implicit_tls);
@@ -860,7 +872,7 @@ void MainWindow::remote_editor(std::vector<RemoteConnection> profiles,int index)
     Expander advanced;identify(advanced,L"RemoteAdvanced");advanced.Header(box_value(tr(L"Advanced connection options",L"高级连接选项")));
     advanced.HorizontalAlignment(HorizontalAlignment::Stretch);advanced.HorizontalContentAlignment(HorizontalAlignment::Stretch);advanced.Content(options);children.Append(advanced);
     children.Append(label(tr(L"Saving applies the settings to the UNC namespace. A running UNC service will briefly restart; pending write data is retained.",L"保存后将应用到 UNC 文件系统。正在运行的 UNC 服务会短暂重启，待上传的写入数据将保留。")));
-    auto test_status=identify(label(L""),L"RemoteTestStatus");children.Append(test_status);
+    auto test_status=identify(label(L""),L"RemoteTestStatus");test_status.Visibility(Visibility::Collapsed);
     auto save=button(tr(L"Save and apply",L"保存并应用"),[this,read,saved,index,validate]{
         try{auto error=validate();if(!error.empty()){status_.Text(error);return;}auto p=read();auto replacement=*saved;
             int selection=index;if(index<0){selection=static_cast<int>(replacement.size());replacement.push_back(std::move(p));}else replacement.at(index)=std::move(p);
@@ -868,7 +880,7 @@ void MainWindow::remote_editor(std::vector<RemoteConnection> profiles,int index)
         }catch(...){report(std::current_exception());}
     },L"RemoteSave");accent(save);
     auto test=button(tr(L"Test connection",L"测试连接"),[this,read,validate,test_status]{
-        try{auto error=validate();if(!error.empty()){status_.Text(error);return;}auto p=read();test_status.Text(tr(L"Testing directory access…",L"正在测试目录访问…"));
+        try{auto error=validate();if(!error.empty()){status_.Text(error);return;}auto p=read();test_status.Text(tr(L"Testing directory access…",L"正在测试目录访问…"));test_status.Visibility(Visibility::Visible);
             run([this,p,test_status](std::stop_token stop){
                 auto transport=make_remote_transport(p);auto entries=transport->list("/");
                 if(stop.stop_requested())throw std::runtime_error("operation cancelled");
@@ -878,9 +890,9 @@ void MainWindow::remote_editor(std::vector<RemoteConnection> profiles,int index)
             });
         }catch(...){report(std::current_exception());}
     },L"RemoteTest");
-    auto cancel=button(tr(L"Cancel",L"取消"),[this]{navigate(6);},L"RemoteCancel");
+    auto cancel=button(tr(L"Cancel edit",L"取消编辑"),[this]{navigate(6);},L"RemoteCancel");
     auto validation=identify(label(L""),L"RemoteValidation");
-    page_actions_.Children().Append(validation);page_actions_.Children().Append(remote_grid({save,test,cancel},3,138));
+    page_actions_.Children().Append(test_status);page_actions_.Children().Append(validation);page_actions_.Children().Append(remote_grid({save,test,cancel},3,138));
     auto update=std::make_shared<std::function<void()>>();
     *update=[=,this]{
         const auto p=static_cast<RemoteProtocol>(protocol.SelectedIndex());
@@ -903,11 +915,11 @@ void MainWindow::remote_editor(std::vector<RemoteConnection> profiles,int index)
         else if(mode.SelectedIndex()==2)policy_note.Text(s3?tr(L"Direct mode cannot modify parts of an S3 object. Use Automatic or Write back for normal file editing.",L"直接模式无法修改 S3 对象中的部分数据。常规文件编辑请使用自动或写回模式。"):tr(L"Direct mode rejects operations that require a local write cache.",L"直接模式拒绝需要本地写入缓存的操作。"));
         else if(s3)policy_note.Text(tr(L"S3 uploads complete objects. Random writes are staged locally and uploaded on flush. Empty folders use zero-byte objects.",L"S3 上传完整对象。随机写入先保存到本地缓存，刷新时上传；空目录通过零字节对象表示。"));
         else policy_note.Text(mode.SelectedIndex()==1?tr(L"Changes are staged locally and uploaded on flush.",L"修改先保存到本地缓存，在刷新时上传。"):tr(L"Use native random writes when available, with local writeback as needed.",L"优先使用服务器的随机写入能力，必要时通过本地缓存完成写回。"));
-        auto error=validate();validation.Text(error);save.IsEnabled(error.empty());test.IsEnabled(error.empty());
+        auto error=validate();validation.Text(error);validation.Visibility(error.empty()?Visibility::Collapsed:Visibility::Visible);save.IsEnabled(error.empty());test.IsEnabled(error.empty());
         probe.IsEnabled(ssh_protocol&&!endpoint.Text().empty()&&!user.Text().empty());
         if(name.Text().empty())unc.Text(tr(L"The UNC path will appear here.",L"将在此处显示 UNC 路径。"));
         else unc.Text(tr(L"UNC path: ",L"UNC 路径：")+text(u"\\\\$sfs\\"+to_utf16(remote_protocol_name(p))+u"\\"+u16(name.Text())));
-        test_status.Text(L"");
+        test_status.Text(L"");test_status.Visibility(Visibility::Collapsed);
     };
     std::weak_ptr<std::function<void()>> weak_update=update;
     auto changed=[weak_update](auto const&,auto const&){if(auto f=weak_update.lock())(*f)();};

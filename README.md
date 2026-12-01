@@ -61,7 +61,7 @@ Mounted archives resolve symbolic links within the archive, including absolute P
 
 ### Remote connections
 
-Start the UNC agent and save connections in the Remote connections page. Browse the six protocol shares:
+Use **Remote connections → New connection** to configure a storage endpoint, test directory access, and save. Select a saved connection to open its UNC path, copy the path, edit its cache settings, or use the maintenance and recovery tools. The editor confirms unsaved changes before leaving, validates duplicate names, and prevents removing or changing the identity of a connection with pending cached writes. S3 accepts an optional object prefix without a leading or trailing slash and can fill in the standard AWS regional endpoint. Browse the six protocol shares:
 
     \\$sfs\dav
     \\$sfs\s3
