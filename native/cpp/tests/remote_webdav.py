@@ -188,7 +188,7 @@ if len(sys.argv) == 4 and sys.argv[1] == "--serve":
     from pathlib import Path
     server = Server(True)
     server.expected_auth = "Basic " + base64.b64encode(("ui:" + sys.argv[3]).encode()).decode()
-    server.dirs.add("/dav/destination")
+    server.dirs.update({"/dav/destination", "/dav/destination2"})
     Path(sys.argv[2]).write_text(str(server.server_port), encoding="ascii")
     server.serve_forever()
     sys.exit(0)

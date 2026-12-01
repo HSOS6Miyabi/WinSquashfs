@@ -76,6 +76,11 @@ try{
     for($i=0;$i -lt 120 -and ![IO.File]::Exists($copied);$i++){Start-Sleep -Milliseconds 250}
     if([IO.File]::ReadAllText($copied) -ne '0123456789'){throw 'Remote paste content mismatch'}
     if([IO.File]::ReadAllText($remote+'\a.txt') -ne '0123456789'){throw 'Remote paste modified source'}
+    & $Harness --server-paste-selection ($remote+'\destination2') ($remote+'\a.txt')
+    if($LASTEXITCODE){throw 'Remote selected-directory paste COM command failed'}
+    $copied2=$remote+'\destination2\a.txt'
+    for($i=0;$i -lt 120 -and ![IO.File]::Exists($copied2);$i++){Start-Sleep -Milliseconds 250}
+    if([IO.File]::ReadAllText($copied2) -ne '0123456789'){throw 'Remote selected-directory paste content mismatch'}
     Write-Host 'PASS Explorer server-side paste COM command through active UNC mount'
   }finally{
     & $cli unc-stop
