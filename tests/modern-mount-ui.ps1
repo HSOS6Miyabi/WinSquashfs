@@ -1,5 +1,8 @@
 ﻿# SPDX-License-Identifier: GPL-3.0-only
-param([Parameter(Mandatory=$true)][string]$Image)
+param(
+    [Parameter(Mandatory=$true)][string]$Image,
+    [Parameter(Mandatory=$true)][scriptblock]$VerifyInvocation
+)
 $ErrorActionPreference='Stop'
 & (Join-Path $PSScriptRoot 'prepare-ci-desktop.ps1')
 $Image=(Resolve-Path -LiteralPath $Image).Path
@@ -215,14 +218,25 @@ try{
     if(!$shown){throw 'Windows 11 modern context menu did not appear after native input'}
     $mount=Wait-Explorer {Find-MenuElement 'Mount (WinArchiveFSPro)'} 'first-level WinArchiveFSPro Mount command'
     Save-MenuScreenshot 'win11-modern-mount-menu.png'
-    $invoke=$null
-    if($mount.TryGetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern,[ref]$invoke)){
-        $invoke.Invoke()
-    }else{
-        $point=$mount.GetClickablePoint()
-        [ArchiveFSExplorerInput]::LeftClick([int]$point.X,[int]$point.Y)
+    # Use actual mouse input. Some Explorer providers expose InvokePattern
+    # but do not dispatch it like a user click.
+    $point=$mount.GetClickablePoint()
+    $hit=[System.Windows.Automation.AutomationElement]::FromPoint($point)
+    $walker=[System.Windows.Automation.TreeWalker]::RawViewWalker
+    $isCommand=$false
+    while($hit){
+        if([System.Windows.Automation.Automation]::Compare($hit,$mount)){
+            $isCommand=$true
+            break
+        }
+        $hit=$walker.GetParent($hit)
     }
-    Write-Host 'PASS Windows 11 first-level Explorer Mount menu is visible and invoked'
+    if(!$isCommand){throw 'Mount menu command is obstructed'}
+    [ArchiveFSExplorerInput]::LeftClick([int]$point.X,[int]$point.Y)
+    # Keep the Explorer window alive until the asynchronously launched
+    # command has completed its observable work.
+    & $VerifyInvocation
+    Write-Host 'PASS Windows 11 first-level Explorer Mount menu invocation'
 }catch{
     try{Save-MenuScreenshot 'win11-modern-mount-menu-failure.png'}catch{}
     throw

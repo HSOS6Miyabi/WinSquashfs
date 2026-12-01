@@ -76,8 +76,7 @@ try{
     }
     Assert-Invocation
     Remove-Item -LiteralPath $marker -Force
-    & (Join-Path $PSScriptRoot 'modern-mount-ui.ps1') -Image $image
-    Assert-Invocation
+    & (Join-Path $PSScriptRoot 'modern-mount-ui.ps1') -Image $image -VerifyInvocation {Assert-Invocation}
     & $script -Mode enable -Architecture arm64 -RegistryView 64
     Assert-Package $true
     & $script -Mode disable -Architecture arm64 -RegistryView 64
