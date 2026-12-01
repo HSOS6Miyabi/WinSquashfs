@@ -31,6 +31,7 @@ struct RemoteConnection {
     bool implicit_tls=false;
     std::string cache_mode="auto";
     unsigned timeout_seconds=60,metadata_seconds=5,cache_mib=512,read_cache_mib=32;
+    bool operator==(const RemoteConnection&)const=default;
 };
 struct RemoteStat {
     std::string name;

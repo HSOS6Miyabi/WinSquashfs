@@ -10,7 +10,9 @@ private:
     using Task=std::function<std::function<void()>(std::stop_token)>;
     using Node=archivefs::ArchiveTree::NodePtr;
     bool chinese_=false,busy_=false,closing_=false,source_check_pending_=false;
-    int page_=-1;
+    int page_=-1,remote_selection_=-1;
+    bool remote_confirmation_open_=false;
+    std::function<bool()> remote_dirty_;
     std::uint64_t preview_revision_=0;
     std::stop_source preview_stop_,device_stop_;
     std::stop_source stop_;
@@ -43,6 +45,10 @@ private:
     void report(std::exception_ptr error);
     void navigate(int page);
     void browser();void creator();void mount_page();void unc_page();void about_page();void device_page();void remote_page();
+    void remote_editor(std::vector<archivefs::RemoteConnection> profiles,int index);
+    void apply_remote_profiles(std::vector<archivefs::RemoteConnection> expected,std::vector<archivefs::RemoteConnection> replacement,int selection);
+    fire_and_forget confirm_remote_leave(int page);
+    fire_and_forget confirm_remote_remove(std::vector<archivefs::RemoteConnection> profiles,int index);
     fire_and_forget refresh_devices(archivefs::Settings settings,Microsoft::UI::Xaml::Controls::ListView list,
         std::shared_ptr<std::vector<std::u16string>> paths,Microsoft::UI::Xaml::Controls::TextBlock state,Microsoft::UI::Xaml::Controls::Button refresh);
     void open_image(std::filesystem::path path,int mode=0,std::u16string drive={});
