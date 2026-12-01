@@ -135,6 +135,22 @@ with tempfile.TemporaryDirectory(prefix='archivefs-common-') as tmp:
     image=fixture(root,'test_read_format_lha_header2.lzh')
     assert run('info',image).startswith('LHA ')
     run('verify',image)
+    from udf_fixture import fixture as make_udf, B as udf_block
+    optical_data=bytes(i%251 for i in range(udf_block*3+13))
+    optical=root/'optical.udf'
+    optical.write_bytes(make_udf(optical_data))
+    optical_name='目录/数据😀.bin'
+    assert run('info',optical).startswith('UDF ')
+    assert '目录' in run('list',optical)
+    for offset,count in ((0,127),(2041,41),(4091,127),(len(optical_data)-13,13)):
+        read(optical,optical_name,offset,count,optical_data[offset:offset+count])
+    assert run('verify',optical)==f'Verified 2 files, {len(optical_data)} bytes.'
+    optical_out=root/'udf-extracted'
+    run('unpack',optical,optical_out)
+    assert (optical_out/optical_name).read_bytes()==optical_data
+    damaged=bytearray(optical.read_bytes());damaged[256*udf_block+4]^=1;damaged[767*udf_block+4]^=1;damaged[1023*udf_block+4]^=1
+    invalid=root/'invalid.udf';invalid.write_bytes(damaged)
+    run('info',invalid,ok=False)
     # A packed sparse TAR header with two extents and a 64-bit logical EOF.
     logical=2**32+8192
     sparse=root/'sparse.tar'

@@ -21,6 +21,20 @@ ArchiveFormat detect_format(const RandomAccessSource& source) {
                   std::memcmp(header.data(),"070707",6)==0))return ArchiveFormat::cpio;
     if(count>=4&&std::memcmp(header.data(),"MSCF",4)==0)return ArchiveFormat::cab;
     if(count>=8&&std::memcmp(header.data(),"!<arch>\n",8)==0)return ArchiveFormat::ar;
+    if(source.size()>=257ull*2048 && source.size()%2048==0){
+        auto session=source.begin_read();
+        std::array<std::byte,7> descriptor{};
+        bool extended=false;
+        for(std::uint64_t block=16;block<256;++block){
+            session->read_exact(block*2048,descriptor);
+            const auto* id=descriptor.data()+1;
+            if(std::memcmp(id,"BEA01",5)==0)extended=true;
+            else if(extended&&(std::memcmp(id,"NSR02",5)==0||std::memcmp(id,"NSR03",5)==0)){
+                session->finish();return ArchiveFormat::udf;
+            }else if(std::memcmp(id,"TEA01",5)==0||(!extended&&std::memcmp(id,"CD001",5)!=0&&std::memcmp(id,"CDW02",5)!=0))break;
+        }
+        session->finish();
+    }
     return ArchiveFormat::unknown;
 }
 } // namespace archivefs

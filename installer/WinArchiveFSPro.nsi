@@ -300,6 +300,7 @@ Section "WinArchiveFSPro"
   !insertmacro RegisterExtension ".cpio" 0
   !insertmacro RegisterExtension ".cab" 0
   !insertmacro RegisterExtension ".iso" 0
+  !insertmacro RegisterExtension ".udf" 0
   !insertmacro RegisterExtension ".ar" 0
   !insertmacro RegisterExtension ".deb" 0
   !insertmacro RegisterExtension ".lha" 0
@@ -378,6 +379,7 @@ Section "Uninstall"
   !insertmacro UnregisterExtension ".cpio"
   !insertmacro UnregisterExtension ".cab"
   !insertmacro UnregisterExtension ".iso"
+  !insertmacro UnregisterExtension ".udf"
   !insertmacro UnregisterExtension ".ar"
   !insertmacro UnregisterExtension ".deb"
   !insertmacro UnregisterExtension ".lha"

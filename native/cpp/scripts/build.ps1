@@ -99,6 +99,7 @@ Copy-Item "$prefix/bin/mkdwarfs.exe" "$dist/tools/mkdwarfs.exe" -Force
 if (Test-Path "$prefix/bin/dwarfsck.exe") { Copy-Item "$prefix/bin/dwarfsck.exe" "$dist/tools/dwarfsck.exe" -Force }
 New-Item -ItemType Directory -Force "$dist/licenses","$dist/Assets" | Out-Null
 Copy-Item "$prefix/licenses/dwarfs.txt" "$dist/licenses/dwarfs.txt" -Force
+Copy-Item native/cpp/vendor/libudfread/COPYING "$dist/licenses/libudfread.txt" -Force
 Copy-Item 'src/App/Assets/app-icon.ico','src/App/Assets/file-icon.ico' "$dist/Assets" -Force
 Copy-Item LICENSE,README.md,README.zh-CN.md,THIRD-PARTY.md $dist -Force
 $redist=$env:VCToolsRedistDir

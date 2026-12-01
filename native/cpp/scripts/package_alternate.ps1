@@ -12,6 +12,8 @@ New-Item -ItemType Directory -Force $dist,"$dist/Assets","$dist/prerequisites"|O
 Copy-Item "$readers/*" $dist -Recurse -Force
 Copy-Item 'src/App/Assets/app-icon.ico','src/App/Assets/file-icon.ico' "$dist/Assets"
 Copy-Item LICENSE,README.md,README.zh-CN.md,THIRD-PARTY.md $dist
+New-Item -ItemType Directory -Force "$dist/licenses" | Out-Null
+Copy-Item native/cpp/vendor/libudfread/COPYING "$dist/licenses/libudfread.txt" -Force
 Copy-Item artifacts/winfsp.msi "$dist/prerequisites/WinFsp.msi"
 Copy-Item build/production/winsqfs-shell.dll "$dist/winsqfs-shell-$version.dll"
 $core=(Resolve-Path build/production/archivefs_core.lib).Path

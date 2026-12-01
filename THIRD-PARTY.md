@@ -17,3 +17,5 @@ The source of WinArchiveFSPro, its native adapter and build scripts are availabl
 - libcurl: https://curl.se/libcurl/ (curl license), HTTP, FTP, TLS and AWS Signature V4.
 - libssh2: https://libssh2.org/ (BSD-3-Clause), SSH transport and authentication.
 - libxml2: https://gitlab.gnome.org/GNOME/libxml2 (MIT), WebDAV and S3 XML responses.
+
+- libudfread (VideoLAN): LGPL-2.1-or-later. Embedded source and license: `native/cpp/vendor/libudfread`; the distribution includes `licenses/libudfread.txt`.
