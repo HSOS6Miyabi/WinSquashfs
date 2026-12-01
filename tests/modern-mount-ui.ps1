@@ -127,6 +127,46 @@ try{
     $null=Wait-Explorer {
         $visible=[ArchiveFSExplorerInput]::RootAt([int]$point.X,[int]$point.Y)
         if($visible -eq $hwnd){return $true}
+        # The onboarding window can appear after the desktop preparation step.
+        if($env:GITHUB_ACTIONS -eq 'true' -and $env:RUNNER_ENVIRONMENT -eq 'github-hosted'){
+            $description=[ArchiveFSExplorerInput]::Describe($visible)
+            if($description -match '^WWAHost \((\d+)\): Microsoft account        [ArchiveFSExplorerInput]::SetWindowPos($hwnd,[IntPtr](-1),0,0,0,0,0x0043)|Out-Null
+        throw "File selection is covered by $([ArchiveFSExplorerInput]::Describe($visible))"
+    } 'Explorer file is visible at its clickable point' 10
+    [ArchiveFSExplorerInput]::RightClick([int]$point.X,[int]$point.Y)
+    $null=Wait-Explorer {
+        $more=Find-MenuElement 'Show more options'
+        if(!$more){$more=Find-MenuElement '显示更多选项'}
+        $more
+    } 'Windows 11 modern context menu'
+    $mount=Wait-Explorer {Find-MenuElement 'Mount (WinArchiveFSPro)'} 'first-level WinArchiveFSPro Mount command'
+    Save-MenuScreenshot 'win11-modern-mount-menu.png'
+    $invoke=$null
+    if($mount.TryGetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern,[ref]$invoke)){
+        $invoke.Invoke()
+    }else{
+        $point=$mount.GetClickablePoint()
+        [ArchiveFSExplorerInput]::LeftClick([int]$point.X,[int]$point.Y)
+    }
+    Write-Host 'PASS Windows 11 first-level Explorer Mount menu is visible and invoked'
+}catch{
+    try{Save-MenuScreenshot 'win11-modern-mount-menu-failure.png'}catch{}
+    throw
+}finally{
+    if($window){
+        try{[ArchiveFSExplorerInput]::SetWindowPos([IntPtr]([Int64]$window.HWND),[IntPtr](-2),0,0,0,0,0x0013)|Out-Null}catch{}
+        if([Int64]$window.HWND -notin $existing){try{$window.Quit()}catch{}}
+    }
+    if($previousDpi -ne [IntPtr]::Zero){[ArchiveFSExplorerInput]::SetThreadDpiAwarenessContext($previousDpi)|Out-Null}
+}
+){
+                $overlay=Get-Process -Id ([int]$Matches[1]) -ErrorAction SilentlyContinue
+                if($overlay -and $overlay.ProcessName -eq 'WWAHost' -and $overlay.SessionId -eq (Get-Process -Id $PID).SessionId){
+                    Write-Host "Closing onboarding window: $description"
+                    Stop-Process -Id $overlay.Id -Force -ErrorAction SilentlyContinue
+                }
+            }
+        }
         [ArchiveFSExplorerInput]::SetWindowPos($hwnd,[IntPtr](-1),0,0,0,0,0x0043)|Out-Null
         throw "File selection is covered by $([ArchiveFSExplorerInput]::Describe($visible))"
     } 'Explorer file is visible at its clickable point' 10
