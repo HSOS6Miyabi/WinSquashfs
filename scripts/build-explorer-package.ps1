@@ -34,10 +34,29 @@ try{
         Copy-Item -LiteralPath $path -Destination $stage
     }
     Add-Type -AssemblyName System.Drawing
-    $icon=[Drawing.Icon]::new((Join-Path $app 'Assets\app-icon.ico'),256,256)
+    # Decode the PNG frame directly, preserving its alpha channel on every host architecture.
+    $ico=[IO.File]::ReadAllBytes((Join-Path $app 'Assets\app-icon.ico'))
+    if($ico.Length -lt 6 -or [BitConverter]::ToUInt16($ico,0) -ne 0 -or [BitConverter]::ToUInt16($ico,2) -ne 1){throw 'Invalid ICO header'}
+    $count=[BitConverter]::ToUInt16($ico,4)
+    if(6+16*$count -gt $ico.Length){throw 'Truncated ICO directory'}
+    $png=$null
+    for($i=0;$i -lt $count;$i++){
+        $entry=6+16*$i
+        if($ico[$entry] -ne 0 -or $ico[$entry+1] -ne 0){continue}
+        $length=[long][BitConverter]::ToUInt32($ico,$entry+8)
+        $offset=[long][BitConverter]::ToUInt32($ico,$entry+12)
+        if($length -lt 33 -or $offset -lt 6+16*$count -or $offset+$length -gt $ico.Length){throw 'Invalid ICO frame bounds'}
+        if([BitConverter]::ToString($ico,[int]$offset,8) -ne '89-50-4E-47-0D-0A-1A-0A'){continue}
+        $png=[byte[]]::new([int]$length)
+        [Array]::Copy($ico,[int]$offset,$png,0,[int]$length)
+        break
+    }
+    if(!$png){throw '256px PNG frame is missing from the application icon'}
+    $stream=[IO.MemoryStream]::new($png,$false)
     try{
-        $image=$icon.ToBitmap()
+        $image=[Drawing.Image]::FromStream($stream,$true,$true)
         try{
+            if($image.Width -ne 256 -or $image.Height -ne 256){throw 'Invalid application icon dimensions'}
             foreach($logo in @{StoreLogo=50;Square150x150Logo=150;Square44x44Logo=44}.GetEnumerator()){
                 $bitmap=[Drawing.Bitmap]::new($logo.Value,$logo.Value,[Drawing.Imaging.PixelFormat]::Format32bppArgb)
                 $graphics=[Drawing.Graphics]::FromImage($bitmap)
@@ -49,7 +68,7 @@ try{
                 }finally{$graphics.Dispose();$bitmap.Dispose()}
             }
         }finally{$image.Dispose()}
-    }finally{$icon.Dispose()}
+    }finally{$stream.Dispose()}
     $nsi=Get-Content (Join-Path $root 'installer\WinArchiveFSPro.nsi') -Raw
     $extensions=@([regex]::Matches($nsi,'!insertmacro RegisterExtension "([^"]+)" [01]')|ForEach-Object {$_.Groups[1].Value})
     $header=Get-Content (Join-Path $root 'native\cpp\mount_formats.hpp') -Raw
