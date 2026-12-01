@@ -112,6 +112,14 @@ def main():
                                             "StartAtLogin": False, "ShowTrayIcon": False,
                                             "IdleSeconds": 1, "Language": "en-US"}), encoding="utf-8")
             invoke("unc-start")
+            # Opening the actual UNC server root must enumerate the same
+            # namespace as the root share, without registering an alias.
+            for server in ("$sfs", "sfs$", "sfs.localhost"):
+                root_path = "\\\\" + server + "\\"
+                names = {entry.name.casefold() for entry in os.scandir(root_path)}
+                expected = {"test", "unc", "dav", "s3", "ftp", "ftps", "sftp", "scp", "archives"}
+                assert expected.issubset(names), (root_path, names)
+            print("PASS UNC server root enumeration", flush=True)
             # No unc-alias call or generic-path access is made before these opens.
             for alias in ([qualified, bare] if unqualified else [qualified]):
                 execute([sys.executable, __file__, "--worker", alias / filename,
