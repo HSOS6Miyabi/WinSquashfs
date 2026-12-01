@@ -1,0 +1,77 @@
+name: Focused Windows 11 Explorer package integration
+on:
+  push:
+    branches: ['test/explorer-mount-7758be8']
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: read
+concurrency:
+  group: focused-explorer-mount-${ github.ref }
+  cancel-in-progress: true
+jobs:
+  explorer-arm64:
+    runs-on: windows-11-arm
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@v4
+      - name: Recover tested ARM64 application distribution
+        uses: actions/download-artifact@v4
+        with:
+          name: WinArchiveFSPro-windows-arm64
+          path: artifacts/previous
+          run-id: 46704208196
+          github-token: ${ github.token }
+      - name: Recover the native core containing the modern menu implementation
+        uses: actions/download-artifact@v4
+        with:
+          name: WinArchiveFSPro-native-readers-arm64
+          path: artifacts/current-readers
+          run-id: 46711180938
+          github-token: ${ github.token }
+      - uses: ilammy/msvc-dev-cmd@v1
+        with:
+          arch: arm64
+      - name: Assemble focused test distribution and compile current COM code
+        shell: pwsh
+        run: |
+          $ErrorActionPreference='Stop'
+          $base=Resolve-Path artifacts/previous/dist-arm64
+          $readers=Resolve-Path artifacts/current-readers
+          $dist=Join-Path $PWD 'artifacts/dist-arm64'
+          Copy-Item -LiteralPath $base.Path -Destination $dist -Recurse
+          Copy-Item "$readers/*" $dist -Recurse -Force
+          Copy-Item installer/modern-menu.ps1 $dist -Force
+          Copy-Item "$dist/prerequisites/WinFsp.msi" artifacts/winfsp.msi
+          foreach($file in @('WinArchiveFSPro.exe','archivefs.exe','archivefs_core.dll')){
+            if(!(Test-Path "$dist/$file")){throw "Missing $file"}
+          }
+          $source=(Resolve-Path native/cpp/modern_mount.cpp).Path
+          $harness=(Resolve-Path native/cpp/tests/modern_mount.cpp).Path
+          $build=Join-Path $PWD 'artifacts/modern-build'
+          New-Item -ItemType Directory -Force $build|Out-Null
+          Push-Location $build
+          try {
+            & cl.exe /nologo /std:c++17 /EHsc /utf-8 /MT /LD $source "/Fe:$dist/WinArchiveFSPro.ExplorerCommand.dll" /link /EXPORT:DllGetClassObject=ArchiveFsModernDllGetClassObject /EXPORT:DllCanUnloadNow=ArchiveFsModernDllCanUnloadNow ole32.lib shell32.lib advapi32.lib uuid.lib
+            if($LASTEXITCODE){throw 'Explorer DLL compilation failed'}
+            & cl.exe /nologo /std:c++17 /EHsc /utf-8 /MT /DARCHIVEFS_EXPLORER_HOST $source "/Fe:$dist/WinArchiveFSPro.Explorer.exe" /link /SUBSYSTEM:WINDOWS ole32.lib shell32.lib advapi32.lib uuid.lib
+            if($LASTEXITCODE){throw 'Explorer host compilation failed'}
+            & cl.exe /nologo /std:c++17 /EHsc /utf-8 /MT $harness /Fe:archivefs-modern-mount-test.exe ole32.lib shell32.lib uuid.lib
+            if($LASTEXITCODE){throw 'Explorer test compilation failed'}
+          }finally{Pop-Location}
+          choco install nsis --yes --no-progress
+          if($LASTEXITCODE){throw 'NSIS installation failed'}
+      - name: Test signed Windows 11 menu
+        shell: pwsh
+        run: |
+          $nsis=Join-Path ([Environment]::GetEnvironmentVariable('ProgramFiles(x86)')) 'NSIS\makensis.exe'
+          powershell.exe -NoLogo -NoProfile -STA -ExecutionPolicy Bypass -File ./tests/modern-mount.ps1 -Distribution artifacts/dist-arm64 -Harness artifacts/modern-build/archivefs-modern-mount-test.exe -MakeNsis $nsis -Architecture arm64
+          if($LASTEXITCODE){throw "Windows 11 menu verification failed: $LASTEXITCODE"}
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: focused-explorer-results
+          path: |
+            artifacts/screenshots/
+            ~\AppData\Local\WinArchiveFSPro\explorer-package.log
+          if-no-files-found: ignore
