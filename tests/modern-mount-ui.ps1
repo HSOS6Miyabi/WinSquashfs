@@ -156,47 +156,63 @@ try{
     $window.Document.SelectItem($shellItem,0x1d)
     $automation=[System.Windows.Automation.AutomationElement]::FromHandle($hwnd)
     $item=Wait-Explorer {Find-FileElement $automation} 'archive item in Explorer'
-    $point=$item.GetClickablePoint()
-    $null=Wait-Explorer {
-        $visible=[ArchiveFSExplorerInput]::RootAt([int]$point.X,[int]$point.Y)
-        if($visible -eq $hwnd){return $true}
-        if($env:GITHUB_ACTIONS -eq 'true' -and $env:RUNNER_ENVIRONMENT -eq 'github-hosted'){
-            $description=[ArchiveFSExplorerInput]::Describe($visible)
-            if($description -match '^StartMenuExperienceHost \(\d+\): Start$'){
-                Write-Host 'Dismissing Start menu on the test desktop'
-                [ArchiveFSExplorerInput]::ShowWindowAsync($visible,0)|Out-Null
-            }
-            elseif($description -match '^WWAHost \((\d+)\): Microsoft account$'){
-                $overlay=Get-Process -Id ([int]$Matches[1]) -ErrorAction SilentlyContinue
-                if($overlay -and $overlay.ProcessName -eq 'WWAHost' -and $overlay.SessionId -eq (Get-Process -Id $PID).SessionId){
-                    Write-Host "Closing onboarding window: $description"
-                    Stop-Process -Id $overlay.Id -Force -ErrorAction SilentlyContinue
-                }
-            }
-        }
-        [ArchiveFSExplorerInput]::SetWindowPos($hwnd,[IntPtr](-1),0,0,0,0,0x0043)|Out-Null
-        [ArchiveFSExplorerInput]::SetForegroundWindow($hwnd)|Out-Null
-        throw "File selection is covered by $([ArchiveFSExplorerInput]::Describe($visible))"
-    } 'Explorer file is visible at its clickable point' 20
-    $item.SetFocus()
-    [ArchiveFSExplorerInput]::SetForegroundWindow($hwnd)|Out-Null
-    Start-Sleep -Milliseconds 400
-    [ArchiveFSExplorerInput]::RightClick([int]$point.X,[int]$point.Y)
     $modernMenu={
         $more=Find-MenuElement 'Show more options'
         if(!$more){$more=Find-MenuElement '显示更多选项'}
         $more
     }
-    try{$null=Wait-Explorer $modernMenu 'Windows 11 modern context menu' 8}
-    catch{
-        Save-MenuScreenshot 'win11-right-click-attempt.png'
+    function Dismiss-TestOverlay([IntPtr]$handle){
+        if($env:GITHUB_ACTIONS -ne 'true' -or $env:RUNNER_ENVIRONMENT -ne 'github-hosted'){return}
+        $description=[ArchiveFSExplorerInput]::Describe($handle)
+        if($description -match '^StartMenuExperienceHost \((\d+)\): Start$' -or
+           $description -match '^WWAHost \((\d+)\): Microsoft account$'){
+            $overlay=Get-Process -Id ([int]$Matches[1]) -ErrorAction SilentlyContinue
+            if($overlay -and $overlay.ProcessName -in @('WWAHost','StartMenuExperienceHost') -and
+               $overlay.SessionId -eq (Get-Process -Id $PID).SessionId){
+                Write-Host "Closing test desktop overlay: $description"
+                Stop-Process -Id $overlay.Id -Force -ErrorAction SilentlyContinue
+                Start-Sleep -Milliseconds 1200
+            }
+        }
+    }
+    function Visible-FilePoint {
+        $item=Find-FileElement $automation
+        if(!$item){return}
+        $rect=$item.Current.BoundingRectangle
+        $y=[int]($rect.Top+$rect.Height/2)
+        foreach($fraction in @(0.95,0.08,0.5,0.75,0.25)){
+            $x=[int]($rect.Left+$rect.Width*$fraction)
+            $visible=[ArchiveFSExplorerInput]::RootAt($x,$y)
+            if($visible -eq $hwnd){return [System.Windows.Point]::new($x,$y)}
+            Dismiss-TestOverlay $visible
+        }
+    }
+    $shown=$false
+    [ArchiveFSExplorerInput]::ShowWindowAsync($hwnd,3)|Out-Null
+    for($attempt=0;$attempt -lt 6 -and !$shown;$attempt++){
         [ArchiveFSExplorerInput]::SetForegroundWindow($hwnd)|Out-Null
         $window.Document.SelectItem($shellItem,0x1d)
         $item=Wait-Explorer {Find-FileElement $automation} 'selected archive item'
         $item.SetFocus()
-        [ArchiveFSExplorerInput]::MenuKey()
-        $null=Wait-Explorer $modernMenu 'Windows 11 modern context menu from keyboard'
+        $point=Wait-Explorer {Visible-FilePoint} 'uncovered file row' 15
+        # An overlay can appear as the shell completes first-sign-in setup.
+        # Confirm that the selected row is still unobstructed after layout.
+        Start-Sleep -Milliseconds 800
+        $point=Wait-Explorer {Visible-FilePoint} 'stable Explorer file row' 15
+        if($attempt -lt 4){
+            [ArchiveFSExplorerInput]::RightClick([int]$point.X,[int]$point.Y)
+        }else{
+            if([ArchiveFSExplorerInput]::GetForegroundWindow() -ne $hwnd){continue}
+            [ArchiveFSExplorerInput]::MenuKey()
+        }
+        try{$null=Wait-Explorer $modernMenu 'Windows 11 modern context menu' 5;$shown=$true}
+        catch{
+            Save-MenuScreenshot ("win11-context-attempt-"+$attempt+".png")
+            Dismiss-TestOverlay ([ArchiveFSExplorerInput]::GetForegroundWindow())
+            Dismiss-TestOverlay ([ArchiveFSExplorerInput]::RootAt([int]$point.X,[int]$point.Y))
+        }
     }
+    if(!$shown){throw 'Windows 11 modern context menu did not appear after native input'}
     $mount=Wait-Explorer {Find-MenuElement 'Mount (WinArchiveFSPro)'} 'first-level WinArchiveFSPro Mount command'
     Save-MenuScreenshot 'win11-modern-mount-menu.png'
     $invoke=$null
