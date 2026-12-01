@@ -219,7 +219,7 @@ try{
     $password.SetFocus()
     [System.Windows.Forms.SendKeys]::SendWait($remotePassword)
   }
-  Choose $w 'RemoteCacheMode' 'writeback'
+  Choose $w 'RemoteCacheMode' $(if($Language -eq 'zh-CN'){'写回'}else{'Write back'})
   Invoke-Control $w 'RemoteTest'
   $null=Wait-Until {(Control $w 'RemoteTest' $false).Current.IsEnabled} 'remote connection test'
   $expectedComplete=if($Language -eq 'zh-CN'){'已完成'}else{'Completed'}

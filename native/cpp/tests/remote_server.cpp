@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 #include "remote_transport.hpp"
 #include "remote_projection.hpp"
+#include "remote_cache_profiles.hpp"
 #ifdef ARCHIVEFS_WITH_WINFSP
 #include "winfsp_native.hpp"
 #include <windows.h>
@@ -161,11 +162,11 @@ void test_s3_mount(RemoteConnection c){
     };
     auto seek=[](HANDLE file,LONGLONG offset){LARGE_INTEGER position{};position.QuadPart=offset;
         check(SetFilePointerEx(file,position,nullptr,FILE_BEGIN)!=0,"seek S3 UNC file");};
-    auto file=open(dir/L"empty"/L"file +%.txt",CREATE_NEW);
+    auto file=open(dir/L"empty"/L"file +.txt",CREATE_NEW);
     DWORD done=0;
     check(WriteFile(file.value,"0123456789",10,&done,nullptr)&&done==10,"S3 mounted write");
     check(FlushFileBuffers(file.value)!=0,"S3 mounted flush");
-    check(read(*remote,"/empty/file +%.txt")=="0123456789","S3 uploaded bytes");
+    check(read(*remote,"/empty/file +.txt")=="0123456789","S3 uploaded bytes");
     seek(file.value,3);
     check(WriteFile(file.value,"AB",2,&done,nullptr)&&done==2,"S3 mounted random write");
     seek(file.value,2);char data[4]{};
@@ -173,12 +174,12 @@ void test_s3_mount(RemoteConnection c){
     seek(file.value,12);
     check(WriteFile(file.value,"X",1,&done,nullptr)&&done==1,"S3 extend with zero-filled gap");
     check(FlushFileBuffers(file.value)!=0,"S3 flush random writes");
-    check(read(*remote,"/empty/file +%.txt")==std::string("012AB56789\0\0X",13),"S3 random write and zero fill committed");
+    check(read(*remote,"/empty/file +.txt")==std::string("012AB56789\0\0X",13),"S3 random write and zero fill committed");
     seek(file.value,6);
     check(SetEndOfFile(file.value)!=0&&FlushFileBuffers(file.value)!=0,"S3 truncate and flush");
     file.close();
-    check(read(*remote,"/empty/file +%.txt")=="012AB5","S3 truncated data");
-    fs::rename(alias/L"empty"/L"file +%.txt",alias/L"empty"/L"moved.txt");
+    check(read(*remote,"/empty/file +.txt")=="012AB5","S3 truncated data");
+    fs::rename(alias/L"empty"/L"file +.txt",alias/L"empty"/L"moved.txt");
     check(read(*remote,"/empty/moved.txt")=="012AB5","S3 renamed data");
     check(fs::remove(dir/L"empty"/L"moved.txt"),"S3 mounted file deletion");
     check(fs::is_directory(dir/L"empty")&&fs::is_empty(dir/L"empty"),"S3 empty directory survives deletion");
@@ -208,6 +209,8 @@ int main(int argc,char** argv){
             test_s3_markers(*t,argv[2]);return 0;
         }
         check(t->list("/").empty(),"remote test directory not empty");
+        archivefs::tests::test_remote_cache_profiles(c,std::filesystem::temp_directory_path());
+        check(t->list("/").empty(),"cache profile test cleanup");
         t->mkdir("/test-dir");
         test_archive(c,t);
         t->replace("/test-dir/data",10,bytes("0123456789"),{},true);

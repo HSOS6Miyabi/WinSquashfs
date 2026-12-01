@@ -170,6 +170,21 @@ class Handler(BaseHTTPRequestHandler):
         self.response(204)
 
 
+def exercise_cache_profiles():
+    server = Server(True)
+    worker = Thread(target=server.serve_forever, daemon=True)
+    worker.start()
+    try:
+        with tempfile.TemporaryDirectory() as directory:
+            subprocess.run([sys.argv[1], f"http://127.0.0.1:{server.server_port}", directory, "cache-profiles"],
+                           check=True, timeout=60)
+        assert server.files == {"/dav/a.txt": b"0123456789"}
+    finally:
+        server.shutdown()
+        server.server_close()
+        worker.join()
+
+
 def exercise(patch, mode, patches, puts):
     server = Server(patch)
     worker = Thread(target=server.serve_forever, daemon=True)
@@ -328,6 +343,7 @@ elif len(sys.argv)>2 and sys.argv[2]=="--winfsp":
     exercise_credentials()
     exercise_directory_copy("copy-tree-winfsp")
 else:
+    exercise_cache_profiles()
     recovery("recover", b"012AB56789")
     recovery("conflict", b"XXXXXXXXXX")
     recovery("lost-response", b"012AB56789")

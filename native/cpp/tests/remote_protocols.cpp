@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
 #include "remote_projection.hpp"
+#include "remote_cache_profiles.hpp"
 #include "archive_file_source.hpp"
 #include "remote_control.hpp"
 #include "remote_recovery.hpp"
@@ -81,6 +82,7 @@ int main(int argc,char** argv){
         check(invalid,"invalid control packet rejected");
         RemoteConnection c;c.name="test";c.endpoint=argv[1];c.root="/dav";c.cache_mib=8;c.read_cache_mib=0;c.metadata_seconds=0;
         auto mode=std::string_view(argv[3]);
+        if(mode=="cache-profiles"){archivefs::tests::test_remote_cache_profiles(c,argv[2]);return 0;}
         if(mode=="writeback"||mode=="recover"||mode=="conflict"||mode=="lost-response")c.cache_mode="writeback";
         if(mode=="archives"||mode=="archives-winfsp"){c.metadata_seconds=2;c.read_cache_mib=1;}
         auto p=remote_projection(RemoteProtocol::dav,{c},argv[2]);
