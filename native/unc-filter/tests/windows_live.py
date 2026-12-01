@@ -112,36 +112,58 @@ def main():
                                             "StartAtLogin": False, "ShowTrayIcon": False,
                                             "IdleSeconds": 1, "Language": "en-US"}), encoding="utf-8")
             invoke("unc-start")
-            # Opening the actual UNC server root must enumerate the same
-            # namespace as the root share, without registering an alias.
-            for server in ("$sfs", "sfs$", "sfs.localhost"):
-                root_path = "\\\\" + server + "\\"
-                names = {entry.name.casefold() for entry in os.scandir(root_path)}
-                expected = {"test", "unc", "dav", "s3", "ftp", "ftps", "sftp", "scp", "archives"}
-                assert expected.issubset(names), (root_path, names)
-            print("PASS UNC server root enumeration", flush=True)
-            # No unc-alias call or generic-path access is made before these opens.
-            for alias in ([qualified, bare] if unqualified else [qualified]):
-                execute([sys.executable, __file__, "--worker", alias / filename,
-                         remote / filename, digest, len(data)], timeout=90)
-                print("PASS first UNC alias access, query open, enumeration and concurrent random reads", alias, flush=True)
-            assert hashlib.sha256((generic / filename).read_bytes()).hexdigest() == digest
-            assert hashlib.sha256((remote / filename).read_bytes()).hexdigest() == digest
-            path = invoke("unc-alias", str(remote / archive.name))
-            expected = str(bare if unqualified else qualified)
-            assert path.casefold() == expected.casefold(), (path, expected)
-            assert (requests.read_bytes() if requests.exists() else None) == before_requests, "Per-share alias registration changed"
-            print("PASS CLI dynamic aliases without persistent registration and ordinary SMB access", flush=True)
-            if args.check_unload:
-                execute(["fltmc.exe", "unload", "ArchiveFsUncFilter"])
-                loaded = False
+            failures = []
+            try:
+                # No unc-alias call or generic-path access is made before these opens.
+                for alias in ([qualified, bare] if unqualified else [qualified]):
+                    execute([sys.executable, __file__, "--worker", alias / filename,
+                             remote / filename, digest, len(data)], timeout=90)
+                    print("PASS first UNC alias access, query open, enumeration and concurrent random reads", alias, flush=True)
+            except Exception as exc:
+                failures.append(("first access and random reads", repr(exc)))
+                print("FAIL first access and random reads:", repr(exc), flush=True)
+            try:
                 assert hashlib.sha256((generic / filename).read_bytes()).hexdigest() == digest
                 assert hashlib.sha256((remote / filename).read_bytes()).hexdigest() == digest
-                execute(["fltmc.exe", "load", "ArchiveFsUncFilter"])
-                loaded = True
-                execute([sys.executable, __file__, "--worker", qualified / filename,
-                         remote / filename, digest, len(data)], timeout=90)
-                print("PASS unload and reload without disrupting generic UNC or SMB", flush=True)
+                path = invoke("unc-alias", str(remote / archive.name))
+                expected = str(bare if unqualified else qualified)
+                assert path.casefold() == expected.casefold(), (path, expected)
+                assert (requests.read_bytes() if requests.exists() else None) == before_requests, "Per-share alias registration changed"
+                print("PASS CLI dynamic aliases without persistent registration and ordinary SMB access", flush=True)
+            except Exception as exc:
+                failures.append(("ordinary SMB and CLI dynamic aliases", repr(exc)))
+                print("FAIL ordinary SMB and CLI dynamic aliases:", repr(exc), flush=True)
+            try:
+                if args.check_unload:
+                    execute(["fltmc.exe", "unload", "ArchiveFsUncFilter"])
+                    loaded = False
+                    assert hashlib.sha256((generic / filename).read_bytes()).hexdigest() == digest
+                    assert hashlib.sha256((remote / filename).read_bytes()).hexdigest() == digest
+                    execute(["fltmc.exe", "load", "ArchiveFsUncFilter"])
+                    loaded = True
+                    execute([sys.executable, __file__, "--worker", qualified / filename,
+                             remote / filename, digest, len(data)], timeout=90)
+                    print("PASS unload and reload without disrupting generic UNC or SMB", flush=True)
+            except Exception as exc:
+                failures.append(("unload and reload", repr(exc)))
+                print("FAIL unload and reload:", repr(exc), flush=True)
+                if not loaded:
+                    execute(["fltmc.exe", "load", "ArchiveFsUncFilter"])
+                    loaded = True
+            try:
+                # Opening the actual UNC server root must enumerate the same
+                # namespace as the root share, without registering an alias.
+                for server in ("$sfs", "sfs$", "sfs.localhost"):
+                    root_path = "\\\\" + server + "\\"
+                    names = {entry.name.casefold() for entry in os.scandir(root_path)}
+                    expected = {"test", "unc", "dav", "s3", "ftp", "ftps", "sftp", "scp", "archives"}
+                    assert expected.issubset(names), (root_path, names)
+                print("PASS UNC server root enumeration", flush=True)
+            except Exception as exc:
+                failures.append(("UNC server root enumeration", repr(exc)))
+                print("FAIL UNC server root enumeration:", repr(exc), flush=True)
+            if failures:
+                raise AssertionError(f"UNC live integration failures: {failures}")
         finally:
             try:
                 invoke("unc-stop")
