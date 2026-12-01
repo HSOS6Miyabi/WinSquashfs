@@ -164,7 +164,27 @@ struct GlobalView {
     ~GlobalView() { if (bytes) GlobalUnlock(handle); }
 };
 
-bool FilesFromSelection(IDataObject *data, std::vector<std::wstring> &paths)
+bool PathFromPidl(PCIDLIST_ABSOLUTE pidl,std::wstring& path,bool remoteOnly)
+{
+    path.clear();
+    wchar_t buffer[32768]{};
+    auto accept=[&](const wchar_t* value){
+        if(!value||!*value||(remoteOnly&&!archivefs::parse_remote_unc(value)))return false;
+        path=value;
+        return true;
+    };
+    if(SHGetPathFromIDListEx(pidl,buffer,ARRAYSIZE(buffer),GPFIDL_DEFAULT)&&accept(buffer))return true;
+    for(auto kind:{SIGDN_FILESYSPATH,SIGDN_DESKTOPABSOLUTEPARSING}){
+        if(kind==SIGDN_DESKTOPABSOLUTEPARSING&&!remoteOnly)break;
+        PWSTR value=nullptr;
+        HRESULT hr=SHGetNameFromIDList(pidl,kind,&value);
+        struct Name { PWSTR value; ~Name(){CoTaskMemFree(value);} } name{value};
+        if(SUCCEEDED(hr)&&accept(value))return true;
+    }
+    return false;
+}
+
+bool FilesFromSelection(IDataObject *data, std::vector<std::wstring> &paths,bool remoteOnly=false)
 {
     paths.clear();
     if (!data) return false;
@@ -174,14 +194,17 @@ bool FilesFromSelection(IDataObject *data, std::vector<std::wstring> &paths)
         if (SUCCEEDED(data->GetData(&format, &m.value)) && m.value.tymed == TYMED_HGLOBAL)
         {
             HDROP drop = static_cast<HDROP>(m.value.hGlobal);
-            UINT count = DragQueryFileW(drop, 0xffffffff, nullptr, 0);
+            UINT count = drop?DragQueryFileW(drop, 0xffffffff, nullptr, 0):0;
+            if(remoteOnly&&count>256)return false;
             for (UINT i=0; i<count; ++i)
             {
                 UINT len=DragQueryFileW(drop,i,nullptr,0);
-                if (!len) { paths.clear(); break; }
+                if (!len||len>32767) { paths.clear(); break; }
                 std::wstring path(len+1,L'\0');
                 if (DragQueryFileW(drop,i,path.data(),len+1)!=len) { paths.clear(); break; }
-                path.resize(len); paths.push_back(std::move(path));
+                path.resize(len);
+                if(remoteOnly&&!archivefs::parse_remote_unc(path)){paths.clear();break;}
+                paths.push_back(std::move(path));
             }
             if (!paths.empty()) return true;
         }
@@ -194,7 +217,7 @@ bool FilesFromSelection(IDataObject *data, std::vector<std::wstring> &paths)
     GlobalView view(m.value.hGlobal);
     if(!view.bytes || size<offsetof(CIDA,aoffset)+2*sizeof(UINT))return false;
     auto *cida=reinterpret_cast<const CIDA *>(view.bytes);
-    if(!cida->cidl || cida->cidl>(size-offsetof(CIDA,aoffset))/sizeof(UINT)-1 ||
+    if(!cida->cidl || (remoteOnly&&cida->cidl>256) || cida->cidl>(size-offsetof(CIDA,aoffset))/sizeof(UINT)-1 ||
         !ValidPidl(view.bytes,size,cida->aoffset[0]))return false;
     for(UINT i=0;i<cida->cidl;++i)
     {
@@ -203,11 +226,10 @@ bool FilesFromSelection(IDataObject *data, std::vector<std::wstring> &paths)
             reinterpret_cast<PCIDLIST_ABSOLUTE>(view.bytes+cida->aoffset[0]),
             reinterpret_cast<PCUIDLIST_RELATIVE>(view.bytes+cida->aoffset[i+1]));
         if(!full){paths.clear();return false;}
-        wchar_t path[32768]={};
-        BOOL ok=SHGetPathFromIDListEx(full,path,ARRAYSIZE(path),GPFIDL_DEFAULT);
-        ILFree(full);
-        if(!ok){paths.clear();return false;}
-        paths.emplace_back(path);
+        struct Pidl { PIDLIST_ABSOLUTE value; ~Pidl(){ILFree(value);} } pidl{full};
+        std::wstring path;
+        if(!PathFromPidl(full,path,remoteOnly)){paths.clear();return false;}
+        paths.push_back(std::move(path));
     }
     return !paths.empty();
 }
@@ -369,12 +391,10 @@ public:
             std::wstring destination;
             if(data){
                 std::vector<std::wstring> selection;
-                if(!FilesFromSelection(data,selection)||selection.size()!=1)return S_OK;
+                if(!FilesFromSelection(data,selection,true)||selection.size()!=1)return S_OK;
                 destination=std::move(selection.front());
             }else if(folder){
-                wchar_t path[32768]{};
-                if(!SHGetPathFromIDListEx(folder,path,ARRAYSIZE(path),GPFIDL_DEFAULT))return S_OK;
-                destination=path;
+                if(!PathFromPidl(folder,destination,true))return S_OK;
             }
             auto target=archivefs::parse_remote_unc(destination);
             if(!target)return S_OK;
@@ -382,7 +402,7 @@ public:
             if(FAILED(OleGetClipboard(&clipboard))||!clipboard)return S_OK;
             struct ReleaseClipboard{IDataObject* value;~ReleaseClipboard(){value->Release();}} release{clipboard};
             std::vector<std::wstring> sources;
-            if(!FilesFromSelection(clipboard,sources)||sources.empty()||sources.size()>256)return S_OK;
+            if(!FilesFromSelection(clipboard,sources,true)||sources.empty())return S_OK;
             std::size_t units=destination.size()+1;
             for(auto& source:sources){
                 auto parsed=archivefs::parse_remote_unc(source);

@@ -7,6 +7,34 @@
 #include <cwchar>
 #include <vector>
 #include <ole2.h>
+#include <shellapi.h>
+#include <cstring>
+
+static HRESULT AddDropFiles(IDataObject* data,int count,wchar_t** paths)
+{
+    SIZE_T units=1;
+    for(int i=0;i<count;++i)units+=wcslen(paths[i])+1;
+    HGLOBAL block=GlobalAlloc(GMEM_MOVEABLE|GMEM_ZEROINIT,sizeof(DROPFILES)+units*sizeof(wchar_t));
+    if(!block)return E_OUTOFMEMORY;
+    auto* drop=static_cast<DROPFILES*>(GlobalLock(block));
+    if(!drop){GlobalFree(block);return E_OUTOFMEMORY;}
+    drop->pFiles=sizeof(DROPFILES);
+    drop->fWide=TRUE;
+    auto* cursor=reinterpret_cast<wchar_t*>(reinterpret_cast<BYTE*>(drop)+drop->pFiles);
+    for(int i=0;i<count;++i){
+        SIZE_T length=wcslen(paths[i])+1;
+        std::memcpy(cursor,paths[i],length*sizeof(wchar_t));
+        cursor+=length;
+    }
+    GlobalUnlock(block);
+    FORMATETC format{CF_HDROP,nullptr,DVASPECT_CONTENT,-1,TYMED_HGLOBAL};
+    STGMEDIUM medium{};
+    medium.tymed=TYMED_HGLOBAL;
+    medium.hGlobal=block;
+    HRESULT hr=data->SetData(&format,&medium,TRUE);
+    if(FAILED(hr))GlobalFree(block);
+    return hr;
+}
 
 int wmain(int argc,wchar_t **argv)
 {
@@ -27,45 +55,61 @@ int wmain(int argc,wchar_t **argv)
     IContextMenu *menu=nullptr;
     HMENU popup=nullptr;
     int result=3;
+    const wchar_t* stage=L"Parse source items";
     do {
         for(int i=first;i<argc;++i)
         {
             PIDLIST_ABSOLUTE path=nullptr;
-            if(FAILED(SHParseDisplayName(argv[i],nullptr,&path,0,nullptr)))break;
+            hr=SHParseDisplayName(argv[i],nullptr,&path,0,nullptr);
+            if(FAILED(hr))break;
             absolute.push_back(path);
             children.push_back(ILFindLastID(path));
         }
         if(absolute.size()!=static_cast<size_t>(argc-first))break;
+        stage=L"Clone source parent";
         parent=ILCloneFull(absolute[0]);
         if(!parent||!ILRemoveLastID(parent))break;
+        stage=L"Create selection data object";
         hr=SHCreateDataObject(parent,static_cast<UINT>(children.size()),children.data(),nullptr,IID_IDataObject,reinterpret_cast<void**>(&data));
         if(FAILED(hr))break;
+        if(paste){
+            stage=L"Populate CF_HDROP";
+            hr=AddDropFiles(data,argc-first,argv+first);
+            if(FAILED(hr))break;
+        }
+        stage=L"Create shell extension";
         hr=CoCreateInstance(clsid,nullptr,CLSCTX_INPROC_SERVER,IID_IShellExtInit,reinterpret_cast<void**>(&init));
         if(FAILED(hr))break;
         if(paste){
+            stage=L"Parse destination folder";
             hr=SHParseDisplayName(argv[2],nullptr,&target,0,nullptr);
             if(FAILED(hr))break;
             (void)OleGetClipboard(&old_clipboard);
+            stage=L"Set clipboard selection";
             hr=OleSetClipboard(data);
             if(FAILED(hr))break;
             clipboard_changed=true;
         }
+        stage=L"Initialize context menu";
         hr=init->Initialize(paste?target:parent,paste?nullptr:data,nullptr);
         if(FAILED(hr))break;
+        stage=L"Query IContextMenu";
         hr=init->QueryInterface(IID_IContextMenu,reinterpret_cast<void**>(&menu));
         if(FAILED(hr))break;
         popup=CreatePopupMenu();
+        stage=L"Populate context menu";
         hr=menu->QueryContextMenu(popup,0,1,100,CMF_NORMAL);
         if(FAILED(hr)||HRESULT_CODE(hr)!=1)break;
         CMINVOKECOMMANDINFO command={};
         command.cbSize=sizeof(command);
         command.lpVerb=MAKEINTRESOURCEA(0);
         command.nShow=SW_SHOWNORMAL;
+        stage=L"Invoke context menu command";
         hr=menu->InvokeCommand(&command);
         if(FAILED(hr))break;
         result=0;
     } while(false);
-    if(result)std::fwprintf(stderr,L"Pack shell failure HRESULT=0x%08lx\n",static_cast<unsigned long>(hr));
+    if(result)std::fwprintf(stderr,L"Shell command failed at %ls (HRESULT=0x%08lx)\n",stage,static_cast<unsigned long>(hr));
     if(popup)DestroyMenu(popup);
     if(menu)menu->Release();
     if(init)init->Release();
