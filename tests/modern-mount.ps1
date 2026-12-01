@@ -79,7 +79,8 @@ try{
     $before=@([IO.DriveInfo]::GetDrives()|ForEach-Object Name)
     $guiBefore=@(Get-Process WinArchiveFSPro -ErrorAction SilentlyContinue|ForEach-Object Id)
     $guiInvoked=$true
-    Invoke-Checked $Harness @('invoke',$dll,$image,"$root\unrelated.txt","$root\folder.zip")
+    # Invoke the command through the actual Windows 11 first-level menu.
+    & (Join-Path $PSScriptRoot 'modern-mount-ui.ps1') -Image $image
     $deadline=[DateTime]::UtcNow.AddSeconds(60)
     do{
         foreach($d in [IO.DriveInfo]::GetDrives()){
@@ -113,7 +114,7 @@ try{
     $install=$null
     Assert-Package $false
     & (Join-Path $PSScriptRoot 'mount-menu.ps1') -State Removed
-    Write-Host 'PASS signed Windows 11 package, actual COM Mount invocation, installation choices, repeated registration, upgrade and uninstall'
+    Write-Host 'PASS signed Windows 11 package, native COM activation, actual Explorer menu mount, installation choices, repeated registration, upgrade and uninstall'
 }finally{
     if($drive -and $install){& (Join-Path $install 'app\archivefs.exe') eject $drive.Substring(0,2)}
     if($guiInvoked){
