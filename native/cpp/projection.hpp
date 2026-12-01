@@ -46,7 +46,7 @@ private:
     std::shared_ptr<State> state_;
     std::jthread worker_;
 };
-struct ProjectionInfo {bool directory;std::uint64_t size;std::int64_t modified;std::uint64_t index;bool unavailable=false;};
+struct ProjectionInfo {bool directory;std::uint64_t size;std::int64_t modified;std::uint64_t index;bool unavailable=false;std::optional<std::int64_t> accessed{};};
 class Projection;
 struct RemoteFileState;
 struct ProjectedNode {
@@ -79,6 +79,7 @@ public:
     virtual std::size_t write(const ProjectedNodePtr&,std::uint64_t,std::span<const std::byte>,bool,bool){throw std::runtime_error("read-only projection");}
     virtual void resize(const ProjectedNodePtr&,std::uint64_t){throw std::runtime_error("read-only projection");}
     virtual void flush(const ProjectedNodePtr&){}
+    virtual bool set_times(const ProjectedNodePtr&,std::optional<std::int64_t>,std::optional<std::int64_t>){return false;}
     virtual void check_delete(const ProjectedNodePtr&){throw std::runtime_error("read-only projection");}
     virtual void remove(const ProjectedNodePtr&){throw std::runtime_error("read-only projection");}
     virtual void rename(const ProjectedNodePtr&,std::u16string_view,bool){throw std::runtime_error("read-only projection");}

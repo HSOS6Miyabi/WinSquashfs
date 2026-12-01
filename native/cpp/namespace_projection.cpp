@@ -49,6 +49,7 @@ public:
         RouteMap routes;{std::shared_lock lock(mutex_);routes=routes_;}
         for(auto& [name,p]:routes){(void)name;p->flush({});}
     }
+    bool set_times(const ProjectedNodePtr& n,std::optional<std::int64_t> accessed,std::optional<std::int64_t> modified)override{require(n);return n->route->set_times(n->routed,accessed,modified);}
     void check_delete(const ProjectedNodePtr& n)override{require(n);n->route->check_delete(n->routed);}
     void remove(const ProjectedNodePtr& n)override{require(n);n->route->remove(n->routed);}
     void rename(const ProjectedNodePtr& n,std::u16string_view path,bool replace)override{

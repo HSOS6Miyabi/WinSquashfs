@@ -5,6 +5,7 @@
 #include <filesystem>
 #include <functional>
 #include <memory>
+#include <optional>
 #include <span>
 #include <stdexcept>
 #include <string>
@@ -37,6 +38,7 @@ struct RemoteStat {
     std::uint64_t size=0;
     std::int64_t modified=0;
     std::string revision;
+    std::optional<std::int64_t> accessed{};
 };
 using RemoteInput=std::function<std::size_t(std::uint64_t,std::span<std::byte>)>;
 using RemoteOutput=std::function<void(std::span<const std::byte>)>;
@@ -50,6 +52,8 @@ public:
     // definitively rejected an unsupported method before applying it.
     virtual bool write_at(std::string_view,std::uint64_t,std::span<const std::byte>,std::string_view){return false;}
     virtual bool resize(std::string_view,std::uint64_t){return false;}
+    virtual bool supports_time_update(bool,bool)const noexcept{return false;}
+    virtual bool set_times(std::string_view,std::optional<std::int64_t>,std::optional<std::int64_t>){return false;}
     virtual void replace(std::string_view path,std::uint64_t size,const RemoteInput& input,
                          std::string_view revision={},bool exclusive=false)=0;
     virtual void mkdir(std::string_view path)=0;

@@ -334,7 +334,7 @@ std::shared_ptr<RemoteMount> owner(const ProjectedNodePtr& node){
     if(!node||!node->remote)fail(RemoteError::permission,"Remote protocol root is read-only");
     auto mount=node->remote->owner.lock();if(!mount)fail(RemoteError::offline,"Remote connection closed");return mount;
 }
-ProjectionInfo info_of(const RemoteFileState& s){return {s.meta.directory,s.meta.size,s.meta.modified,s.index,false};}
+ProjectionInfo info_of(const RemoteFileState& s){return {s.meta.directory,s.meta.size,s.meta.modified,s.index,false,s.meta.accessed};}
 ProjectedNodePtr node_for(std::shared_ptr<RemoteFileState> s,std::u16string path,std::u16string name){
     auto node=std::make_shared<ProjectedNode>();node->name=std::move(name);node->path=std::move(path);
     node->info=info_of(*s);node->remote=std::move(s);return node;
@@ -481,6 +481,14 @@ public:
             std::vector<std::shared_ptr<RemoteFileState>> pending;for(auto& [path,s]:m->pending){(void)path;pending.push_back(s);}
             for(auto& s:pending)m->flush(*s);
         }
+    }
+    bool set_times(const ProjectedNodePtr& node,std::optional<std::int64_t> accessed,std::optional<std::int64_t> modified)override{
+        auto m=owner(node);std::lock_guard lock(m->mutex);auto& s=*node->remote;m->check_writable(s);
+        if(!accessed&&!modified)return true;
+        if(!m->transport->supports_time_update(accessed.has_value(),modified.has_value()))return false;
+        m->flush(s);
+        if(!m->transport->set_times(s.path,accessed,modified))return false;
+        m->changed(s,s.meta.size);return true;
     }
     void check_delete(const ProjectedNodePtr& node)override{
         auto m=owner(node);std::lock_guard lock(m->mutex);auto& s=*node->remote;m->check_writable(s);

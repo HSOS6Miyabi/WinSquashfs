@@ -3,6 +3,7 @@
 #include "remote_control.hpp"
 #include "remote_recovery.hpp"
 #include "remote_unc_path.hpp"
+#include "remote_ftp_timestamp.hpp"
 #include <array>
 #include <cstring>
 #include <iostream>
@@ -55,6 +56,11 @@ void mounted_test(const std::shared_ptr<Projection>& p,const std::shared_ptr<Pro
 int main(int argc,char** argv){
     try{
         if(argc!=4)return 2;
+        check(parse_ftp_timestamp("19700101000000")==0,"FTP epoch");
+        check(parse_ftp_timestamp("20240229010203.123")==1709168523,"FTP leap day and fraction");
+        check(!parse_ftp_timestamp("20230229010203")&&!parse_ftp_timestamp("20240229010203.bad"),"invalid FTP timestamps");
+        for(auto time:{-11644473600LL,-1LL,0LL,2147483648LL,4294967295LL,253402300799LL})
+            check(parse_ftp_timestamp(format_ftp_timestamp(time))==time,"FTP UTC timestamp round trip");
         auto source_path=parse_remote_unc(L"\\\\$sfs\\sftp\\NAS\\源\\a.bin");
         auto destination_path=parse_remote_unc(L"\\\\sfs$\\root\\SFTP\\nas\\target");
         check(source_path&&destination_path&&server_paste_target(*destination_path,*source_path)==L"/target/a.bin","server paste path aliases");

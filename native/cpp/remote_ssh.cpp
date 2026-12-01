@@ -188,7 +188,7 @@ private:
     std::span<const std::byte> data_;
     void need(std::size_t n){if(n>data_.size())fail(RemoteError::protocol,"Truncated SFTP packet");}
 };
-constexpr unsigned fxp_init=1,fxp_version=2,fxp_open=3,fxp_close=4,fxp_read=5,fxp_write=6,fxp_lstat=7,fxp_fsetstat=10,
+constexpr unsigned fxp_init=1,fxp_version=2,fxp_open=3,fxp_close=4,fxp_read=5,fxp_write=6,fxp_lstat=7,fxp_setstat=9,fxp_fsetstat=10,
     fxp_opendir=11,fxp_readdir=12,fxp_remove=13,fxp_mkdir=14,fxp_rmdir=15,fxp_rename=18,
     fxp_status=101,fxp_handle=102,fxp_data=103,fxp_name=104,fxp_attrs=105,fxp_extended=200;
 constexpr unsigned fx_read=1,fx_write=2,fx_create=8,fx_truncate=16,fx_exclusive=32;
@@ -199,14 +199,15 @@ constexpr unsigned fx_ok=0,fx_eof=1,fx_missing=2,fx_denied=3,fx_unsupported=8;
     case 18:fail(RemoteError::not_empty,"SFTP directory is not empty");default:fail(RemoteError::protocol,"SFTP server returned status "+std::to_string(code));}
 }
 struct Attributes{
-    std::uint64_t size=0;std::uint32_t mode=0,mtime=0;
+    std::uint64_t size=0;std::uint32_t mode=0;
+    std::int64_t mtime=0;std::optional<std::int64_t> atime;
 };
 Attributes attributes(Parser& p){
     Attributes a;auto flags=p.u32();
     if(flags&1)a.size=p.u64();
     if(flags&2){(void)p.u32();(void)p.u32();}
     if(flags&4)a.mode=p.u32();
-    if(flags&8){(void)p.u32();a.mtime=p.u32();}
+    if(flags&8){a.atime=p.u32();a.mtime=p.u32();}
     if(flags&0x80000000u){auto n=p.u32();if(n>4096)fail(RemoteError::protocol,"Too many SFTP attribute extensions");for(unsigned i=0;i<n;++i){(void)p.bytes();(void)p.bytes();}}
     if(flags&~0x8000000fu)fail(RemoteError::protocol,"Unexpected SFTP attributes");
     return a;
@@ -215,7 +216,7 @@ std::optional<RemoteStat> metadata(std::string name,const Attributes& a){
     auto type=a.mode&0170000u;
     if(type!=0040000u&&type!=0100000u)return {};
     bool directory=type==0040000u;
-    return RemoteStat{std::move(name),directory,directory?0:a.size,a.mtime,std::to_string(a.size)+":"+std::to_string(a.mtime)};
+    return RemoteStat{std::move(name),directory,directory?0:a.size,a.mtime,std::to_string(a.size)+":"+std::to_string(a.mtime),a.atime};
 }
 class Sftp{
 public:
@@ -231,6 +232,16 @@ public:
         Bytes args;string(args,path);auto response=call(fxp_lstat,args);Parser p(response);
         auto type=p.byte();if(type==fxp_status)sftp_error(p.u32());if(type!=fxp_attrs)fail(RemoteError::protocol,"Invalid SFTP stat response");
         auto value=metadata(remote_name(path),attributes(p));if(!value)fail(RemoteError::unsupported,"SFTP object is not a regular file or directory");return *value;
+    }
+    void set_times(std::string_view path,std::optional<std::int64_t> accessed,std::optional<std::int64_t> modified){
+        if(!accessed&&!modified)return;
+        auto current=stat(path);
+        if((!accessed||!modified)&&!current.accessed)fail(RemoteError::unsupported,"SFTP server omitted file timestamps");
+        auto a=accessed.value_or(current.accessed.value_or(0));
+        auto m=modified.value_or(current.modified);
+        if(a<0||a>UINT32_MAX||m<0||m>UINT32_MAX)throw std::invalid_argument("SFTP v3 timestamps exceed unsigned 32-bit seconds");
+        Bytes args;string(args,path);u32(args,8);u32(args,static_cast<std::uint32_t>(a));u32(args,static_cast<std::uint32_t>(m));
+        status(fxp_setstat,args);
     }
     struct Handle{
         Sftp* owner;Bytes value;
@@ -345,6 +356,23 @@ public:
         if(command("command -v truncate || true",4096).empty())return false;
         (void)command("truncate -s "+std::to_string(size)+" -- "+remote_shell_quote(shell_path(path)),65536);return true;
     }
+    bool supports_time_update(bool,bool)const noexcept override{return true;}
+    bool set_times(std::string_view path,std::optional<std::int64_t> accessed,std::optional<std::int64_t> modified)override{
+        writable(path);if(!accessed&&!modified)return true;
+        std::lock_guard lock(mutex_);ensure();
+        if(sftp_){sftp_->set_times(physical(c_.root,path),accessed,modified);return true;}
+        (void)stat_locked(path);
+        auto target=remote_shell_quote(shell_path(path));
+        std::string script;
+        auto add=[&](const char* option,std::int64_t value){
+            if(!script.empty())script+=" && ";
+            script+=std::string("touch -c ")+option+" -d "+remote_shell_quote("@"+std::to_string(value))+" -- "+target;
+        };
+        if(accessed)add("-a",*accessed);
+        if(modified)add("-m",*modified);
+        (void)command(script,65536);
+        (void)stat_locked(path);return true;
+    }
     void replace(std::string_view path,std::uint64_t size,const RemoteInput& input,std::string_view revision,bool exclusive)override{
         writable(path);std::lock_guard lock(mutex_);ensure();check_revision(path,revision);
         if(sftp_){
@@ -449,10 +477,10 @@ private:
     RemoteStat stat_locked(std::string_view path){
         if(sftp_)return sftp_->stat(physical(c_.root,path));
         auto p=remote_shell_quote(shell_path(path));
-        auto result=command("if [ -L "+p+" ]; then printf special; elif [ ! -e "+p+" ]; then printf missing; else stat -c '%f %s %Y' -- "+p+"; fi",4096);
+        auto result=command("if [ -L "+p+" ]; then printf special; elif [ ! -e "+p+" ]; then printf missing; else stat -c '%f %s %Y %X' -- "+p+"; fi",4096);
         if(result=="missing")fail(RemoteError::missing,"SSH path not found");
         if(result=="special")fail(RemoteError::unsupported,"SSH symbolic link is not projected");
-        std::istringstream in(result);Attributes a;in>>std::hex>>a.mode>>std::dec>>a.size>>a.mtime;
+        std::istringstream in(result);Attributes a;std::int64_t atime=0;in>>std::hex>>a.mode>>std::dec>>a.size>>a.mtime>>atime;a.atime=atime;
         if(!in)fail(RemoteError::protocol,"Invalid SSH stat response");
         auto info=metadata(remote_name(path),a);if(!info)fail(RemoteError::unsupported,"Unsupported SSH object type");return *info;
     }

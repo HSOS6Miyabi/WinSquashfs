@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
 #include "remote_transport.hpp"
+#include "remote_ftp_timestamp.hpp"
 #include <curl/curl.h>
 #include <libxml/parser.h>
 #include <libxml/tree.h>
@@ -332,6 +333,19 @@ public:
             else if(strong_etag(revision))req.headers.push_back("If-Match: "+std::string(revision));
         }
         auto response=request(req);success(response);
+    }
+    bool supports_time_update(bool accessed,bool)const noexcept override{
+        return (c_.protocol==RemoteProtocol::ftp||c_.protocol==RemoteProtocol::ftps)&&!accessed;
+    }
+    bool set_times(std::string_view path,std::optional<std::int64_t> accessed,std::optional<std::int64_t> modified)override{
+        if(!supports_time_update(accessed.has_value(),modified.has_value()))return false;
+        writable();if(path=="/")failure(RemoteError::permission,"Cannot modify connection root");
+        if(!modified)return true;
+        Request req{"",url("/")};req.ftp=true;req.head=true;
+        req.quote={"MFMT "+format_ftp_timestamp(*modified)+" "+physical(path)};
+        auto response=request(req);
+        if(response.code==CURLE_QUOTE_ERROR&&(response.status==500||response.status==502||response.status==504))return false;
+        success(response);return true;
     }
     void mkdir(std::string_view path)override{
         writable();if(path=="/")failure(RemoteError::exists,"Connection root already exists");
@@ -708,7 +722,7 @@ private:
             auto type=lower(facts["type"]);
             if(type!="file"&&type!="dir")continue;
             auto size=type=="dir"?0:number(facts["size"]);
-            result.push_back({std::move(name),type=="dir",size,0,facts["modify"]+":"+std::to_string(size)+":"+facts["unique"]});
+            result.push_back({std::move(name),type=="dir",size,parse_ftp_timestamp(facts["modify"]).value_or(0),facts["modify"]+":"+std::to_string(size)+":"+facts["unique"]});
             if(result.size()>500000)failure(RemoteError::protocol,"FTP directory exceeds entry limit");
         }
         return result;

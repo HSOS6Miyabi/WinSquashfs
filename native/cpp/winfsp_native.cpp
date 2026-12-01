@@ -75,7 +75,7 @@ struct Security {
     NTSTATUS copy(PSECURITY_DESCRIPTOR out,SIZE_T* length)const noexcept{if(!length)return STATUS_SUCCESS;auto needed=static_cast<SIZE_T>(GetSecurityDescriptorLength(descriptor));if(*length<needed){*length=needed;return STATUS_BUFFER_OVERFLOW;}*length=needed;if(out)std::memcpy(out,descriptor,needed);return STATUS_SUCCESS;}
 };
 UINT64 time_value(std::int64_t seconds)noexcept{constexpr auto epoch=11644473600LL;return static_cast<UINT64>(std::clamp<std::int64_t>(seconds,-epoch,253402300799LL)+epoch)*10000000ULL;}
-void fill_info(const ProjectionInfo& info,FSP_FSCTL_FILE_INFO& result,bool writable=false){result={};result.FileAttributes=(writable?0:FILE_ATTRIBUTE_READONLY)|(info.directory?FILE_ATTRIBUTE_DIRECTORY:FILE_ATTRIBUTE_ARCHIVE)|(info.unavailable?FILE_ATTRIBUTE_SYSTEM|FILE_ATTRIBUTE_OFFLINE:0);result.FileSize=info.directory?0:info.size;result.AllocationSize=result.FileSize>UINT64_MAX-4095?result.FileSize:((result.FileSize+4095)/4096)*4096;result.CreationTime=result.LastAccessTime=result.LastWriteTime=result.ChangeTime=time_value(info.modified);result.IndexNumber=info.index;}
+void fill_info(const ProjectionInfo& info,FSP_FSCTL_FILE_INFO& result,bool writable=false){result={};result.FileAttributes=(writable?0:FILE_ATTRIBUTE_READONLY)|(info.directory?FILE_ATTRIBUTE_DIRECTORY:FILE_ATTRIBUTE_ARCHIVE)|(info.unavailable?FILE_ATTRIBUTE_SYSTEM|FILE_ATTRIBUTE_OFFLINE:0);result.FileSize=info.directory?0:info.size;result.AllocationSize=result.FileSize>UINT64_MAX-4095?result.FileSize:((result.FileSize+4095)/4096)*4096;result.CreationTime=result.LastWriteTime=result.ChangeTime=time_value(info.modified);result.LastAccessTime=time_value(info.accessed.value_or(info.modified));result.IndexNumber=info.index;}
 NTSTATUS exception_status()noexcept{try{throw;}catch(const std::bad_alloc&){return STATUS_INSUFFICIENT_RESOURCES;}catch(const RemoteFailure& e){switch(e.code()){case RemoteError::missing:return STATUS_OBJECT_NAME_NOT_FOUND;case RemoteError::exists:return STATUS_OBJECT_NAME_COLLISION;case RemoteError::permission:return STATUS_ACCESS_DENIED;case RemoteError::conflict:return STATUS_SHARING_VIOLATION;case RemoteError::unsupported:return STATUS_NOT_SUPPORTED;case RemoteError::timeout:return api().from_win32(ERROR_SEM_TIMEOUT);case RemoteError::offline:return api().from_win32(ERROR_CONNECTION_REFUSED);case RemoteError::not_empty:return STATUS_DIRECTORY_NOT_EMPTY;case RemoteError::no_space:return STATUS_DISK_FULL;default:return STATUS_FILE_INVALID;}}catch(const DeviceFailure& e){switch(e.code()){case DeviceError::unavailable:return api().from_win32(ERROR_CONNECTION_REFUSED);case DeviceError::offline:return api().from_win32(ERROR_DEVICE_NOT_CONNECTED);case DeviceError::permission:return STATUS_ACCESS_DENIED;case DeviceError::missing:return STATUS_OBJECT_NAME_NOT_FOUND;case DeviceError::timeout:return api().from_win32(ERROR_SEM_TIMEOUT);case DeviceError::unsupported:return STATUS_NOT_SUPPORTED;default:return STATUS_FILE_INVALID;}}catch(const std::invalid_argument&){return STATUS_INVALID_PARAMETER;}catch(const std::system_error& e){return api().from_win32(static_cast<ULONG>(e.code().value()));}catch(...){return STATUS_FILE_INVALID;}}
 template<class F>NTSTATUS protect(F&& f)noexcept{try{return f();}catch(...){return exception_status();}}
 constexpr UINT32 forbidden=FILE_WRITE_DATA|FILE_APPEND_DATA|FILE_WRITE_EA|FILE_WRITE_ATTRIBUTES|DELETE|WRITE_DAC|WRITE_OWNER;
@@ -159,9 +159,17 @@ struct NativeMount::Impl {
     });}
     static NTSTATUS basic(FSP_FILE_SYSTEM* fs,PVOID raw,UINT32 attributes,UINT64 creation,UINT64 access,UINT64 modified,UINT64 change,FSP_FSCTL_FILE_INFO* result)noexcept{return protect([&]()->NTSTATUS{
         auto& s=self(fs);auto& node=context(raw).node;if(!s.projection->writable(node))return STATUS_MEDIA_WRITE_PROTECTED;
-        // Remote volumes do not persist Windows-specific attributes or ACLs.
-        // Do not invent timestamps for a server that does not support them.
-        if(creation||access||modified||change||(attributes!=INVALID_FILE_ATTRIBUTES&&(attributes&FILE_ATTRIBUTE_READONLY)))return STATUS_NOT_SUPPORTED;
+        auto current=s.projection->query_info(node);
+        auto original=time_value(current.modified);
+        if((creation&&creation!=original)||(change&&change!=original)||
+           (attributes!=INVALID_FILE_ATTRIBUTES&&(attributes&~(FILE_ATTRIBUTE_NORMAL|FILE_ATTRIBUTE_ARCHIVE|FILE_ATTRIBUTE_DIRECTORY))))return STATUS_NOT_SUPPORTED;
+        auto to_seconds=[](UINT64 ticks)->std::optional<std::int64_t>{
+            if(!ticks)return {};
+            if(ticks>time_value(253402300799LL)+9999999ULL)throw std::invalid_argument("File timestamp outside Windows calendar range");
+            return static_cast<std::int64_t>(ticks/10000000ULL)-11644473600LL;
+        };
+        auto atime=to_seconds(access),mtime=to_seconds(modified);
+        if((atime||mtime)&&!s.projection->set_times(node,atime,mtime))return STATUS_NOT_SUPPORTED;
         file_info(s,node,*result);return STATUS_SUCCESS;
     });}
     static NTSTATUS can_delete(FSP_FILE_SYSTEM* fs,PVOID raw,PWSTR)noexcept{return protect([&]()->NTSTATUS{
