@@ -220,18 +220,24 @@ try{
     Save-MenuScreenshot 'win11-modern-mount-menu.png'
     # Use actual mouse input. Some Explorer providers expose InvokePattern
     # but do not dispatch it like a user click.
-    $point=$mount.GetClickablePoint()
-    $hit=[System.Windows.Automation.AutomationElement]::FromPoint($point)
-    $walker=[System.Windows.Automation.TreeWalker]::RawViewWalker
-    $isCommand=$false
-    while($hit){
-        if([System.Windows.Automation.Automation]::Compare($hit,$mount)){
-            $isCommand=$true
-            break
+    $point=Wait-Explorer {
+        $command=Find-MenuElement 'Mount (WinArchiveFSPro)'
+        if(!$command -or !$command.Current.IsEnabled){return}
+        $bounds=$command.Current.BoundingRectangle
+        if($bounds.Width -le 0 -or $bounds.Height -le 0){return}
+        # A modern XAML menu can report no UIA clickable point even when its
+        # actual bounding rectangle is visible and accepts mouse input.
+        $point=[System.Windows.Point]::new(
+            $bounds.Left+$bounds.Width/2,$bounds.Top+$bounds.Height/2)
+        $target=[ArchiveFSExplorerInput]::RootAt([int]$point.X,[int]$point.Y)
+        $description=[ArchiveFSExplorerInput]::Describe($target)
+        if($description -notmatch '^explorer \('){
+            Dismiss-TestOverlay $target
+            return
         }
-        $hit=$walker.GetParent($hit)
-    }
-    if(!$isCommand){throw 'Mount menu command is obstructed'}
+        if(!(Find-MenuElement 'Show more options') -and !(Find-MenuElement '显示更多选项')){return}
+        $point
+    } 'unobstructed Mount menu command'
     [ArchiveFSExplorerInput]::LeftClick([int]$point.X,[int]$point.Y)
     # Keep the Explorer window alive until the asynchronously launched
     # command has completed its observable work.
