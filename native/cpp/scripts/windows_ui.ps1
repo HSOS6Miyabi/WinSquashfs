@@ -76,6 +76,63 @@ function Password-Button($w,[string]$name){
     }
   } "password dialog button $name"
 }
+function Show-Control($w,[string]$id,[bool]$enabled=$true){
+  $element=Control $w $id $enabled
+  $scrollItem=$null
+  if($element.TryGetCurrentPattern([System.Windows.Automation.ScrollItemPattern]::Pattern,[ref]$scrollItem)){
+    $scrollItem.ScrollIntoView()
+  }elseif($enabled){
+    try{$element.SetFocus()}catch{}
+  }
+  return $element
+}
+function Set-RemoteNumber($w,[string]$id,[double]$value){
+  $element=Show-Control $w $id
+  $pattern=$null
+  if($element.TryGetCurrentPattern([System.Windows.Automation.RangeValuePattern]::Pattern,[ref]$pattern)){
+    $pattern.SetValue($value)
+  }else{
+    $condition=New-Object System.Windows.Automation.PropertyCondition([System.Windows.Automation.AutomationElement]::ControlTypeProperty,[System.Windows.Automation.ControlType]::Edit)
+    $edit=$element.FindFirst([System.Windows.Automation.TreeScope]::Descendants,$condition)
+    if(!$edit){$edit=$element}
+    $edit.GetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern).SetValue($value.ToString([Globalization.CultureInfo]::InvariantCulture))
+    $edit.SetFocus()
+    [System.Windows.Forms.SendKeys]::SendWait('{TAB}')
+  }
+}
+function Set-RemotePassword($w,[string]$id,[string]$secret){
+  $element=Show-Control $w $id
+  $pattern=$null
+  if($element.TryGetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern,[ref]$pattern)){
+    try{$pattern.SetValue($secret);return}catch{}
+  }
+  $element.SetFocus()
+  [System.Windows.Forms.SendKeys]::SendWait('^a')
+  [System.Windows.Forms.SendKeys]::SendWait($secret)
+}
+function Select-RemoteProfile($w,[string]$name){
+  $item=Wait-Until {
+    foreach($entry in (Items $w 'RemoteConnections')){if($entry.Current.Name -like "$name *"){return $entry}}
+  } "select connection $name"
+  $item.GetCurrentPattern([System.Windows.Automation.SelectionItemPattern]::Pattern).Select()
+  $null=Wait-Until {(Control $w 'RemoteSelectedName' $false).Current.Name -eq $name} "selected connection $name"
+}
+function Assert-RemoteEnabled($w,[string]$id,[bool]$expected){
+  $null=Wait-Until {(Control $w $id $false).Current.IsEnabled -eq $expected} "$id enabled=$expected"
+}
+function Remote-DialogButton($w,[string]$id,[string]$name){
+  $dialog=Control $w $id $false
+  (Password-Button $dialog $name).GetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern).Invoke()
+}
+function Expand-Remote($w,[string]$id){
+  $element=Show-Control $w $id
+  $pattern=$element.GetCurrentPattern([System.Windows.Automation.ExpandCollapsePattern]::Pattern)
+  if($pattern.Current.ExpandCollapseState -eq [System.Windows.Automation.ExpandCollapseState]::Collapsed){$pattern.Expand()}
+}
+function Choose-Remote($w,[string]$id,[string]$name){
+  $null=Show-Control $w $id
+  Choose $w $id $name
+}
 function Close-Gui {if($script:p -and !$script:p.HasExited){$script:p.CloseMainWindow()|Out-Null;if(!$script:p.WaitForExit(10000)){$script:p.Kill();throw 'GUI did not exit'}};$script:p=$null}
 try{
   New-Item -ItemType Directory -Force "$root\source",(Split-Path -Parent $settings)|Out-Null
@@ -307,65 +364,173 @@ try{
   }
   Save-WindowScreenshot $p 'devices'
   Navigate $w 'NavRemote'
-  $null=Control $w 'RemoteName'
+  $null=Control $w 'RemoteNew'
+  if(Find-Id $w 'RemoteName'){throw 'Connection editor opened without an explicit edit action'}
   $remoteName='ui-remote-'+[guid]::NewGuid().ToString('N').Substring(0,8)
+  $s3Name='ui-s3-'+[guid]::NewGuid().ToString('N').Substring(0,8)
   $remotePassword='ui-test-'+[guid]::NewGuid().ToString('N')
+  $s3Secret='s3-test-'+[guid]::NewGuid().ToString('N')
+  $s3Token='token-'+[guid]::NewGuid().ToString('N')
   $portFile=Join-Path $root 'dav-port.txt'
   $serverScript=(Resolve-Path (Join-Path $PSScriptRoot '../tests/remote_webdav.py')).Path
   $remoteServer=Start-Process python -ArgumentList @(('"' + $serverScript + '"'),'--serve',('"' + $portFile + '"'),$remotePassword) -WindowStyle Hidden -PassThru
   $null=Wait-Until {Test-Path $portFile} 'WebDAV test server'
   $remoteEndpoint='http://127.0.0.1:'+(Get-Content $portFile -Raw)
-  Invoke-Control $w 'RemoteNew'
-  Set-Value $w 'RemoteName' $remoteName
-  Set-Value $w 'RemoteEndpoint' $remoteEndpoint
-  Set-Value $w 'RemoteRoot' '/dav'
-  Set-Value $w 'RemoteUser' 'ui'
-  $password=Control $w 'RemoteSecret'
-  $valuePattern=$null
-  if($password.TryGetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern,[ref]$valuePattern)){
-    $valuePattern.SetValue($remotePassword)
-  }else{
-    $scrollItem=$null
-    if($password.TryGetCurrentPattern([System.Windows.Automation.ScrollItemPattern]::Pattern,[ref]$scrollItem)){$scrollItem.ScrollIntoView()}
-    $password.SetFocus()
-    [System.Windows.Forms.SendKeys]::SendWait($remotePassword)
-  }
-  Choose $w 'RemoteCacheMode' $(if($Language -eq 'zh-CN'){'写回'}else{'Write back'})
-  Invoke-Control $w 'RemoteTest'
-  $null=Wait-Until {(Control $w 'RemoteTest' $false).Current.IsEnabled} 'remote connection test'
+  $writeback=if($Language -eq 'zh-CN'){'写回'}else{'Write back'}
+  $automatic=if($Language -eq 'zh-CN'){'自动'}else{'Automatic'}
+  $direct=if($Language -eq 'zh-CN'){'直接'}else{'Direct'}
+  $keep=if($Language -eq 'zh-CN'){'继续编辑'}else{'Keep editing'}
+  $discard=if($Language -eq 'zh-CN'){'放弃修改'}else{'Discard changes'}
+  $removeLabel=if($Language -eq 'zh-CN'){'删除'}else{'Remove'}
+  $cancelLabel=if($Language -eq 'zh-CN'){'取消'}else{'Cancel'}
   $expectedComplete=if($Language -eq 'zh-CN'){'已完成'}else{'Completed'}
-  if((Control $w 'StatusText' $false).Current.Name -ne $expectedComplete){throw 'WebDAV connection test failed'}
-  Save-WindowScreenshot $p 'remote-connection'
-  if((Control $w 'RemoteSave' $false).Current.IsOffscreen){throw 'Remote save action is offscreen'}
+  Invoke-Control $w 'RemoteNew'
+  Assert-RemoteEnabled $w 'RemoteSave' $false
+  Assert-RemoteEnabled $w 'RemoteTest' $false
+  Set-Value $w 'RemoteName' $remoteName
+  Set-Value $w 'RemoteEndpoint' 'invalid-endpoint'
+  Assert-RemoteEnabled $w 'RemoteSave' $false
+  Set-Value $w 'RemoteEndpoint' $remoteEndpoint
+  Set-Value $w 'RemoteRoot' '/dav/'
+  Set-Value $w 'RemoteUser' 'ui'
+  Set-RemotePassword $w 'RemoteSecret' $remotePassword
+  Choose-Remote $w 'RemoteCacheMode' $writeback
+  Set-RemoteNumber $w 'RemoteCacheMiB' 17
+  Set-RemoteNumber $w 'RemoteReadCacheMiB' 0
+  Set-RemoteNumber $w 'RemoteMetadataSeconds' 0
+  Invoke-Control $w 'RemoteTest'
+  $null=Wait-Until {
+    (Control $w 'RemoteTest' $false).Current.IsEnabled -and
+    (Control $w 'StatusText' $false).Current.Name -eq $expectedComplete -and
+    (Control $w 'RemoteTestStatus' $false).Current.Name -match 'Connection successful|连接成功'
+  } 'successful WebDAV directory access'
+  Save-WindowScreenshot $p 'remote-webdav-editor'
+  Save-WindowScreenshot $p 'remote-editor-compact' 820 560
+  foreach($id in @('RemoteSave','RemoteTest','RemoteCancel')){
+    if((Control $w $id).Current.IsOffscreen){throw "Remote editor action is offscreen: $id"}
+  }
+  Save-WindowScreenshot $p 'remote-editor-restored'
   Invoke-Control $w 'RemoteSave'
   $null=Wait-Until {
     if(Test-Path $remoteSettings){
       $row=@((Get-Content $remoteSettings -Raw|ConvertFrom-Json)|Where-Object {$_.name -eq $remoteName})
-      $row.Count -eq 1 -and $row[0].cache_mode -eq 'writeback'
+      $row.Count -eq 1 -and $row[0].cache_mode -eq 'writeback' -and $row[0].root -eq '/dav' -and
+      $row[0].cache_mib -eq 17 -and $row[0].read_cache_mib -eq 0 -and $row[0].metadata_seconds -eq 0
     }
-  } 'saved remote connection'
+  } 'saved WebDAV connection and independent cache settings'
+  Select-RemoteProfile $w $remoteName
   $stored=Get-Content $remoteSettings -Raw
   if($stored.Contains($remotePassword)){throw 'Remote password persisted in plaintext'}
   $remotePath='\\$sfs\dav\'+$remoteName
+  if((Value $w 'RemoteUncPath') -ne $remotePath){throw 'Incorrect saved UNC path'}
   $null=Wait-Until {[IO.File]::Exists($remotePath+'\a.txt')} 'saved connection mounted'
   if([IO.File]::ReadAllText($remotePath+'\a.txt') -ne '0123456789'){throw 'Saved credential or mounted remote data incorrect'}
   if(![IO.Directory]::Exists('\\$sfs\root\dav\'+$remoteName)){throw 'Missing remote connection in unified namespace'}
   & $cli remote-copy dav $remoteName /a.txt /copied.txt
   if($LASTEXITCODE -or [IO.File]::ReadAllText($remotePath+'\copied.txt') -ne '0123456789'){throw 'Mounted server-side copy failed'}
-  $item=Wait-Until {foreach($i in (Items $w 'RemoteConnections')){if($i.Current.Name -like "*$remoteName*"){return $i}}} 'remote profile list'
-  $item.GetCurrentPattern([System.Windows.Automation.SelectionItemPattern]::Pattern).Select()
-  $null=Wait-Until {(Value $w 'RemoteName') -eq $remoteName} 'edit saved connection'
-  Choose $w 'RemoteProtocol' 'scp'
-  $null=Control $w 'RemoteHostKey' $false
-  $null=Control $w 'RemoteShellRoot' $false
-  $null=Control $w 'RemoteSudo' $false
-  Save-WindowScreenshot $p 'remote-ssh-options'
-  Invoke-Control $w 'RemoteRemove'
+  Invoke-Control $w 'RemoteNew'
+  Choose-Remote $w 'RemoteProtocol' 'S3'
+  $null=Control $w 'RemoteBucket'
+  $null=Control $w 'RemoteRegion'
+  $null=Control $w 'RemoteSessionToken'
+  Set-Value $w 'RemoteName' $s3Name
+  Set-Value $w 'RemoteRegion' 'cn-north-1'
+  $null=Show-Control $w 'RemoteAwsEndpoint'
+  Invoke-Control $w 'RemoteAwsEndpoint'
+  if((Value $w 'RemoteEndpoint') -ne 'https://s3.cn-north-1.amazonaws.com.cn'){throw 'Incorrect AWS China endpoint'}
+  Set-Value $w 'RemoteEndpoint' 'http://127.0.0.1:1'
+  Assert-RemoteEnabled $w 'RemoteSave' $false
+  Set-Value $w 'RemoteBucket' 'ui-test-bucket'
+  Set-Value $w 'RemoteRegion' 'us-east-1'
+  Set-Value $w 'RemoteRoot' 'documents/projects/'
+  Set-Value $w 'RemoteUser' 'ui-access-key'
+  Set-RemotePassword $w 'RemoteSecret' $s3Secret
+  Set-RemotePassword $w 'RemoteSessionToken' $s3Token
+  Choose-Remote $w 'RemoteCacheMode' $direct
+  Assert-RemoteEnabled $w 'RemoteCacheMiB' $false
+  Choose-Remote $w 'RemoteCacheMode' $automatic
+  Assert-RemoteEnabled $w 'RemoteCacheMiB' $true
+  $readOnly=Show-Control $w 'RemoteReadOnly'
+  $toggle=$readOnly.GetCurrentPattern([System.Windows.Automation.TogglePattern]::Pattern)
+  $toggle.Toggle()
+  Assert-RemoteEnabled $w 'RemoteCacheMode' $false
+  Assert-RemoteEnabled $w 'RemoteCacheMiB' $false
+  Assert-RemoteEnabled $w 'RemoteReadCacheMiB' $true
+  $toggle.Toggle()
+  Assert-RemoteEnabled $w 'RemoteCacheMode' $true
+  Set-RemoteNumber $w 'RemoteCacheMiB' 43
+  Set-RemoteNumber $w 'RemoteReadCacheMiB' 8
+  Set-RemoteNumber $w 'RemoteMetadataSeconds' 23
+  $null=Show-Control $w 'RemoteName'
+  Save-WindowScreenshot $p 'remote-s3-editor'
+  $null=Show-Control $w 'RemoteCacheMiB'
+  Save-WindowScreenshot $p 'remote-s3-cache'
+  # A failed test is non-destructive and does not prevent saving a valid configuration.
+  Invoke-Control $w 'RemoteTest'
+  $null=Wait-Until {(Control $w 'RemoteTest' $false).Current.IsEnabled -and
+    (Control $w 'RemoteTestStatus' $false).Current.Name -ne ''} 'failed connection test result'
+  if((Control $w 'StatusText' $false).Current.Name -eq $expectedComplete){throw 'Unreachable S3 endpoint unexpectedly passed the connection test'}
+  Invoke-Control $w 'RemoteSave'
   $null=Wait-Until {
-    @((Get-Content $remoteSettings -Raw|ConvertFrom-Json)|Where-Object {$_.name -eq $remoteName}).Count -eq 0
-  } 'removed remote connection'
+    $rows=@(Get-Content $remoteSettings -Raw|ConvertFrom-Json)
+    $s3=@($rows|Where-Object {$_.name -eq $s3Name})
+    $dav=@($rows|Where-Object {$_.name -eq $remoteName})
+    $s3.Count -eq 1 -and $dav.Count -eq 1 -and $s3[0].protocol -eq 's3' -and $s3[0].root -eq '/documents/projects' -and
+    $s3[0].bucket -eq 'ui-test-bucket' -and $s3[0].cache_mode -eq 'auto' -and
+    $s3[0].cache_mib -eq 43 -and $s3[0].read_cache_mib -eq 8 -and $s3[0].metadata_seconds -eq 23 -and
+    $dav[0].cache_mode -eq 'writeback' -and $dav[0].cache_mib -eq 17 -and $dav[0].read_cache_mib -eq 0
+  } 'S3 configuration and separate per-connection caches'
+  $stored=Get-Content $remoteSettings -Raw
+  if($stored.Contains($s3Secret) -or $stored.Contains($s3Token)){throw 'S3 credentials persisted in plaintext'}
+  Select-RemoteProfile $w $s3Name
+  if((Value $w 'RemoteUncPath') -ne ('\\$sfs\s3\'+$s3Name)){throw 'Incorrect saved S3 UNC path'}
+  Save-WindowScreenshot $p 'remote-connections-overview'
+  Invoke-Control $w 'RemoteEdit'
+  Assert-RemoteEnabled $w 'RemoteProtocol' $false
+  if((Value $w 'RemoteBucket') -ne 'ui-test-bucket'){throw 'S3 bucket not restored'}
+  Set-Value $w 'RemoteBucket' 'discarded-bucket'
+  Navigate $w 'NavTools'
+  Remote-DialogButton $w 'RemoteDiscardDialog' $keep
+  $null=Wait-Until {(Value $w 'RemoteBucket') -eq 'discarded-bucket'} 'unsaved edit preserved'
+  Invoke-Control $w 'RemoteCancel'
+  Remote-DialogButton $w 'RemoteDiscardDialog' $discard
+  Select-RemoteProfile $w $s3Name
+  Invoke-Control $w 'RemoteEdit'
+  if((Value $w 'RemoteBucket') -ne 'ui-test-bucket'){throw 'Discard changed saved S3 bucket'}
+  Invoke-Control $w 'RemoteCancel'
+  Select-RemoteProfile $w $s3Name
+  Invoke-Control $w 'RemoteRemove'
+  Remote-DialogButton $w 'RemoteRemoveDialog' $cancelLabel
+  Select-RemoteProfile $w $s3Name
+  Invoke-Control $w 'RemoteRemove'
+  Remote-DialogButton $w 'RemoteRemoveDialog' $removeLabel
+  $null=Wait-Until {@((Get-Content $remoteSettings -Raw|ConvertFrom-Json)|Where-Object {$_.name -eq $s3Name}).Count -eq 0} 'removed S3 connection'
+  Select-RemoteProfile $w $remoteName
+  Invoke-Control $w 'RemoteEdit'
+  if((Value $w 'RemoteName') -ne $remoteName){throw 'Incorrect selected WebDAV connection'}
+  if((Value $w 'RemoteEndpoint') -ne $remoteEndpoint){throw 'WebDAV connection settings changed when editing S3'}
+  Invoke-Control $w 'RemoteCancel'
+  Invoke-Control $w 'RemoteNew'
+  foreach($protocol in @('FTP','FTPS','SFTP','SCP')){
+    Choose-Remote $w 'RemoteProtocol' $protocol
+    Expand-Remote $w 'RemoteAdvanced'
+    if($protocol -eq 'FTPS'){$null=Show-Control $w 'RemoteImplicitTls'}
+    if($protocol -in @('SFTP','SCP')){
+      $null=Control $w 'RemoteHostKey'
+      $null=Control $w 'RemotePrivateKey'
+      $null=Control $w 'RemoteShellRoot' $false
+    }
+    if($protocol -eq 'SCP'){$null=Show-Control $w 'RemoteSudo'}
+  }
+  Save-WindowScreenshot $p 'remote-ssh-options'
+  Invoke-Control $w 'RemoteCancel'
+  Remote-DialogButton $w 'RemoteDiscardDialog' $discard
+  Select-RemoteProfile $w $remoteName
+  Invoke-Control $w 'RemoteRemove'
+  Remote-DialogButton $w 'RemoteRemoveDialog' $removeLabel
+  $null=Wait-Until {@((Get-Content $remoteSettings -Raw|ConvertFrom-Json)|Where-Object {$_.name -eq $remoteName}).Count -eq 0} 'removed WebDAV connection'
   $null=Wait-Until {!([IO.Directory]::Exists($remotePath))} 'removed mounted profile'
-  Write-Host 'PASS saved remote connection, DPAPI credentials, actual UNC reads, server copy and SSH options'
+  Write-Host 'PASS remote overview and editor, S3 endpoint and prefix, per-connection caches, credential storage, UNC reads, validation, compact layout, discard and removal'
   Navigate $w 'NavBrowse'
   Invoke-Control $w 'CloseImage'
   foreach($id in @('MountImage','CloseImage','VerifyImage','ExtractSelected','ExtractAll','OpenUnc','CopyUnc','UpDirectory')) {
