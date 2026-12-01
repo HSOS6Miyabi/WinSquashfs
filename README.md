@@ -81,3 +81,7 @@ Connection settings include read-only mode, timeout, metadata expiration and sep
 Use \\$sfs\archives\PROTOCOL\CONNECTION to browse remote archives, including nested archives, through a read-only view. The original protocol shares retain normal file read/write semantics. Opening an associated remote archive maps to this view. Archive reads use the remote connection's random-access data and memory cache; they do not extract archives to local disk.
 
 Credentials use Windows DPAPI. SSH requires a trusted SHA256 host fingerprint; TLS validates certificates and hostnames, optionally using a private CA file. Use HTTPS or FTPS on untrusted networks.
+
+### Explorer Mount command
+
+Setup offers an optional **Mount (WinArchiveFSPro)** command for supported file types. Existing choices are retained during upgrades. In **Tools and about → File Explorer integration**, the command can be registered or removed with administrator approval. Windows 11 exposes the classic command under **Show more options**. Uninstalling removes the command. For unattended installations, use `/MOUNTMENU=1` or `/MOUNTMENU=0`.

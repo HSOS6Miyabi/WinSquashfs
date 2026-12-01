@@ -149,8 +149,8 @@ int cli(std::vector<std::u16string> args) {
         } else break;
     }
     if(args.size()==1&&(args[0]==u"--help"||args[0]==u"help")) {
-        std::cout<<language.tr("Usage: archivefs [--lang en-US|zh-CN|system] [--password-stdin] info|list|search|read|readlink|verify|unpack|batch-unpack|pack|create|batch-create|mount|eject|unc-start|unc-stop|unc-path|unc-alias|unc-open|unc-status|serve|doctor ...\n",
-            "用法：archivefs [--lang en-US|zh-CN|system] [--password-stdin] info|list|search|read|readlink|verify|unpack|batch-unpack|pack|create|batch-create|mount|eject|unc-start|unc-stop|unc-path|unc-alias|unc-open|unc-status|serve|doctor ...\n");return 0;
+        std::cout<<language.tr("Usage: archivefs [--lang en-US|zh-CN|system] [--password-stdin] info|list|search|read|readlink|verify|unpack|batch-unpack|pack|create|batch-create|mount|eject|mount-menu|unc-start|unc-stop|unc-path|unc-alias|unc-open|unc-status|serve|doctor ...\n",
+            "用法：archivefs [--lang en-US|zh-CN|system] [--password-stdin] info|list|search|read|readlink|verify|unpack|batch-unpack|pack|create|batch-create|mount|eject|mount-menu|unc-start|unc-stop|unc-path|unc-alias|unc-open|unc-status|serve|doctor ...\n");return 0;
     }
     if(args.size()==1&&(args[0]==u"--version"||args[0]==u"version")) {std::cout<<ARCHIVEFS_VERSION<<'\n';return 0;}
     if(args.empty()) throw UsageError("invalid command arguments");
@@ -167,6 +167,14 @@ int cli(std::vector<std::u16string> args) {
 #ifdef ARCHIVEFS_WITH_WINFSP
     if(command==u"mtp-worker"&&args.size()==1)return run_mtp_worker();
     if(command==u"migrate-settings"&&args.size()==1){migrate_settings();return 0;}
+    if(command==u"mount-menu"&&args.size()==2){
+        if(args[1]==u"status"){
+            auto state=mount_menu_state();
+            std::cout<<(state==MountMenuState::registered?"registered":state==MountMenuState::absent?"absent":"incomplete")<<'\n';
+        }else if(args[1]==u"enable"||args[1]==u"disable")set_mount_menu(args[1]==u"enable",language.chinese);
+        else throw UsageError("mount-menu requires status, enable or disable");
+        return 0;
+    }
     if(command==u"doctor"&&args.size()==1){std::cout<<winfsp_runtime_info()<<'\n';return 0;}
     if(command==u"unc-start"&&args.size()==1){ConsoleCancellation c;start_agent(c.stop.get_token());auto cfg=Settings::load();for(auto& s:cfg.shares())std::cout<<to_utf8(u"\\\\"+s.server+u"\\"+s.name)<<'\n';for(auto& kind:enabled_device_shares(cfg))std::cout<<to_utf8(u"\\\\sfs$\\"+kind)<<'\n';return 0;}
     if(command==u"remote-copy"&&(args.size()==5||args.size()==6)){

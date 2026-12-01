@@ -5,6 +5,7 @@ ManifestDPIAwareness "PerMonitorV2,System"
 !include "LogicLib.nsh"
 !include "FileFunc.nsh"
 !include "WordFunc.nsh"
+!include "nsDialogs.nsh"
 !ifndef PRODUCT_VERSION
   !error "Pass /DPRODUCT_VERSION=<version> from Directory.Build.props"
 !endif
@@ -67,6 +68,7 @@ SetCompressor /SOLID lzma
 !insertmacro MUI_PAGE_WELCOME
 !insertmacro MUI_PAGE_LICENSE "..\LICENSE"
 !insertmacro MUI_PAGE_DIRECTORY
+Page custom MountMenuPage MountMenuLeave
 !insertmacro MUI_PAGE_INSTFILES
 !insertmacro MUI_PAGE_FINISH
 !insertmacro MUI_UNPAGE_WELCOME
@@ -87,8 +89,38 @@ VIAddVersionKey /LANG=2052 "ProductVersion" "${PRODUCT_VERSION}"
 
 LangString BrowseVerb ${LANG_ENGLISH} "Browse with WinArchiveFSPro"
 LangString BrowseVerb ${LANG_SIMPCHINESE} "使用 WinArchiveFSPro 浏览"
-LangString MountVerb ${LANG_ENGLISH} "Mount with WinArchiveFSPro"
-LangString MountVerb ${LANG_SIMPCHINESE} "使用 WinArchiveFSPro 挂载"
+LangString MountMenuPageTitle ${LANG_ENGLISH} "Explorer integration"
+LangString MountMenuPageTitle ${LANG_SIMPCHINESE} "资源管理器集成"
+LangString MountMenuPageSubtitle ${LANG_ENGLISH} "Choose whether to register the Mount command."
+LangString MountMenuPageSubtitle ${LANG_SIMPCHINESE} "选择是否注册挂载命令。"
+LangString MountMenuCheckbox ${LANG_ENGLISH} "Add Mount (WinArchiveFSPro) to supported file types"
+LangString MountMenuCheckbox ${LANG_SIMPCHINESE} "为受支持的文件类型添加挂载（WinArchiveFSPro）菜单"
+LangString MountMenuHint ${LANG_ENGLISH} "You can change this later in Tools and about. On Windows 11, open Show more options to access the classic menu."
+LangString MountMenuHint ${LANG_SIMPCHINESE} "安装后可以在工具与关于页面修改此选项。Windows 11 中可通过显示更多选项访问传统右键菜单。"
+LangString MountMenuError ${LANG_ENGLISH} "Could not update the Explorer Mount command."
+LangString MountMenuError ${LANG_SIMPCHINESE} "无法更新资源管理器挂载命令。"
+
+Var MountMenuChoice
+Var MountMenuCheck
+
+Function MountMenuPage
+  !insertmacro MUI_HEADER_TEXT "$(MountMenuPageTitle)" "$(MountMenuPageSubtitle)"
+  nsDialogs::Create 1018
+  Pop $0
+  ${If} $0 == error
+    Abort
+  ${EndIf}
+  ${NSD_CreateCheckbox} 0 4u 100% 20u "$(MountMenuCheckbox)"
+  Pop $MountMenuCheck
+  ${NSD_SetState} $MountMenuCheck $MountMenuChoice
+  ${NSD_CreateLabel} 0 32u 100% 46u "$(MountMenuHint)"
+  Pop $0
+  nsDialogs::Show
+FunctionEnd
+
+Function MountMenuLeave
+  ${NSD_GetState} $MountMenuCheck $MountMenuChoice
+FunctionEnd
 LangString ExtractVerb ${LANG_ENGLISH} "Extract with WinArchiveFSPro"
 LangString ExtractVerb ${LANG_SIMPCHINESE} "使用 WinArchiveFSPro 提取"
 LangString UncVerb ${LANG_ENGLISH} "Open via archive UNC path"
@@ -129,9 +161,25 @@ Function .onInit
   ${Else}
     !insertmacro MUI_LANGDLL_DISPLAY
   ${EndIf}
+  StrCpy $MountMenuChoice 1
   ReadRegStr $0 HKLM "Software\WinArchiveFSPro" "InstallDir"
   ${If} $0 != ""
     StrCpy $INSTDIR $0
+    ReadRegStr $1 HKLM "Software\Classes\SystemFileAssociations\.squashfs\shell\WinArchiveFSPro.Mount\command" ""
+    ${If} $1 == ""
+      StrCpy $MountMenuChoice 0
+    ${EndIf}
+  ${EndIf}
+  ClearErrors
+  ${GetOptions} $R0 "/MOUNTMENU=" $R1
+  ${IfNot} ${Errors}
+    ${If} $R1 == "0"
+    ${OrIf} $R1 == "1"
+      StrCpy $MountMenuChoice $R1
+    ${Else}
+      SetErrorLevel 2
+      Quit
+    ${EndIf}
   ${EndIf}
 FunctionEnd
 
@@ -146,8 +194,6 @@ FunctionEnd
   WriteRegStr HKLM "Software\WinArchiveFSPro\Capabilities\FileAssociations" "${EXT}" "${PROGID}"
   WriteRegStr HKLM "Software\Classes\SystemFileAssociations\${EXT}\shell\WinArchiveFSPro.Browse" "" "$(BrowseVerb)"
   WriteRegStr HKLM "Software\Classes\SystemFileAssociations\${EXT}\shell\WinArchiveFSPro.Browse\command" "" '"$INSTDIR\app\WinArchiveFSPro.exe" --open "%1"'
-  WriteRegStr HKLM "Software\Classes\SystemFileAssociations\${EXT}\shell\WinArchiveFSPro.Mount" "" "$(MountVerb)"
-  WriteRegStr HKLM "Software\Classes\SystemFileAssociations\${EXT}\shell\WinArchiveFSPro.Mount\command" "" '"$INSTDIR\app\WinArchiveFSPro.exe" --mount "%1"'
   WriteRegStr HKLM "Software\Classes\SystemFileAssociations\${EXT}\shell\WinArchiveFSPro.Extract" "" "$(ExtractVerb)"
   WriteRegStr HKLM "Software\Classes\SystemFileAssociations\${EXT}\shell\WinArchiveFSPro.Extract\command" "" '"$INSTDIR\app\WinArchiveFSPro.exe" --extract "%1"'
   WriteRegStr HKLM "Software\Classes\SystemFileAssociations\${EXT}\shell\WinArchiveFSPro.Unc" "" "$(UncVerb)"
@@ -305,6 +351,22 @@ Section "WinArchiveFSPro"
   !insertmacro RegisterExtension ".deb" 0
   !insertmacro RegisterExtension ".lha" 0
   !insertmacro RegisterExtension ".lzh" 0
+  StrCpy $2 "disable"
+  ${If} $MountMenuChoice == 1
+    StrCpy $2 "enable"
+  ${EndIf}
+  StrCpy $3 "en-US"
+  ${If} $LANGUAGE == 2052
+    StrCpy $3 "zh-CN"
+  ${EndIf}
+  ClearErrors
+  ExecWait '"$INSTDIR\app\archivefs.exe" --lang $3 mount-menu $2' $1
+  ${If} ${Errors}
+  ${OrIf} $1 != 0
+    MessageBox MB_ICONSTOP "$(MountMenuError)" /SD IDOK
+    SetErrorLevel 1
+    Quit
+  ${EndIf}
   DeleteRegKey HKLM "Software\Classes\Drive\shell\WinArchiveFSPro.Eject"
   WriteRegStr HKLM "Software\Classes\CLSID\${EJECT_CLSID}" "" "WinArchiveFSPro Eject"
   WriteRegStr HKLM "Software\Classes\CLSID\${EJECT_CLSID}\InprocServer32" "" "$INSTDIR\app\winsqfs-shell-${PRODUCT_VERSION}.dll"

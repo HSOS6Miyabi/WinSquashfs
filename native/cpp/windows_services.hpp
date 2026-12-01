@@ -23,6 +23,11 @@ struct Settings {
 std::shared_ptr<DeviceProvider> make_device_provider(std::u16string_view kind,const Settings& settings);
 std::vector<std::u16string> enabled_device_shares(const Settings& settings);
 std::filesystem::path application_directory();
+enum class MountMenuState { absent, registered, incomplete };
+bool mount_menu_installation();
+MountMenuState mount_menu_state();
+void set_mount_menu(bool enable,bool chinese);
+void request_mount_menu(bool enable,bool chinese);
 std::filesystem::path settings_directory();
 std::vector<RemoteConnection> load_remote_connections();
 void save_remote_connections(const std::vector<RemoteConnection>& connections);
