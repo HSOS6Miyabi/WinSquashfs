@@ -227,7 +227,17 @@ fire_and_forget MainWindow::unlock_archive_path(fs::path path,int mode,std::u16s
     if(busy_||closing_)co_return;
     busy_=true;
     try{
-        ContentDialog dialog;dialog.XamlRoot(LayoutRoot().XamlRoot());identify(dialog,L"ArchivePasswordDialog");
+        // Command-line requests can complete before the first window layout.
+        apartment_context ui;
+        auto root=LayoutRoot();
+        auto deadline=std::chrono::steady_clock::now()+std::chrono::seconds(10);
+        while(!root.IsLoaded()||!root.XamlRoot()){
+            if(closing_){busy_=false;co_return;}
+            if(std::chrono::steady_clock::now()>=deadline)throw std::runtime_error("Window initialization timed out");
+            co_await resume_after(std::chrono::milliseconds(20));
+            co_await ui;
+        }
+        ContentDialog dialog;identify(dialog,L"ArchivePasswordDialog");
         dialog.Title(box_value(tr(L"Unlock archive",L"解锁存档")));
         dialog.PrimaryButtonText(tr(L"Unlock",L"解锁"));
         dialog.CloseButtonText(tr(L"Cancel",L"取消"));
@@ -258,6 +268,7 @@ fire_and_forget MainWindow::unlock_archive_path(fs::path path,int mode,std::u16s
             if(state->checking){state->stop.request_stop();args.Cancel(true);}
         });
         dialog.Opened([input](auto const&,auto const&){try{input.Focus(FocusState::Programmatic);}catch(const hresult_error&){} });
+        dialog.XamlRoot(root.XamlRoot());
         auto result=co_await dialog.ShowAsync();
         input.Password(L"");busy_=false;cancel_password_dialog_={};
         if(closing_)co_return;
