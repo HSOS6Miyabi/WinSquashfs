@@ -28,6 +28,7 @@ public:
     virtual ~RandomAccessSource() = default;
     virtual std::uint64_t size() const noexcept = 0;
     virtual std::string filename() const { return {}; }
+    virtual const char* archive_password() const noexcept { return nullptr; }
     // Concurrent calls must be safe. A request outside the source is an error.
     void read_exact(std::uint64_t offset, std::span<std::byte> buffer) const {
         auto session = begin_read();

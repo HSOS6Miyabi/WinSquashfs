@@ -76,6 +76,7 @@ public:
             if(support(a)!=ARCHIVE_OK)throw std::runtime_error(error_text(a));
         break;
         }
+        if(auto password=source_->archive_password())check(archive_read_add_passphrase(a,password));
         check(archive_read_set_callback_data(a,this));
         check(archive_read_set_read_callback(a,&read_source));
         check(archive_read_set_skip_callback(a,&skip_source));
@@ -380,7 +381,7 @@ public:
         const auto& node=at(id);
         if(node.info.kind!=FileKind::regular||offset>node.info.size||output.size()>node.info.size-offset)
             throw std::out_of_range("archive entry read outside file");
-        if(node.encrypted)throw std::runtime_error("encrypted archive entry requires a password");
+        if(node.encrypted&&!source_->archive_password())throw std::runtime_error("Encrypted archive entry requires a password");
         if(output.empty())return;
         if(node.direct){
             if(node.sparse)read_sparse(node,offset,output);

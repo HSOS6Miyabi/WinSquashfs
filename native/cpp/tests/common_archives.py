@@ -78,6 +78,25 @@ with tempfile.TemporaryDirectory(prefix='archivefs-common-') as tmp:
         read(image,name,65529,127,data[65529:65656])
         read(image,name,len(data)-17,64,data[-17:])
         assert run('verify',image)==f'Verified 2 files, {len(data)} bytes.'
+    # Numbered parts are a single logical byte stream, without a merged file.
+    image=root/'split.zip'
+    with zipfile.ZipFile(image,'w',compression=zipfile.ZIP_DEFLATED) as archive:
+        archive.writestr('member.bin',data)
+    blob=image.read_bytes()
+    image.unlink()
+    parts=[]
+    for i,offset in enumerate(range(0,len(blob),131071),1):
+        part=root/f'split.zip.{i:03d}'
+        part.write_bytes(blob[offset:offset+131071]);parts.append(part)
+    read(parts[0],'member.bin',131020,123,data[131020:131143])
+    read(parts[1],'member.bin',len(data)-31,31,data[-31:])
+    assert run('verify',parts[-1])==f'Verified 1 files, {len(data)} bytes.'
+    assert not image.exists()
+    missing=parts[1].read_bytes()
+    parts[1].unlink()
+    run('verify',parts[0],ok=False)
+    parts[1].write_bytes(missing)
+    for part in parts: part.unlink()
     image=root/'links.cpio'
     image.write_bytes(cpio_entry('a',b'',11,2)+cpio_entry('b',data,11,2)+cpio_entry('TRAILER!!!',b'',0,1,0))
     assert run('info',image).startswith('CPIO ')

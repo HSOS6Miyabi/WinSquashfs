@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
 #include "projection.hpp"
+#include "archive_file_source.hpp"
 #include "decoder_backend.hpp"
 #include "cache_budget.hpp"
 #include "image_creation.hpp"
@@ -39,7 +40,7 @@ ArchiveSourceOpener make_archive_source_opener(fs::path decoders,std::size_t cac
 }
 ArchiveOpener make_archive_opener(fs::path decoders,std::size_t cache_bytes,std::size_t total_cache_bytes){
     auto open=make_archive_source_opener(std::move(decoders),cache_bytes,total_cache_bytes);
-    return [open=std::move(open)](const fs::path& path,SourcePolicy policy){return open(open_file_source(path,policy));};
+    return [open=std::move(open)](const fs::path& path,SourcePolicy policy){return open(open_archive_file_source(path,policy));};
 }
 std::vector<fs::path> extract_batch(const std::vector<fs::path>& sources,const fs::path& directory,
                                     const ArchiveOpener& opener,std::stop_token stop){
@@ -131,10 +132,10 @@ ImagePool::~ImagePool(){worker_.request_stop();state_->wake.notify_all();if(work
 std::size_t ImagePool::size()const{std::lock_guard lock(state_->mutex);return state_->images.size();}
 void ImagePool::sweep(){state_->sweep();}
 std::shared_ptr<ImagePool::Lease> ImagePool::acquire(const fs::path& path){
-    auto absolute=fs::absolute(path).lexically_normal();
+    auto absolute=fs::absolute(first_archive_part(path)).lexically_normal();
     return acquire_key(absolute.u16string(),absolute.u16string(),[&](std::shared_ptr<OpenProgress> progress){
         if(progress&&state_->source_opener){
-            auto source=open_file_source(absolute,SourcePolicy::transient_handle);
+            auto source=open_archive_file_source(absolute,SourcePolicy::transient_handle);
             return state_->source_opener(std::make_shared<ProgressSource>(std::move(source),std::move(progress)));
         }
         return state_->opener(absolute,SourcePolicy::transient_handle);
@@ -300,7 +301,7 @@ void Projection::validate(const ProjectedNodePtr& node)const{if(!node)throw std:
 std::size_t Projection::read(const ProjectedNodePtr& node,std::uint64_t offset,std::span<std::byte> output)const{validate(node);if(node->info.unavailable)throw std::invalid_argument("archive object has no readable file target");if(node->info.directory)throw std::invalid_argument("not a projected file");if(node->source){if(offset>=node->info.size)return 0;auto n=static_cast<std::size_t>(std::min<std::uint64_t>(output.size(),node->info.size-offset));node->source->read_exact(offset,output.first(n));return n;}if(!node->archive||!node->entry)throw std::invalid_argument("not a projected file");return node->archive->read(node->entry,offset,output);}
 std::shared_ptr<Projection> mount_projection(std::shared_ptr<ArchiveTree> tree){if(!tree)throw std::invalid_argument("missing archive");return std::make_shared<Disk>(std::move(tree));}
 std::shared_ptr<Projection> unc_projection(Share share,std::shared_ptr<ImagePool> pool){return std::make_shared<Unc>(std::move(share),std::move(pool));}
-bool is_image_extension(std::u16string_view name){auto ext=name.rfind(u'.');if(ext==std::u16string_view::npos)return false;auto e=name.substr(ext);constexpr std::u16string_view extensions[]={u".squashfs",u".sqfs",u".sfs",u".dwarfs",u".erofs",u".zip",u".zipx",u".7z",u".rar",u".tar",u".tgz",u".tbz",u".tbz2",u".txz",u".tzst",u".tlz",u".gz",u".bz2",u".xz",u".zst",u".lz4",u".lz",u".lzma",u".z",u".cpio",u".cab",u".iso",u".ar",u".a",u".deb",u".lha",u".lzh",u".jar",u".war",u".apk",u".xpi",u".whl",u".epub"};
+bool is_image_extension(std::u16string_view name){if(is_numbered_archive_name(name))return true;auto ext=name.rfind(u'.');if(ext==std::u16string_view::npos)return false;auto e=name.substr(ext);constexpr std::u16string_view extensions[]={u".squashfs",u".sqfs",u".sfs",u".dwarfs",u".erofs",u".zip",u".zipx",u".7z",u".rar",u".tar",u".tgz",u".tbz",u".tbz2",u".txz",u".tzst",u".tlz",u".gz",u".bz2",u".xz",u".zst",u".lz4",u".lz",u".lzma",u".z",u".cpio",u".cab",u".iso",u".ar",u".a",u".deb",u".lha",u".lzh",u".jar",u".war",u".apk",u".xpi",u".whl",u".epub"};
     return std::any_of(std::begin(extensions),std::end(extensions),[&](auto value){return equal(e,value);});}
 std::optional<std::u16string> image_unc_path(const Share& share,const fs::path& image){auto prefix=u"\\\\"+share.server+u"\\"+share.name;auto path=fs::absolute(image).lexically_normal();if(share.network){auto value=path.u16string();if(!value.starts_with(u"\\\\")||projected_source(path))return {};auto parts=components(std::u16string_view(value).substr(2));if(parts.size()<3)return {};return prefix+u"\\"+join(parts,0,parts.size());}auto root=fs::absolute(share.root).lexically_normal();while(root.has_relative_path()&&!root.has_filename())root=root.parent_path();auto a=root.begin(),b=path.begin();for(;a!=root.end();++a,++b)if(b==path.end()||!equal(a->u16string(),b->u16string()))return {};if(b==path.end())return {};std::vector<std::u16string> parts;for(;b!=path.end();++b)parts.push_back(b->u16string());return prefix+u"\\"+join(parts,0,parts.size());}
 }

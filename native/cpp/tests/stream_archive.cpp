@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
 #include "decoder_backend.hpp"
+#include "archive_file_source.hpp"
 #include "archive_tree.hpp"
 #include "projection.hpp"
 #include <archive.h>
@@ -59,6 +60,30 @@ public:
     mutable std::atomic<std::size_t> bytes_read{0},active{0};
     const std::vector<std::byte> data;
 };
+int encrypted_zip(struct archive* a){
+    auto rc=archive_write_set_format_zip(a);if(rc!=ARCHIVE_OK)return rc;
+    rc=archive_write_set_passphrase(a,"archivefs-test-secret");if(rc!=ARCHIVE_OK)return rc;
+    return archive_write_set_format_option(a,"zip","encryption","aes256");
+}
+void exercise_encrypted_zip(const std::vector<std::byte>& payload){
+    auto source=std::make_shared<MemorySource>(make_archive(encrypted_zip,archive_write_add_filter_none,payload));
+    auto locked=open_decoder_backend(source,{});
+    auto row=locked->list(locked->info().root).front();
+    std::array<std::byte,257> data{};
+    bool rejected=false;
+    try{locked->read_exact(row.info.inode,0,data);}catch(const std::exception&){rejected=true;}
+    require(rejected,"encrypted ZIP requires password");
+    auto wrong=with_archive_password(source,std::make_shared<ArchivePassword>("wrong"));
+    rejected=false;
+    try{auto b=open_decoder_backend(wrong,{});b->read_exact(row.info.inode,0,data);}catch(const std::exception&){rejected=true;}
+    require(rejected,"wrong ZIP password rejected");
+    auto unlocked=with_archive_password(source,std::make_shared<ArchivePassword>("archivefs-test-secret"));
+    auto backend=open_decoder_backend(unlocked,{});
+    for(auto offset:{payload.size()-data.size(),std::size_t{0},std::size_t{65531}}){
+        backend->read_exact(row.info.inode,offset,data);
+        require(std::equal(data.begin(),data.end(),payload.begin()+static_cast<std::ptrdiff_t>(offset)),"encrypted ZIP random read");
+    }
+}
 void exercise(Configure format,Configure filter,ArchiveFormat expected,const std::vector<std::byte>& payload,bool indexed=false){
     auto source=std::make_shared<MemorySource>(make_archive(format,filter,payload));
     auto backend=open_decoder_backend(source,{});
@@ -282,6 +307,7 @@ int main(){
         gzip_checkpoints();
         xz_blocks();
         zstd_frames();
+        exercise_encrypted_zip(payload);
         exercise(archive_write_set_format_zip,archive_write_add_filter_none,ArchiveFormat::zip,payload);
         exercise(archive_write_set_format_7zip,archive_write_add_filter_none,ArchiveFormat::seven_zip,payload);
         exercise(archive_write_set_format_ar_bsd,archive_write_add_filter_none,ArchiveFormat::ar,payload);

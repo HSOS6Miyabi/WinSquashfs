@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
 #include "archive_tree.hpp"
+#include "archive_file_source.hpp"
 #include "decoder_backend.hpp"
 #include "image_creation.hpp"
 #include "projection.hpp"
@@ -90,8 +91,8 @@ struct Language {
         }
     }
 };
-std::shared_ptr<ArchiveReader> open_archive(const std::filesystem::path& source,const std::filesystem::path& modules) {
-    std::shared_ptr<const RandomAccessSource> input=open_file_source(source);
+std::shared_ptr<ArchiveReader> open_archive(const std::filesystem::path& source,const std::filesystem::path& modules,ArchivePasswordPtr password={}) {
+    std::shared_ptr<const RandomAccessSource> input=open_archive_file_source(source,SourcePolicy::protected_handle,std::move(password));
     auto backend=open_decoder_backend(std::move(input),modules);
     auto info=backend->info();
     // A format-specific block size avoids splitting normal SquashFS blocks.
@@ -100,6 +101,7 @@ std::shared_ptr<ArchiveReader> open_archive(const std::filesystem::path& source,
 }
 int cli(std::vector<std::u16string> args) {
     Language language;
+    ArchivePasswordPtr password;
     auto modules=application_directory();
     auto tools=modules / "tools";
     for(;;) {
@@ -112,6 +114,34 @@ int cli(std::vector<std::u16string> args) {
 #endif
             } else throw std::invalid_argument("invalid language setting");
             args.erase(args.begin(),args.begin()+2);
+        } else if(!args.empty()&&args[0]==u"--password-stdin") {
+            if(password)throw UsageError("Duplicate password option");
+            std::string value;
+#ifdef _WIN32
+            HANDLE input=GetStdHandle(STD_INPUT_HANDLE);DWORD original=0;
+            const bool console=GetConsoleMode(input,&original)!=FALSE;
+            struct Echo{HANDLE h;DWORD mode;bool changed;~Echo(){if(changed)SetConsoleMode(h,mode);}} echo{input,original,false};
+            if(console){
+                if(!SetConsoleMode(input,original&~ENABLE_ECHO_INPUT))throw std::runtime_error("Cannot disable password echo");
+                echo.changed=true;
+                std::wstring line(1026,L'\0');DWORD count=0;
+                if(!ReadConsoleW(input,line.data(),static_cast<DWORD>(line.size()),&count,nullptr)){SecureZeroMemory(line.data(),line.size()*sizeof(wchar_t));throw std::runtime_error("Cannot read password");}
+                auto units=count;
+                while(units&&(line[units-1]==L'\r'||line[units-1]==L'\n'))--units;
+                try{value=to_utf8(std::u16string_view(reinterpret_cast<const char16_t*>(line.data()),units));}
+                catch(...){SecureZeroMemory(line.data(),line.size()*sizeof(wchar_t));throw;}
+                SecureZeroMemory(line.data(),line.size()*sizeof(wchar_t));std::cerr<<'\n';
+            }else
+#endif
+            {
+                for(char ch;std::cin.get(ch)&&ch!='\n';){
+                    if(value.size()>=1025)throw UsageError("Password exceeds 1024 bytes");
+                    value+=ch;
+                }
+                if(!value.empty()&&value.back()=='\r')value.pop_back();
+            }
+            password=std::make_shared<ArchivePassword>(std::move(value));
+            args.erase(args.begin());
         } else if(args.size()>=2&&args[0]==u"--decoder-directory") {
             modules=std::filesystem::path(args[1]);args.erase(args.begin(),args.begin()+2);
         } else if(args.size()>=2&&args[0]==u"--tools-directory") {
@@ -119,12 +149,21 @@ int cli(std::vector<std::u16string> args) {
         } else break;
     }
     if(args.size()==1&&(args[0]==u"--help"||args[0]==u"help")) {
-        std::cout<<language.tr("Usage: archivefs [--lang en-US|zh-CN|system] info|list|search|read|readlink|verify|unpack|batch-unpack|pack|create|batch-create|mount|eject|unc-start|unc-stop|unc-path|unc-alias|unc-open|unc-status|serve|doctor ...\n",
-            "用法：archivefs [--lang en-US|zh-CN|system] info|list|search|read|readlink|verify|unpack|batch-unpack|pack|create|batch-create|mount|eject|unc-start|unc-stop|unc-path|unc-alias|unc-open|unc-status|serve|doctor ...\n");return 0;
+        std::cout<<language.tr("Usage: archivefs [--lang en-US|zh-CN|system] [--password-stdin] info|list|search|read|readlink|verify|unpack|batch-unpack|pack|create|batch-create|mount|eject|unc-start|unc-stop|unc-path|unc-alias|unc-open|unc-status|serve|doctor ...\n",
+            "用法：archivefs [--lang en-US|zh-CN|system] [--password-stdin] info|list|search|read|readlink|verify|unpack|batch-unpack|pack|create|batch-create|mount|eject|unc-start|unc-stop|unc-path|unc-alias|unc-open|unc-status|serve|doctor ...\n");return 0;
     }
     if(args.size()==1&&(args[0]==u"--version"||args[0]==u"version")) {std::cout<<ARCHIVEFS_VERSION<<'\n';return 0;}
     if(args.empty()) throw UsageError("invalid command arguments");
     const auto command=args[0];
+    if(password&&command!=u"info"&&command!=u"list"&&command!=u"search"&&command!=u"read"&&command!=u"readlink"&&command!=u"verify"&&command!=u"unpack"&&command!=u"password-save")
+        throw UsageError("Password option is only supported for archive reads and password-save");
+#ifdef _WIN32
+    if(command==u"password-save"&&args.size()==2&&password){
+        ArchiveTree tree(open_archive(std::filesystem::path(args[1]),modules,password));
+        (void)tree.verify();save_archive_password(std::filesystem::path(args[1]),*password);return 0;
+    }
+    if(command==u"password-forget"&&args.size()==2){forget_archive_password(std::filesystem::path(args[1]));return 0;}
+#endif
 #ifdef ARCHIVEFS_WITH_WINFSP
     if(command==u"mtp-worker"&&args.size()==1)return run_mtp_worker();
     if(command==u"migrate-settings"&&args.size()==1){migrate_settings();return 0;}
@@ -193,7 +232,7 @@ int cli(std::vector<std::u16string> args) {
        !(command==u"readlink"&&args.size()==3) &&
        !(command==u"read"&&args.size()==5) && !(command==u"unpack"&&args.size()==3))
         throw UsageError("invalid command arguments");
-    ArchiveTree tree(open_archive(std::filesystem::path(args[1]),modules));
+    ArchiveTree tree(open_archive(std::filesystem::path(args[1]),modules,password));
     if(command==u"info") {
         auto info=tree.info();std::cout<<archive_format_name(info.format)<<' '<<codec_name(info)<<' '<<info.block_size<<' '<<info.image_size<<'\n';
     } else if(command==u"list") {

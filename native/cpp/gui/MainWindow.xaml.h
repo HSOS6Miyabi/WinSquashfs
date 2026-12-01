@@ -45,6 +45,7 @@ private:
     fire_and_forget refresh_devices(archivefs::Settings settings,Microsoft::UI::Xaml::Controls::ListView list,
         std::shared_ptr<std::vector<std::u16string>> paths,Microsoft::UI::Xaml::Controls::TextBlock state,Microsoft::UI::Xaml::Controls::Button refresh);
     void open_image(std::filesystem::path path,int mode=0);
+    fire_and_forget unlock_archive();
     void refresh_entries();
     void search_subtree();fire_and_forget preview_selected();void extract(bool all);void mount_image();
     void mount_path(std::filesystem::path path,std::u16string drive);

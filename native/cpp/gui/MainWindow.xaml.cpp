@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 #include "pch.h"
 #include "MainWindow.xaml.h"
+#include "archive_file_source.hpp"
 #if __has_include("MainWindow.g.cpp")
 #include "MainWindow.g.cpp"
 #endif
@@ -84,7 +85,7 @@ fire_and_forget MainWindow::check_source(){
 void MainWindow::report(std::exception_ptr error){try{if(error)std::rethrow_exception(error);}catch(const hresult_error& e){status_.Text(e.message());}catch(const std::exception& e){status_.Text(text(e.what()));}catch(...){status_.Text(tr(L"Operation failed",L"操作失败"));}}
 fire_and_forget MainWindow::run(Task task,hstring message){auto lifetime=get_strong();if(busy_||closing_)co_return;busy_=true;stop_=std::stop_source();auto token=stop_.get_token();nav_host_.IsEnabled(false);scroll_.IsEnabled(false);page_actions_.IsHitTestVisible(false);progress_.Visibility(Visibility::Visible);progress_.IsActive(true);cancel_.IsEnabled(true);status_.Text(message);apartment_context ui;std::exception_ptr error;std::function<void()> finish;
     co_await resume_background();try{finish=task(token);}catch(...){error=std::current_exception();}try{co_await ui;}catch(...){co_return;}if(closing_)co_return;busy_=false;nav_host_.IsEnabled(true);scroll_.IsEnabled(true);page_actions_.IsHitTestVisible(true);progress_.IsActive(false);progress_.Visibility(Visibility::Collapsed);cancel_.IsEnabled(false);if(error){report(error);co_return;}status_.Text(tr(L"Completed",L"已完成"));try{if(finish)finish();}catch(...){report(std::current_exception());}}
-std::vector<fs::path> MainWindow::pick(bool folder,bool multi,bool save,bool archives){com_ptr<IFileDialog> dialog;if(save){auto value=create_instance<IFileSaveDialog>(CLSID_FileSaveDialog);dialog=value.as<IFileDialog>();}else dialog=create_instance<IFileOpenDialog>(CLSID_FileOpenDialog).as<IFileDialog>();DWORD flags=0;check_hresult(dialog->GetOptions(&flags));check_hresult(dialog->SetOptions(flags|FOS_FORCEFILESYSTEM|FOS_NOCHANGEDIR|(folder?FOS_PICKFOLDERS:0)|(multi?FOS_ALLOWMULTISELECT:0)));if(archives&&!folder&&!save){auto supported=tr(L"Supported archives and images",L"支持的存档和镜像");auto all=tr(L"All files",L"所有文件");COMDLG_FILTERSPEC types[]={{supported.c_str(),L"*.squashfs;*.sqfs;*.sfs;*.dwarfs;*.erofs;*.zip;*.zipx;*.7z;*.rar;*.tar;*.tgz;*.tbz;*.tbz2;*.txz;*.tzst;*.tlz;*.gz;*.bz2;*.xz;*.zst;*.lz4;*.lz;*.lzma;*.z;*.cpio;*.cab;*.iso;*.ar;*.deb;*.lha;*.lzh"},{all.c_str(),L"*.*"}};check_hresult(dialog->SetFileTypes(2,types));}auto hr=dialog->Show(hwnd());if(hr==HRESULT_FROM_WIN32(ERROR_CANCELLED))return {};check_hresult(hr);std::vector<fs::path> result;auto append=[&](IShellItem* item){PWSTR p=nullptr;check_hresult(item->GetDisplayName(SIGDN_FILESYSPATH,&p));result.emplace_back(p);CoTaskMemFree(p);};if(multi){auto open=dialog.as<IFileOpenDialog>();com_ptr<IShellItemArray> items;check_hresult(open->GetResults(items.put()));DWORD n=0;check_hresult(items->GetCount(&n));for(DWORD i=0;i<n;++i){com_ptr<IShellItem> item;check_hresult(items->GetItemAt(i,item.put()));append(item.get());}}else{com_ptr<IShellItem> item;check_hresult(dialog->GetResult(item.put()));append(item.get());}return result;}
+std::vector<fs::path> MainWindow::pick(bool folder,bool multi,bool save,bool archives){com_ptr<IFileDialog> dialog;if(save){auto value=create_instance<IFileSaveDialog>(CLSID_FileSaveDialog);dialog=value.as<IFileDialog>();}else dialog=create_instance<IFileOpenDialog>(CLSID_FileOpenDialog).as<IFileDialog>();DWORD flags=0;check_hresult(dialog->GetOptions(&flags));check_hresult(dialog->SetOptions(flags|FOS_FORCEFILESYSTEM|FOS_NOCHANGEDIR|(folder?FOS_PICKFOLDERS:0)|(multi?FOS_ALLOWMULTISELECT:0)));if(archives&&!folder&&!save){auto supported=tr(L"Supported archives and images",L"支持的存档和镜像");auto all=tr(L"All files",L"所有文件");COMDLG_FILTERSPEC types[]={{supported.c_str(),L"*.squashfs;*.sqfs;*.sfs;*.dwarfs;*.erofs;*.zip;*.zipx;*.7z;*.rar;*.tar;*.tgz;*.tbz;*.tbz2;*.txz;*.tzst;*.tlz;*.gz;*.bz2;*.xz;*.zst;*.lz4;*.lz;*.lzma;*.z;*.cpio;*.cab;*.iso;*.ar;*.deb;*.lha;*.lzh;*.001"},{all.c_str(),L"*.*"}};check_hresult(dialog->SetFileTypes(2,types));}auto hr=dialog->Show(hwnd());if(hr==HRESULT_FROM_WIN32(ERROR_CANCELLED))return {};check_hresult(hr);std::vector<fs::path> result;auto append=[&](IShellItem* item){PWSTR p=nullptr;check_hresult(item->GetDisplayName(SIGDN_FILESYSPATH,&p));result.emplace_back(p);CoTaskMemFree(p);};if(multi){auto open=dialog.as<IFileOpenDialog>();com_ptr<IShellItemArray> items;check_hresult(open->GetResults(items.put()));DWORD n=0;check_hresult(items->GetCount(&n));for(DWORD i=0;i<n;++i){com_ptr<IShellItem> item;check_hresult(items->GetItemAt(i,item.put()));append(item.get());}}else{com_ptr<IShellItem> item;check_hresult(dialog->GetResult(item.put()));append(item.get());}return result;}
 void MainWindow::navigate(int page){if(busy_||page<0||page>6)return;page_=page;++preview_revision_;preview_stop_.request_stop();device_stop_.request_stop();if(nav_host_.SelectedItem()!=nav_items_[page])nav_host_.SelectedItem(nav_items_[page]);body_.Children().Clear();page_actions_.Children().Clear();body_.AllowDrop(false);scroll_.ChangeView(nullptr,0.0,nullptr,true);try{switch(page){case 0:browser();break;case 1:creator();break;case 2:mount_page();break;case 3:unc_page();break;case 4:about_page();break;case 5:device_page();break;default:remote_page();}}catch(...){report(std::current_exception());}}
 void MainWindow::browser(){
     auto children=body_.Children();children.Append(label(tr(L"Archive browser",L"存档浏览器"),24));
@@ -94,6 +95,13 @@ void MainWindow::browser(){
     auto recent=button(tr(L"Recent",L"最近打开"),[]{});MenuFlyout menu;for(auto& p:recent_images()){MenuFlyoutItem item;item.Text(text(p.u16string()));item.Click([this,p](auto const&,auto const&){open_image(p);});menu.Items().Append(item);}MenuFlyoutItem clear;clear.Text(tr(L"Clear history",L"清除历史记录"));clear.Click([this](auto const&,auto const&){try{clear_recent_images();navigate(0);}catch(...){report(std::current_exception());}});menu.Items().Append(clear);recent.Flyout(menu);commands.Children().Append(recent);
     close_button_=button(tr(L"Close",L"关闭"),[this]{archive_.reset();directory_.reset();image_.clear();refresh_entries();},L"CloseImage");
     commands.Children().Append(close_button_);
+    auto passwords=button(tr(L"Passwords",L"存档密码"),[]{});
+    MenuFlyout password_menu;
+    MenuFlyoutItem unlock;unlock.Text(tr(L"Unlock archive",L"解锁存档"));identify(unlock,L"UnlockArchive");
+    unlock.Click([this](auto const&,auto const&){unlock_archive();});password_menu.Items().Append(unlock);
+    MenuFlyoutItem forget;forget.Text(tr(L"Forget saved password",L"删除已保存的密码"));identify(forget,L"ForgetArchivePassword");
+    forget.Click([this](auto const&,auto const&){try{auto p=pick(false,false,false,true);if(!p.empty()){forget_archive_password(p.front());status_.Text(tr(L"Password removed",L"已删除密码"));}}catch(...){report(std::current_exception());}});
+    password_menu.Items().Append(forget);passwords.Flyout(password_menu);commands.Children().Append(passwords);
     up_button_=button(tr(L"Up",L"上一级"),[this]{if(directory_)if(auto p=directory_->parent.lock()){directory_=p;refresh_entries();}},L"UpDirectory");
     commands.Children().Append(up_button_);
     commands.Children().Append(button(tr(L"Batch extract",L"批量提取"),[this]{try{
@@ -154,6 +162,33 @@ fire_and_forget MainWindow::preview_selected(){
     apartment_context ui;std::u16string value;std::exception_ptr error;co_await resume_background();try{if(node->info.kind==FileKind::symlink){auto target=tree->read_link(node);value=u"→ "+to_utf16(target);}else{std::vector<std::byte> bytes(static_cast<size_t>(std::min<uint64_t>(node->info.size,4096)));auto n=tree->read(node,0,bytes,token);std::string content;if(n)content.assign(reinterpret_cast<const char*>(bytes.data()),n);try{if(content.find('\0')!=std::string::npos)throw std::runtime_error("binary");value=to_utf16(content);}catch(...){std::ostringstream out;out<<std::hex<<std::setfill('0');for(size_t k=0;k<n;++k){out<<std::setw(2)<<std::to_integer<unsigned>(bytes[k])<<((k%16==15)?'\n':' ');}value=to_utf16(out.str());}}}catch(...){error=std::current_exception();}try{co_await ui;}catch(...){co_return;}if(closing_||page_!=0||revision!=preview_revision_||token.stop_requested())co_return;if(error){report(error);co_return;}preview_.Text(text(heading+u"\n"+value));
 }
 fire_and_forget MainWindow::accept_drop(DragEventArgs args,bool create){auto lifetime=get_strong();auto deferral=args.GetDeferral();try{if(!busy_&&!closing_&&args.DataView().Contains(Windows::ApplicationModel::DataTransfer::StandardDataFormats::StorageItems())){auto items=co_await args.DataView().GetStorageItemsAsync();if(!closing_&&!busy_){std::vector<fs::path> paths;for(auto item:items)if(!item.Path().empty())paths.emplace_back(u16(item.Path()));if(create){for(auto& p:paths)if(std::find(sources_.begin(),sources_.end(),p)==sources_.end())sources_.push_back(p);refresh_sources();}else if(!paths.empty())open_image(paths.front());}}}catch(...){if(!closing_)report(std::current_exception());}deferral.Complete();}
+fire_and_forget MainWindow::unlock_archive(){
+    auto lifetime=get_strong();
+    try{
+        if(busy_||closing_)co_return;
+        auto paths=pick(false,false,false,true);if(paths.empty())co_return;
+        auto path=paths.front();
+        ContentDialog dialog;dialog.XamlRoot(body_.XamlRoot());
+        dialog.Title(box_value(tr(L"Unlock archive",L"解锁存档")));
+        dialog.PrimaryButtonText(tr(L"Verify and save",L"校验并保存"));
+        dialog.CloseButtonText(tr(L"Cancel",L"取消"));
+        auto content=panel();content.Children().Append(label(text(path.filename().u16string())));
+        content.Children().Append(label(tr(L"The password will be saved in Windows Credential Manager for this archive and used for UNC access. You can remove it from the Passwords menu.",L"密码将保存在 Windows 凭据管理器中，用于打开此存档及 UNC 访问。可通过存档密码菜单删除。")));
+        PasswordBox input;input.Header(box_value(tr(L"Archive password",L"存档密码")));identify(input,L"ArchivePassword");
+        content.Children().Append(input);dialog.Content(content);
+        auto result=co_await dialog.ShowAsync();
+        if(closing_||result!=ContentDialogResult::Primary)co_return;
+        auto password=std::make_shared<ArchivePassword>(to_utf8(u16(input.Password())));input.Password(L"");
+        auto opener=make_archive_source_opener(application_directory());
+        run([this,path,password,opener](std::stop_token stop){
+            auto tree=opener(open_archive_file_source(path,SourcePolicy::transient_handle,password));
+            (void)tree->verify(stop);
+            if(stop.stop_requested())throw std::runtime_error("cancelled");
+            save_archive_password(path,*password);
+            return [this,path]{open_image(path);};
+        },tr(L"Verifying archive password",L"正在校验存档密码"));
+    }catch(...){if(!closing_)report(std::current_exception());}
+}
 void MainWindow::open_image(fs::path path,int mode){auto opener=make_archive_opener(application_directory());run([this,path=std::move(path),mode,opener](std::stop_token s){auto tree=opener(path,SourcePolicy::transient_handle);if(s.stop_requested())throw std::runtime_error("cancelled");return [this,path,tree,mode]{image_=path;archive_=tree;directory_=tree->root();remember_image(path);navigate(0);if(mode==1)mount_image();if(mode==2)extract(true);};},tr(L"Opening image",L"正在打开镜像"));}
 void MainWindow::extract(bool all){try{if(!archive_)return;auto index=entries_.SelectedIndex();auto node=all?archive_->root():(index>=0&&static_cast<size_t>(index)<visible_.size()?visible_[index]:Node{});if(!node)return;auto p=pick(true);if(p.empty())return;auto destination=p.front()/(all?image_.stem():fs::path(node->windows_name));auto tree=archive_;run([tree,node,destination](std::stop_token s){tree->extract(node,destination,s);return std::function<void()>{};},tr(L"Extracting",L"正在提取"));}catch(...){report(std::current_exception());}}
 void MainWindow::refresh_drive_choices(){if(!drive_choice_)return;auto old=drive_choice_.SelectedIndex()>0?u16(unbox_value<hstring>(drive_choice_.SelectedItem())):std::u16string{};drive_choice_.Items().Clear();drive_choice_.Items().Append(box_value(tr(L"Automatic",L"自动")));auto mask=GetLogicalDrives();int choice=0;for(int i=25;i>=3;--i)if(!(mask&(1u<<i))){std::u16string name{static_cast<char16_t>(u'A'+i),u':'};drive_choice_.Items().Append(box_value(text(name)));if(name==old)choice=static_cast<int>(drive_choice_.Items().Size())-1;}drive_choice_.SelectedIndex(choice);}
