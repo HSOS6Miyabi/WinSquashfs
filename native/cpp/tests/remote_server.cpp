@@ -1,6 +1,10 @@
 // SPDX-License-Identifier: GPL-3.0-only
 #include "remote_transport.hpp"
 #include "remote_projection.hpp"
+#ifdef ARCHIVEFS_WITH_WINFSP
+#include "winfsp_native.hpp"
+#include <windows.h>
+#endif
 #include <archive.h>
 #include <archive_entry.h>
 #include <random>
@@ -74,14 +78,135 @@ void test_archive(const RemoteConnection& c,const std::shared_ptr<RemoteTranspor
     std::cout<<"PASS numbered archive through "<<remote_protocol_name(c.protocol)<<"\n";
     t->remove("/test-dir/archive.zip",false);
 }
+
+void test_s3_markers(RemoteTransport& t,std::string_view phase){
+    if(phase=="create"){
+        t.mkdir("/parent");
+        check(t.stat("/parent").directory&&t.list("/parent").empty(),"new empty directory");
+    }else if(phase=="write"){
+        t.replace("/parent/a +%.txt",3,bytes("abc"),{},true);
+        check(t.stat("/parent").directory&&read(t,"/parent/a +%.txt")=="abc","implicit prefix");
+        t.mkdir("/parent/nested");
+        check(t.list("/parent").size()==2,"file and nested directory listing");
+    }else if(phase=="move"){
+        t.mkdir("/other");
+        t.rename("/parent/a +%.txt","/other/b.txt",false);
+        check(read(t,"/other/b.txt")=="abc","move into empty directory");
+    }else if(phase=="last-child"){
+        t.remove("/other/b.txt",false);
+        t.remove("/parent/nested",true);
+        for(auto path:{"/parent","/other"})
+            check(t.stat(path).directory&&t.list(path).empty(),"empty directory survives last-child removal");
+    }else if(phase=="tree"){
+        t.mkdir("/parent/tree");
+        t.mkdir("/parent/tree/empty");
+        t.replace("/parent/tree/data",4,bytes("tree"),{},true);
+        t.rename("/parent/tree","/other/tree",false);
+        check(t.stat("/parent").directory&&t.list("/parent").empty(),"source parent remains empty");
+        check(t.copy("/other/tree","/parent/copied",false),"directory copy");
+        check(t.stat("/parent/copied/empty").directory&&read(t,"/parent/copied/data")=="tree","copied empty child and file");
+    }else if(phase=="cleanup"){
+        for(auto path:{"/parent/copied","/other/tree"}){
+            t.remove(std::string(path)+"/data",false);
+            t.remove(std::string(path)+"/empty",true);
+            check(t.list(path).empty(),"empty copied directory");
+            t.remove(path,true);
+        }
+        t.remove("/parent",true);t.remove("/other",true);
+        check(t.list("/").empty(),"all marker directories removed");
+    }else if(phase=="legacy"){
+        check(t.copy("/legacy","/copied",false),"copy redundant legacy markers");
+        t.rename("/copied","/moved",false);
+        check(t.stat("/moved/nested/empty").directory,"preserved necessary empty marker");
+        check(read(t,"/moved/nested/file")=="legacy","copied legacy data");
+    }else if(phase=="foreign"){
+        t.replace("/foreign/a",1,bytes("x"),{},true);
+        t.remove("/foreign/a",false);
+        bool refused=false;
+        try{t.remove("/foreign",true);}catch(const RemoteFailure& e){refused=e.code()==RemoteError::not_empty;}
+        check(refused,"directory deletion must preserve nonempty slash object");
+    }else if(phase=="conflict"){
+        bool refused=false;
+        try{t.replace("/blocked/a",1,bytes("x"),{},true);}
+        catch(const RemoteFailure& e){refused=e.code()==RemoteError::conflict||e.code()==RemoteError::exists;}
+        check(refused&&read(t,"/blocked/a")=="original","failed write does not replace existing object");
+    }else throw std::invalid_argument("Unknown S3 marker test phase");
+    std::cout<<"PASS S3 marker phase "<<phase<<'\n';
+}
+#ifdef ARCHIVEFS_WITH_WINFSP
+void test_s3_mount(RemoteConnection c){
+    namespace fs=std::filesystem;
+    c.cache_mode="auto";c.cache_mib=8;c.read_cache_mib=1;c.metadata_seconds=0;
+    auto cache=fs::temp_directory_path()/("archivefs-mounted-s3-"+std::to_string(std::random_device{}()));
+    struct Cleanup{fs::path path;~Cleanup(){std::error_code ec;fs::remove_all(path,ec);}} cleanup{cache};
+    auto remote=make_remote_transport(c);
+    auto p=remote_projection(RemoteProtocol::s3,{c},cache);
+    auto ns=namespace_projection();ns->replace_routes({{u"s3",p}});
+    NativeMount share(p,u"",u"\\$sfs\\s3");
+    NativeMount root(ns,u"",u"\\$sfs\\root");
+    fs::path dir(L"\\\\$sfs\\s3\\test"),alias(L"\\\\$sfs\\root\\s3\\test");
+    check(fs::is_directory(dir)&&fs::is_directory(alias),"S3 connection and namespace mounted");
+    check(fs::create_directory(dir/L"empty"),"create empty S3 directory through WinFsp");
+    check(remote->stat("/empty").directory&&remote->list("/empty").empty(),"empty S3 directory stored");
+    struct Handle{
+        HANDLE value;
+        ~Handle(){if(value!=INVALID_HANDLE_VALUE)CloseHandle(value);}
+        void close(){check(CloseHandle(value)!=0,"close S3 file");value=INVALID_HANDLE_VALUE;}
+    };
+    auto open=[](const fs::path& path,DWORD disposition){
+        auto h=CreateFileW(path.c_str(),GENERIC_READ|GENERIC_WRITE,FILE_SHARE_READ|FILE_SHARE_WRITE|FILE_SHARE_DELETE,
+                           nullptr,disposition,FILE_ATTRIBUTE_NORMAL,nullptr);
+        if(h==INVALID_HANDLE_VALUE)throw std::system_error(static_cast<int>(GetLastError()),std::system_category(),"Open S3 UNC file");
+        return Handle{h};
+    };
+    auto seek=[](HANDLE file,LONGLONG offset){LARGE_INTEGER position{};position.QuadPart=offset;
+        check(SetFilePointerEx(file,position,nullptr,FILE_BEGIN)!=0,"seek S3 UNC file");};
+    auto file=open(dir/L"empty"/L"file +%.txt",CREATE_NEW);
+    DWORD done=0;
+    check(WriteFile(file.value,"0123456789",10,&done,nullptr)&&done==10,"S3 mounted write");
+    check(FlushFileBuffers(file.value)!=0,"S3 mounted flush");
+    check(read(*remote,"/empty/file +%.txt")=="0123456789","S3 uploaded bytes");
+    seek(file.value,3);
+    check(WriteFile(file.value,"AB",2,&done,nullptr)&&done==2,"S3 mounted random write");
+    seek(file.value,2);char data[4]{};
+    check(ReadFile(file.value,data,4,&done,nullptr)&&done==4&&!std::memcmp(data,"2AB5",4),"S3 read pending write");
+    seek(file.value,12);
+    check(WriteFile(file.value,"X",1,&done,nullptr)&&done==1,"S3 extend with zero-filled gap");
+    check(FlushFileBuffers(file.value)!=0,"S3 flush random writes");
+    check(read(*remote,"/empty/file +%.txt")==std::string("012AB56789\0\0X",13),"S3 random write and zero fill committed");
+    seek(file.value,6);
+    check(SetEndOfFile(file.value)!=0&&FlushFileBuffers(file.value)!=0,"S3 truncate and flush");
+    file.close();
+    check(read(*remote,"/empty/file +%.txt")=="012AB5","S3 truncated data");
+    fs::rename(alias/L"empty"/L"file +%.txt",alias/L"empty"/L"moved.txt");
+    check(read(*remote,"/empty/moved.txt")=="012AB5","S3 renamed data");
+    check(fs::remove(dir/L"empty"/L"moved.txt"),"S3 mounted file deletion");
+    check(fs::is_directory(dir/L"empty")&&fs::is_empty(dir/L"empty"),"S3 empty directory survives deletion");
+    check(remote->stat("/empty").directory&&remote->list("/empty").empty(),"server preserves empty folder");
+    check(fs::create_directory(dir/L"empty"/L"nested"),"S3 nested empty folder");
+    fs::rename(dir/L"empty"/L"nested",dir/L"empty"/L"renamed");
+    check(fs::is_directory(alias/L"empty"/L"renamed"),"S3 nested directory rename");
+    check(fs::remove(dir/L"empty"/L"renamed"),"S3 nested directory deletion");
+    check(fs::remove(dir/L"empty"),"S3 empty directory deletion");
+    check(remote->list("/").empty(),"S3 mounted directory cleanup");
+    std::cout<<"PASS actual WinFsp S3 UNC create/read/random-write/resize/flush/rename/delete and aliases\n";
+}
+#endif
 }
 int main(int argc,char** argv){
     try{
-        if(argc!=2)return 2;
+        if(argc!=2&&argc!=3)return 2;
         RemoteConnection c;c.name="test";c.protocol=parse_remote_protocol(argv[1]);c.endpoint=env("REMOTE_ENDPOINT");c.root=env("REMOTE_ROOT");c.username=env("REMOTE_USER");c.secret=env("REMOTE_SECRET");c.host_key=env("REMOTE_HOST_KEY");c.private_key=env("REMOTE_PRIVATE_KEY");c.bucket=env("REMOTE_BUCKET");c.ca_file=env("REMOTE_CA_FILE");c.shell_root=env("REMOTE_SHELL_ROOT");c.sudo=env("REMOTE_SUDO")=="1";c.ssh_helper=env("REMOTE_DISABLE_HELPER")!="1";
         if(c.protocol==RemoteProtocol::sftp||c.protocol==RemoteProtocol::scp)
             check(probe_ssh_host_key(c)==c.host_key,"SSH host key");
         auto t=make_remote_transport(c);
+        if(argc==3){
+            if(c.protocol!=RemoteProtocol::s3)throw std::invalid_argument("S3 mode requires S3 connection");
+#ifdef ARCHIVEFS_WITH_WINFSP
+            if(std::string_view(argv[2])=="winfsp"){test_s3_mount(c);return 0;}
+#endif
+            test_s3_markers(*t,argv[2]);return 0;
+        }
         check(t->list("/").empty(),"remote test directory not empty");
         t->mkdir("/test-dir");
         test_archive(c,t);

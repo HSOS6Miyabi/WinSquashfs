@@ -32,10 +32,13 @@ def wait(p):
     raise RuntimeError("Test server failed to start")
 
 
-def test(protocol, **variables):
+def test(protocol, phase=None, **variables):
     env = {k: v for k, v in os.environ.items() if not k.startswith("REMOTE_")}
     env.update({f"REMOTE_{k.upper()}": str(v) for k, v in variables.items()})
-    subprocess.run([sys.argv[1], protocol], env=env, check=True, timeout=120)
+    args = [sys.argv[1], protocol]
+    if phase is not None:
+        args.append(phase)
+    subprocess.run(args, env=env, check=True, timeout=180)
 
 
 def ftp(root, tls=False):
@@ -71,7 +74,7 @@ def ftp(root, tls=False):
         worker.join(timeout=5)
 
 
-def s3():
+def s3(winfsp=False):
     import boto3
     from moto.server import ThreadedMotoServer
     p = port()
@@ -82,9 +85,59 @@ def s3():
         client = boto3.client("s3", endpoint_url=url, region_name="us-east-1",
                               aws_access_key_id="test", aws_secret_access_key="local-test-password")
         client.create_bucket(Bucket="archivefs-test")
+        if winfsp:
+            client.put_object(Bucket="archivefs-test", Key="mounted/", Body=b"")
+            test("s3", phase="winfsp", endpoint=url, root="/mounted", bucket="archivefs-test",
+                 user="test", secret="local-test-password")
+            keys = {obj["Key"]: obj["Size"] for obj in client.list_objects_v2(Bucket="archivefs-test").get("Contents", [])}
+            assert keys == {"mounted/": 0}, keys
+            return
         test("s3", endpoint=url, root="/", bucket="archivefs-test", user="test", secret="local-test-password")
         assert not client.list_multipart_uploads(Bucket="archivefs-test").get("Uploads")
         assert not client.list_objects_v2(Bucket="archivefs-test").get("Contents")
+        # Inspect raw object keys between separate processes, so an in-memory
+        # directory entry cannot hide a missing or redundant S3 marker.
+        bucket = "archivefs-test"
+        prefix = "configured/"
+        client.put_object(Bucket=bucket, Key=prefix, Body=b"")
+        settings = dict(endpoint=url, root="/configured", bucket=bucket,
+                        user="test", secret="local-test-password")
+
+        def keys():
+            return {obj["Key"]: obj["Size"] for obj in client.list_objects_v2(Bucket=bucket).get("Contents", [])}
+
+        def phase(name, expected):
+            test("s3", phase=name, **settings)
+            assert keys() == {prefix: 0, **{prefix+k: v for k, v in expected.items()}}, (name, keys())
+
+        phase("create", {"parent/": 0})
+        phase("write", {"parent/a +%.txt": 3, "parent/nested/": 0})
+        phase("move", {"parent/nested/": 0, "other/b.txt": 3})
+        phase("last-child", {"parent/": 0, "other/": 0})
+        phase("tree", {"parent/copied/data": 4, "parent/copied/empty/": 0,
+                       "other/tree/data": 4, "other/tree/empty/": 0})
+        phase("cleanup", {})
+        for key, value in {"legacy/": b"", "legacy/nested/": b"",
+                           "legacy/nested/empty/": b"", "legacy/nested/file": b"legacy"}.items():
+            client.put_object(Bucket=bucket, Key=prefix+key, Body=value)
+        phase("legacy", {"legacy/": 0, "legacy/nested/": 0,
+                         "legacy/nested/empty/": 0, "legacy/nested/file": 6,
+                         "moved/nested/empty/": 0, "moved/nested/file": 6})
+        for key in keys():
+            if key != prefix:
+                client.delete_object(Bucket=bucket, Key=key)
+        client.put_object(Bucket=bucket, Key=prefix+"foreign/", Body=b"keep")
+        phase("foreign", {"foreign/": 4})
+        assert client.get_object(Bucket=bucket, Key=prefix+"foreign/")["Body"].read() == b"keep"
+        client.delete_object(Bucket=bucket, Key=prefix+"foreign/")
+        client.put_object(Bucket=bucket, Key=prefix+"blocked/", Body=b"")
+        client.put_object(Bucket=bucket, Key=prefix+"blocked/a", Body=b"original")
+        phase("conflict", {"blocked/": 0, "blocked/a": 8})
+        for key in keys():
+            client.delete_object(Bucket=bucket, Key=key)
+        assert not keys()
+        assert not client.list_multipart_uploads(Bucket=bucket).get("Uploads")
+        print("PASS raw S3 empty markers, real objects, nested prefixes, copy/move, and failed write", flush=True)
     finally:
         server.stop()
 
@@ -119,7 +172,9 @@ def ssh(root):
             process.communicate()
 
 
-if __name__ == "__main__":
+if __name__ == "__main__" and "--s3-winfsp" in sys.argv[2:]:
+    s3(winfsp=True)
+elif __name__ == "__main__":
     with tempfile.TemporaryDirectory(prefix="archivefs-remote-") as tmp:
         root = Path(tmp)
         ftp(root)

@@ -254,6 +254,13 @@ jobs:
           ARCHIVEFS_TRACE: '1'
         shell: pwsh
         run: ./native/cpp/scripts/build.ps1 -Stage Tests
+      - name: Test S3 object storage through WinFsp
+        shell: pwsh
+        run: |
+          python -m pip install 'moto[server]' boto3
+          if($LASTEXITCODE){exit $LASTEXITCODE}
+          python -u native/cpp/tests/remote_servers.py .deps/archivefs-test/remote_server_tests.exe --s3-winfsp
+          if($LASTEXITCODE){exit $LASTEXITCODE}
       - name: Restore verified 7-Zip test installer
         uses: actions/cache@v4
         with:
