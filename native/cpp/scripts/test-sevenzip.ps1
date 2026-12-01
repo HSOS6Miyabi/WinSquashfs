@@ -50,3 +50,7 @@ if([BitConverter]::ToUInt16($bytes,$offset+4) -ne $machine){throw 'Incorrect 7-Z
 $env:ARCHIVEFS_7ZIP_DLL=$dll
 & python "$root/native/cpp/tests/advanced_archives.py" $Cli $tool
 if($LASTEXITCODE){throw 'Advanced archive tests failed'}
+$remote=Join-Path (Split-Path -Parent $Cli) 'remote_protocol_tests.exe'
+if(!(Test-Path $remote)){throw 'Remote archive test executable not found'}
+& python "$root/native/cpp/tests/remote_webdav.py" $remote --spanned
+if($LASTEXITCODE){throw 'Remote spanned archive tests failed'}

@@ -12,6 +12,7 @@ import io
 import tarfile
 import zipfile
 import sys
+import struct
 
 
 class Server(ThreadingHTTPServer):
@@ -287,7 +288,41 @@ def exercise_credentials():
         worker.join()
 
 
-if len(sys.argv)>2 and sys.argv[2]=="--winfsp":
+def exercise_spanned():
+    from pathlib import Path
+    server = Server(True)
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, "w", compression=zipfile.ZIP_STORED) as archive:
+        archive.writestr("member.bin", bytes(i % 251 for i in range(200000)))
+    raw = bytearray(buf.getvalue())
+    end = raw.rindex(b"PK\x05\x06")
+    central = struct.unpack_from("<I", raw, end+16)[0]
+    assert raw[central:central+4] == b"PK\x01\x02"
+    struct.pack_into("<H", raw, central+34, 0)
+    struct.pack_into("<I", raw, central+42, 4)
+    server.files["/dav/spanned.z01"] = b"PK\x07\x08" + raw[:65536-4]
+    server.files["/dav/spanned.z02"] = bytes(raw[65536-4:131072-4])
+    struct.pack_into("<HH", raw, end+4, 2, 2)
+    struct.pack_into("<I", raw, end+16, central-(131072-4))
+    server.files["/dav/spanned.zip"] = bytes(raw[131072-4:])
+    for i in range(1, 4):
+        lines = (Path(__file__).with_name("fixtures") / f"test_rar_multivolume_single_file.part{i}.rar.uu").read_bytes().splitlines()
+        server.files[f"/dav/multi.part{i}.rar"] = b"".join(binascii.a2b_uu(line) for line in lines[1:-1] if line)
+    worker = Thread(target=server.serve_forever, daemon=True)
+    worker.start()
+    try:
+        with tempfile.TemporaryDirectory() as directory:
+            subprocess.run([sys.argv[1], f"http://127.0.0.1:{server.server_port}", directory, "archives-spanned"], check=True, timeout=90)
+        assert server.puts == server.patches == 0
+    finally:
+        server.shutdown()
+        server.server_close()
+        worker.join()
+
+
+if len(sys.argv)>2 and sys.argv[2]=="--spanned":
+    exercise_spanned()
+elif len(sys.argv)>2 and sys.argv[2]=="--winfsp":
     exercise(True, "winfsp", 2, 2)
     exercise_archives("archives-winfsp")
     exercise_credentials()

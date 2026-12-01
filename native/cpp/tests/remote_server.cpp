@@ -24,6 +24,7 @@ std::string make_archive(){
     std::unique_ptr<struct archive,decltype(&archive_write_free)> writer(archive_write_new(),archive_write_free);
     check(static_cast<bool>(writer),"archive writer");
     check(archive_write_set_format_zip(writer.get())==ARCHIVE_OK,"ZIP format");
+    check(archive_write_zip_set_compression_store(writer.get())==ARCHIVE_OK,"ZIP stored member");
     check(archive_write_open_memory(writer.get(),buffer.data(),buffer.size(),&used)==ARCHIVE_OK,"ZIP memory writer");
     std::unique_ptr<struct archive_entry,decltype(&archive_entry_free)> entry(archive_entry_new(),archive_entry_free);
     check(static_cast<bool>(entry),"ZIP entry");
@@ -36,6 +37,15 @@ std::string make_archive(){
 }
 void test_archive(const RemoteConnection& c,const std::shared_ptr<RemoteTransport>& t){
     auto archive=make_archive();t->replace("/test-dir/archive.zip",archive.size(),bytes(archive),{},true);
+    std::vector<std::string> parts;
+    for(std::size_t offset=0;offset<archive.size();offset+=4096){
+        auto index=std::to_string(parts.size()+1);
+        auto path="/test-dir/split.zip."+std::string(3-index.size(),'0')+index;
+        auto part=archive.substr(offset,4096);
+        t->replace(path,part.size(),bytes(part),{},true);
+        parts.push_back(std::move(path));
+    }
+    check(parts.size()==3,"three numbered volumes");
     auto cache=std::filesystem::temp_directory_path()/("archivefs-remote-archive-"+std::to_string(std::random_device{}()));
     auto opener=make_archive_source_opener({},1u<<20,4u<<20);
     auto pool=std::make_shared<ImagePool>([opener](const std::filesystem::path& path,SourcePolicy policy){return opener(open_file_source(path,policy));},ImagePool::Settings{},opener);
@@ -50,7 +60,18 @@ void test_archive(const RemoteConnection& c,const std::shared_ptr<RemoteTranspor
     std::array<std::byte,123> result{};
     check(view->read(file,7001,result)==result.size(),"remote ZIP random read");
     for(std::size_t i=0;i<result.size();++i)check(result[i]==static_cast<std::byte>((7001+i)%251),"remote ZIP contents");
+    auto split_prefix=u"\\"+to_utf16(remote_protocol_name(c.protocol))+u"\\test\\test-dir\\split.zip.";
+    for(auto volume:{u"001",u"002",u"003"}){
+        auto member=view->open(split_prefix+volume+u"\\member.bin");
+        check(member&&member->info.size==8192,"remote numbered ZIP member");
+        for(std::uint64_t offset:{4030,8069,13}){
+            check(view->read(member,offset,result)==result.size(),"remote numbered ZIP random read");
+            for(std::size_t i=0;i<result.size();++i)check(result[i]==static_cast<std::byte>((offset+i)%251),"remote numbered ZIP content");
+        }
+    }
     check(!std::filesystem::exists(cache),"read-only archive does not stage data");
+    for(const auto& path:parts)t->remove(path,false);
+    std::cout<<"PASS numbered archive through "<<remote_protocol_name(c.protocol)<<"\n";
     t->remove("/test-dir/archive.zip",false);
 }
 }

@@ -89,6 +89,33 @@ int main(int argc,char** argv){
         if(std::string_view(argv[3])=="winfsp"){mounted_test(p,n);return 0;}
 #endif
 #ifdef _WIN32
+        if(mode=="archives-spanned"){
+            auto opener=make_archive_source_opener({},1u<<20,4u<<20);
+            auto pool=std::make_shared<ImagePool>([opener](const std::filesystem::path& path,SourcePolicy policy){return opener(open_file_source(path,policy));},ImagePool::Settings{},opener);
+            auto view=remote_archive_projection(n,pool);
+            for(auto name:{u"spanned.zip",u"spanned.z01",u"spanned.z02"}){
+                auto member=view->open(std::u16string(u"\\dav\\test\\")+name+u"\\member.bin");
+                check(member&&member->info.size==200000,"remote spanned ZIP member");
+                std::array<std::byte,200> data{};
+                for(std::uint64_t offset:{65500,131000,199800}){
+                    check(view->read(member,offset,data)==data.size(),"remote spanned ZIP random read");
+                    for(std::size_t i=0;i<data.size();++i)check(data[i]==static_cast<std::byte>((offset+i)%251),"remote spanned ZIP contents");
+                }
+            }
+            const std::string prefix="<!DOCTYPE HTML PUBLIC \"-//W3C//DTD HTML 4.0 Transitional//EN\">\n<";
+            const std::string suffix="<P STYLE=\"margin-bottom: 0in\"><BR>\n</P>\n</BODY>\n</HTML>";
+            for(auto name:{u"multi.part1.rar",u"multi.part2.rar",u"multi.part3.rar"}){
+                auto member=view->open(std::u16string(u"\\dav\\test\\")+name+u"\\LibarchiveAddingTest.html");
+                check(member&&member->info.size==20111,"remote spanned RAR member");
+                for(const auto* expected:{&prefix,&suffix}){
+                    auto offset=expected==&prefix?0:20111-expected->size();
+                    std::vector<std::byte> data(expected->size());
+                    check(view->read(member,offset,data)==data.size()&&!std::memcmp(data.data(),expected->data(),data.size()),"remote spanned RAR contents");
+                }
+            }
+            check(!std::filesystem::exists(argv[2])||std::filesystem::is_empty(argv[2]),"remote spanned archives do not stage data");
+            std::cout<<"PASS remote native ZIP and RAR spanning volumes\n";return 0;
+        }
         if(mode=="archives-credentials"){
             auto opener=make_archive_source_opener({},1u<<20,4u<<20);
             auto pool=std::make_shared<ImagePool>([opener](const std::filesystem::path& path,SourcePolicy policy){return opener(open_archive_file_source(path,policy));},ImagePool::Settings{},opener);
@@ -195,8 +222,8 @@ int main(int argc,char** argv){
             for(auto& split:{first,second}){
                 check(view->read(split,4030,bytes)==bytes.size(),"remote cross-volume read");
                 for(std::size_t i=0;i<bytes.size();++i)check(bytes[i]==static_cast<std::byte>((4030+i)%251),"remote cross-volume data");
-                check(view->read(split,8000,bytes)==bytes.size(),"remote last volume read");
-                for(std::size_t i=0;i<bytes.size();++i)check(bytes[i]==static_cast<std::byte>((8000+i)%251),"remote last volume data");
+                check(view->read(split,8069,bytes)==bytes.size(),"remote last volume read");
+                for(std::size_t i=0;i<bytes.size();++i)check(bytes[i]==static_cast<std::byte>((8069+i)%251),"remote last volume data");
             }
             bool gap=false;
             try{(void)view->open(u"\\dav\\test\\gap.zip.001\\member.bin");}catch(const std::exception&){gap=true;}
