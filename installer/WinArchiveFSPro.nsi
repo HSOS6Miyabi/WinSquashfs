@@ -99,6 +99,8 @@ LangString MountMenuHint ${LANG_ENGLISH} "You can change this later in Tools and
 LangString MountMenuHint ${LANG_SIMPCHINESE} "安装后可以在工具与关于页面修改此选项。Windows 11 中，已签名的扩展包可启用新版右键菜单；其他情况可通过显示更多选项访问。"
 LangString MountMenuError ${LANG_ENGLISH} "Could not update the Explorer Mount command."
 LangString MountMenuError ${LANG_SIMPCHINESE} "无法更新资源管理器挂载命令。"
+LangString MountPackageWarning ${LANG_ENGLISH} "The Windows 11 Explorer package could not be registered. The classic Mount command remains available under Show more options. Retry registration in Tools and about."
+LangString MountPackageWarning ${LANG_SIMPCHINESE} "无法注册 Windows 11 新版右键菜单扩展包。仍可通过显示更多选项使用传统挂载菜单，也可在工具与关于页面重新注册。"
 
 Var MountMenuChoice
 Var MountMenuCheck
@@ -365,7 +367,14 @@ Section "WinArchiveFSPro"
   ClearErrors
   ExecWait '"$INSTDIR\app\archivefs.exe" --lang $3 mount-menu $2' $1
   ${If} ${Errors}
-  ${OrIf} $1 != 0
+    MessageBox MB_ICONSTOP "$(MountMenuError)" /SD IDOK
+    SetErrorLevel 1
+    Quit
+  ${ElseIf} $1 == 3
+  ${AndIf} $MountMenuChoice == 1
+    DetailPrint "$(MountPackageWarning)"
+    MessageBox MB_ICONEXCLAMATION "$(MountPackageWarning)" /SD IDOK
+  ${ElseIf} $1 != 0
     MessageBox MB_ICONSTOP "$(MountMenuError)" /SD IDOK
     SetErrorLevel 1
     Quit

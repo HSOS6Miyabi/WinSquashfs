@@ -265,7 +265,8 @@ jobs:
         timeout-minutes: 30
         run: |
           $nsis=Join-Path ([Environment]::GetEnvironmentVariable('ProgramFiles(x86)')) 'NSIS\makensis.exe'
-          ./tests/modern-mount.ps1 -Distribution artifacts/dist-arm64 -Harness build/production/archivefs-modern-mount-test.exe -MakeNsis $nsis -Architecture arm64
+          powershell.exe -NoLogo -NoProfile -STA -ExecutionPolicy Bypass -File ./tests/modern-mount.ps1 -Distribution artifacts/dist-arm64 -Harness build/production/archivefs-modern-mount-test.exe -MakeNsis $nsis -Architecture arm64
+          if($LASTEXITCODE){throw "Windows 11 Explorer package test failed: $LASTEXITCODE"}
       - uses: actions/upload-artifact@v4
         if: always()
         with:

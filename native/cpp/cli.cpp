@@ -171,7 +171,10 @@ int cli(std::vector<std::u16string> args) {
         if(args[1]==u"status"){
             auto state=mount_menu_state();
             std::cout<<(state==MountMenuState::registered?"registered":state==MountMenuState::absent?"absent":"incomplete")<<'\n';
-        }else if(args[1]==u"enable"||args[1]==u"disable")set_mount_menu(args[1]==u"enable",language.chinese);
+        }else if(args[1]==u"enable"||args[1]==u"disable"){
+            try{set_mount_menu(args[1]==u"enable",language.chinese);}
+            catch(const MountMenuPackageError& error){std::cerr<<error.what()<<'\n';return 3;}
+        }
         else throw UsageError("mount-menu requires status, enable or disable");
         return 0;
     }

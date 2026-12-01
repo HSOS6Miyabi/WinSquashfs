@@ -4,6 +4,7 @@
 #include "remote_transport.hpp"
 #include <filesystem>
 #include <stop_token>
+#include <stdexcept>
 namespace archivefs {
 struct LocalAlias {std::u16string name;std::filesystem::path root;};
 struct Settings {
@@ -24,6 +25,7 @@ std::shared_ptr<DeviceProvider> make_device_provider(std::u16string_view kind,co
 std::vector<std::u16string> enabled_device_shares(const Settings& settings);
 std::filesystem::path application_directory();
 enum class MountMenuState { absent, registered, incomplete };
+struct MountMenuPackageError:std::runtime_error { using std::runtime_error::runtime_error; };
 bool mount_menu_installation();
 MountMenuState mount_menu_state();
 void set_mount_menu(bool enable,bool chinese);

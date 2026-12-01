@@ -77,18 +77,26 @@ struct ShellString{
     PWSTR ptr=nullptr;
     ~ShellString(){CoTaskMemFree(ptr);}
 };
-std::optional<fs::path> selected_path(IShellItemArray* items){
+std::optional<fs::path> selected_path(IShellItemArray* items,bool may_be_slow,bool& pending){
+    pending=false;
     DWORD count=0;
     if(!items||FAILED(items->GetCount(&count))||count!=1)return {};
     ComPtr<IShellItem> item;
     if(FAILED(items->GetItemAt(0,&item.ptr))||!item.ptr)return {};
     SFGAOF attrs=0;
     if(FAILED(item.ptr->GetAttributes(SFGAO_FILESYSTEM|SFGAO_FOLDER,&attrs))||
-       !(attrs&SFGAO_FILESYSTEM)||(attrs&SFGAO_FOLDER))return {};
+       !(attrs&SFGAO_FILESYSTEM))return {};
     ShellString name;
     if(FAILED(item.ptr->GetDisplayName(SIGDN_FILESYSPATH,&name.ptr))||!name.ptr)return {};
     fs::path path(name.ptr);
     if(!path.is_absolute()||supported_extension(path).empty())return {};
+    // ZIP and other archive handlers can expose a regular file as a Shell folder.
+    // Distinguish those objects from actual filesystem directories.
+    if(attrs&SFGAO_FOLDER){
+        if(!may_be_slow){pending=true;return {};}
+        DWORD attributes=GetFileAttributesW(path.c_str());
+        if(attributes==INVALID_FILE_ATTRIBUTES||(attributes&FILE_ATTRIBUTE_DIRECTORY))return {};
+    }
     return path;
 }
 HRESULT duplicate(std::wstring_view value,PWSTR* out){
@@ -99,6 +107,11 @@ HRESULT duplicate(std::wstring_view value,PWSTR* out){
     std::copy(value.begin(),value.end(),p);p[value.size()]=L'\0';*out=p;return S_OK;
 }
 bool chinese(){
+    for(auto view:{RRF_SUBKEY_WOW6464KEY,RRF_SUBKEY_WOW6432KEY}){
+        DWORD language=0,size=sizeof(language);
+        if(RegGetValueW(HKEY_LOCAL_MACHINE,product_key,L"InstallerLanguage",RRF_RT_REG_DWORD|view,
+            nullptr,&language,&size)==ERROR_SUCCESS)return language==2052;
+    }
     return PRIMARYLANGID(GetUserDefaultUILanguage())==LANG_CHINESE;
 }
 class MountCommand final:public IExplorerCommand{
@@ -128,14 +141,18 @@ public:
     HRESULT STDMETHODCALLTYPE GetCanonicalName(GUID* out)override{
         if(!out)return E_POINTER;*out=MountClass;return S_OK;
     }
-    HRESULT STDMETHODCALLTYPE GetState(IShellItemArray* items,BOOL,EXPCMDSTATE* state)override{
+    HRESULT STDMETHODCALLTYPE GetState(IShellItemArray* items,BOOL may_be_slow,EXPCMDSTATE* state)override{
         if(!state)return E_POINTER;*state=ECS_HIDDEN;
-        try{auto path=selected_path(items);if(path&&installed_app(supported_extension(*path)))*state=ECS_ENABLED;}
-        catch(...){return E_FAIL;}
+        try{
+            bool pending=false;
+            auto path=selected_path(items,may_be_slow!=FALSE,pending);
+            if(pending)return E_PENDING;
+            if(path&&installed_app(supported_extension(*path)))*state=ECS_ENABLED;
+        }catch(...){return E_FAIL;}
         return S_OK;
     }
     HRESULT STDMETHODCALLTYPE Invoke(IShellItemArray* items,IBindCtx*)override{
-        try{auto path=selected_path(items);if(!path)return E_INVALIDARG;
+        try{bool pending=false;auto path=selected_path(items,true,pending);if(!path)return E_INVALIDARG;
             auto app=installed_app(supported_extension(*path));
             return app?launch(*app,*path):HRESULT_FROM_WIN32(ERROR_NOT_FOUND);
         }catch(...){return E_FAIL;}

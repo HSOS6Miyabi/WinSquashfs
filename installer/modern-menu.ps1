@@ -69,4 +69,11 @@ try{
     $key=$base.OpenSubKey('Software\WinArchiveFSPro',$true)
     if(!$key){Remove-ExplorerPackage;throw 'Application installation registry key is missing'}
     try{$key.SetValue($marker,$current.PackageFamilyName,[Microsoft.Win32.RegistryValueKind]::String)}finally{$key.Dispose()}
+}catch{
+    $log=Join-Path $env:LOCALAPPDATA 'WinArchiveFSPro\explorer-package.log'
+    try{
+        New-Item -ItemType Directory -Force (Split-Path -Parent $log)|Out-Null
+        [IO.File]::WriteAllText($log,($_|Out-String),[Text.UTF8Encoding]::new($false))
+    }catch{}
+    throw
 }finally{$base.Dispose()}

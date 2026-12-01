@@ -17,6 +17,7 @@ $cert=$null
 $install=$null
 $drive=$null
 $guiBefore=@()
+$guiInvoked=$false
 $base=[Microsoft.Win32.RegistryKey]::OpenBaseKey([Microsoft.Win32.RegistryHive]::LocalMachine,[Microsoft.Win32.RegistryView]::Registry64)
 function Invoke-Checked([string]$Executable,[string[]]$Arguments){
     & $Executable @Arguments
@@ -72,8 +73,12 @@ try{
     Invoke-Checked $cli @('pack',"$root\source",$image,'zstd')
     Invoke-Checked $Harness @('dll',$dll,$image,"$root\unrelated.txt","$root\folder.zip")
     Invoke-Checked $Harness @('package',$dll,$image,"$root\unrelated.txt","$root\folder.zip")
+    $zip=Join-Path $root 'supported.zip'
+    Compress-Archive -Path "$root\source\payload.txt" -DestinationPath $zip
+    Invoke-Checked $Harness @('package',$dll,$zip,"$root\unrelated.txt","$root\folder.zip")
     $before=@([IO.DriveInfo]::GetDrives()|ForEach-Object Name)
     $guiBefore=@(Get-Process WinArchiveFSPro -ErrorAction SilentlyContinue|ForEach-Object Id)
+    $guiInvoked=$true
     Invoke-Checked $Harness @('invoke',$dll,$image,"$root\unrelated.txt","$root\folder.zip")
     $deadline=[DateTime]::UtcNow.AddSeconds(60)
     do{
@@ -91,7 +96,7 @@ try{
         $p.CloseMainWindow()|Out-Null
         if(!$p.WaitForExit(10000)){$p.Kill();$p.WaitForExit()}
     }
-    $guiBefore=@()
+    $guiInvoked=$false
     Invoke-Checked $cli @('mount-menu','disable')
     Assert-Package $false
     & (Join-Path $PSScriptRoot 'mount-menu.ps1') -AppDirectory $app -State Absent
@@ -111,7 +116,7 @@ try{
     Write-Host 'PASS signed Windows 11 package, actual COM Mount invocation, installation choices, repeated registration, upgrade and uninstall'
 }finally{
     if($drive -and $install){& (Join-Path $install 'app\archivefs.exe') eject $drive.Substring(0,2)}
-    if($guiBefore.Count){
+    if($guiInvoked){
         foreach($p in @(Get-Process WinArchiveFSPro -ErrorAction SilentlyContinue|Where-Object {$_.Id -notin $guiBefore})){
             $p.CloseMainWindow()|Out-Null
             if(!$p.WaitForExit(10000)){$p.Kill();$p.WaitForExit()}

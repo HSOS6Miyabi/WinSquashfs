@@ -130,7 +130,8 @@ bool mount_menu_installation(){
     return fs::equivalent(fs::path(*dir)/L"app",application_directory(),ec)&&!ec;
 }
 
-MountMenuState mount_menu_state(){
+namespace {
+MountMenuState classic_mount_menu_state(){
     RegistryKey root;
     if(!open_associations(root,KEY_READ))return MountMenuState::absent;
     auto expected=command_line();
@@ -146,11 +147,17 @@ MountMenuState mount_menu_state(){
         if(actual&&CompareStringOrdinal(actual->c_str(),-1,expected.c_str(),-1,TRUE)==CSTR_EQUAL)
             ++complete;
     }
-    if(!present)return package_family()?MountMenuState::incomplete:MountMenuState::absent;
-    if(complete!=std::size(mount_extensions))return MountMenuState::incomplete;
+    if(!present)return MountMenuState::absent;
+    return complete==std::size(mount_extensions)?MountMenuState::registered:MountMenuState::incomplete;
+}
+}
+MountMenuState mount_menu_state(){
+    const auto classic=classic_mount_menu_state();
+    if(classic==MountMenuState::absent)return package_family()?MountMenuState::incomplete:classic;
+    if(classic==MountMenuState::incomplete)return classic;
     if(package_available()&&!package_registered_for_user())return MountMenuState::incomplete;
     if(!package_available()&&package_family())return MountMenuState::incomplete;
-    return MountMenuState::registered;
+    return classic;
 }
 
 void set_mount_menu(bool enable,bool chinese){
@@ -182,12 +189,18 @@ void set_mount_menu(bool enable,bool chinese){
             "register Mount command");
         write_string(verb.value,nullptr,command);
     }
+    const auto expected=enable?MountMenuState::registered:MountMenuState::absent;
+    if(classic_mount_menu_state()!=expected)
+        throw std::runtime_error("Explorer Mount command registration is incomplete");
     if(enable&&package_available()){
-        update_explorer_package(L"enable");
+        try{
+            update_explorer_package(L"enable");
+            if(mount_menu_state()!=expected)throw std::runtime_error("Explorer package is not registered for the current user");
+        }catch(const std::exception& error){throw MountMenuPackageError(error.what());}
     }else if(package_family()||(!enable&&package_available())){
         update_explorer_package(L"disable");
     }
-    if(mount_menu_state()!=(enable?MountMenuState::registered:MountMenuState::absent))
+    if(mount_menu_state()!=expected)
         throw std::runtime_error("Explorer Mount command registration is incomplete");
 }
 
@@ -211,6 +224,7 @@ void request_mount_menu(bool enable,bool chinese){
     if(!process.value)throw std::runtime_error("Explorer integration helper did not start");
     if(WaitForSingleObject(process.value,INFINITE)!=WAIT_OBJECT_0)fail("wait for Explorer integration");
     DWORD result=0;if(!GetExitCodeProcess(process.value,&result))fail("Explorer integration exit code");
+    if(result==3)throw MountMenuPackageError("The classic Mount command is registered, but the Windows 11 Explorer package could not be registered");
     if(result)throw std::runtime_error("Could not update the Explorer Mount command");
     if(enable&&package_available()&&!package_registered_for_user())
         update_explorer_package(L"register-user");
