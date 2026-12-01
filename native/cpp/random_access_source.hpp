@@ -7,6 +7,7 @@
 #include <memory>
 #include <span>
 #include <string>
+#include <string_view>
 
 namespace archivefs {
 
@@ -29,6 +30,8 @@ public:
     virtual std::uint64_t size() const noexcept = 0;
     virtual std::string filename() const { return {}; }
     virtual const char* archive_password() const noexcept { return nullptr; }
+    virtual bool has_archive_volumes() const noexcept { return false; }
+    virtual std::shared_ptr<const RandomAccessSource> open_archive_volume(std::u16string_view) const { return {}; }
     // Concurrent calls must be safe. A request outside the source is an error.
     void read_exact(std::uint64_t offset, std::span<std::byte> buffer) const {
         auto session = begin_read();

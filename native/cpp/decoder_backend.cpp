@@ -2,10 +2,12 @@
 #include "decoder_backend.hpp"
 #include "stream_archive_backend.hpp"
 #include "udf_backend.hpp"
+#include "sevenzip_backend.hpp"
 #ifdef ARCHIVEFS_WITH_DWARFS
 #include "dwarfs_backend.hpp"
 #endif
 #include <cstring>
+#include <cctype>
 #include <limits>
 #include <mutex>
 #include <condition_variable>
@@ -380,6 +382,19 @@ std::shared_ptr<const ArchiveBackend> open_decoder_backend(
     if (!source) throw std::invalid_argument("missing archive source");
     auto format = detect_format(*source);
     if(format==ArchiveFormat::udf)return open_udf_backend(std::move(source));
+#ifdef _WIN32
+    if(source->has_archive_volumes()){
+        auto name=source->filename();
+        std::transform(name.begin(),name.end(),name.begin(),[](unsigned char c){return static_cast<char>(std::tolower(c));});
+        if(name.ends_with(".zip"))format=ArchiveFormat::zip;
+        else if(name.ends_with(".rar"))format=ArchiveFormat::rar;
+        if(format==ArchiveFormat::zip||format==ArchiveFormat::rar)return open_sevenzip_backend(std::move(source),format,cache_bytes);
+    }
+    if(source->archive_password()&&(format==ArchiveFormat::seven_zip||format==ArchiveFormat::rar))
+        return open_sevenzip_backend(std::move(source),format,cache_bytes);
+#else
+    if(source->has_archive_volumes())throw std::runtime_error("Spanned ZIP/RAR reading requires the Windows 7-Zip provider");
+#endif
     if (!filesystem_image_format(format)) return open_stream_archive_backend(std::move(source),format,cache_bytes);
 #ifdef ARCHIVEFS_WITH_DWARFS
     if(format==ArchiveFormat::dwarfs) return open_dwarfs_backend(std::move(source),cache_bytes);

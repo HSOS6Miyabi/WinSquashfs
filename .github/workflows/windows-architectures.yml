@@ -88,6 +88,9 @@ jobs:
           if($LASTEXITCODE){exit $LASTEXITCODE}
           ctest --test-dir build/architecture --output-on-failure --parallel $jobs
           if($LASTEXITCODE){exit $LASTEXITCODE}
+      - name: Test encrypted and spanned archives
+        shell: pwsh
+        run: ./native/cpp/scripts/test-sevenzip.ps1 -Architecture ${{ matrix.arch }} -Cli build/architecture/archivefs-read.exe
       - name: Cache WinUI NuGet packages
         if: inputs.compile_gui
         uses: actions/cache@v4

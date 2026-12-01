@@ -19,3 +19,5 @@ The source of WinArchiveFSPro, its native adapter and build scripts are availabl
 - libxml2: https://gitlab.gnome.org/GNOME/libxml2 (MIT), WebDAV and S3 XML responses.
 
 - libudfread (VideoLAN): LGPL-2.1-or-later. Embedded source and license: `native/cpp/vendor/libudfread`; the distribution includes `licenses/libudfread.txt`.
+
+The optional Windows 7-Zip provider loads a separately installed `7z.dll` using the format-handler interfaces. It is not redistributed with WinArchiveFSPro. See the upstream [7-Zip license](https://www.7-zip.org/license.txt).

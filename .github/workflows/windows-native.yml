@@ -245,6 +245,9 @@ jobs:
           ARCHIVEFS_TRACE: '1'
         shell: pwsh
         run: ./native/cpp/scripts/build.ps1 -Stage Tests
+      - name: Test encrypted and spanned archives
+        shell: pwsh
+        run: ./native/cpp/scripts/test-sevenzip.ps1 -Architecture x64 -Cli .deps/archivefs-test/archivefs-read.exe
 
   linux-sanitizers:
     runs-on: ubuntu-latest
@@ -265,7 +268,8 @@ jobs:
       - name: Configure sanitized core
         run: >
           cmake -S native/cpp -B build/sanitizers -G Ninja
-          -DCMAKE_BUILD_TYPE=RelWithDebInfo -DCMAKE_CXX_COMPILER=clang++ -DARCHIVEFS_BUILD_FUZZERS=ON
+          -DCMAKE_BUILD_TYPE=RelWithDebInfo -DCMAKE_C_COMPILER=clang -DCMAKE_CXX_COMPILER=clang++ -DARCHIVEFS_BUILD_FUZZERS=ON
+          "-DCMAKE_C_FLAGS=-fsanitize=address,undefined -fno-omit-frame-pointer"
           "-DCMAKE_CXX_FLAGS=-fsanitize=address,undefined -fno-omit-frame-pointer"
           "-DCMAKE_EXE_LINKER_FLAGS=-fsanitize=address,undefined"
           "-DCMAKE_SHARED_LINKER_FLAGS=-fsanitize=address,undefined"
