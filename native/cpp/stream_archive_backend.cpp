@@ -46,6 +46,8 @@ std::string error_text(struct archive* a) {
        folded.find("incorrect passphrase")!=folded.npos||
        folded.find("wrong password")!=folded.npos||
        folded.find("password required")!=folded.npos||
+       folded.find("password-protected")!=folded.npos||
+       (!source.archive_password()&&(folded=="encryption is not supported"||folded=="reading encrypted data is not currently supported"))||
        (folded.find("encrypt")!=folded.npos&&folded.find("header")!=folded.npos&&folded.find("not supported")!=folded.npos))
         throw ArchivePasswordError(source.archive_password()!=nullptr);
     throw std::runtime_error(std::move(message));
@@ -119,6 +121,7 @@ public:
                 throw UnknownArchiveFormat();
             decoder_error(handle(),*source_);
         }
+        if(archive_entry_is_metadata_encrypted(e)>0)throw ArchivePasswordError(source_->archive_password()!=nullptr);
         ++ordinal;offset=0;block_=nullptr;block_start_=block_end_=0;eof_=false;
         return e;
     }

@@ -1,6 +1,8 @@
 # SPDX-License-Identifier: GPL-3.0-only
 """Exercise the independent native provider with real encrypted and spanned archives."""
 import binascii
+import ctypes
+from ctypes import wintypes
 import io
 import pathlib
 import random
@@ -23,6 +25,30 @@ def cli(*args, secret=None, ok=True):
                             capture_output=True, timeout=120)
     assert (result.returncode == 0) == ok, (args, result.returncode, result.stdout, result.stderr)
     return result.stdout.decode('utf-8').strip()
+
+class Credential(ctypes.Structure):
+    _fields_ = [("Flags", wintypes.DWORD), ("Type", wintypes.DWORD),
+                ("TargetName", wintypes.LPWSTR), ("Comment", wintypes.LPWSTR),
+                ("LastWritten", wintypes.FILETIME), ("CredentialBlobSize", wintypes.DWORD),
+                ("CredentialBlob", ctypes.c_void_p), ("Persist", wintypes.DWORD),
+                ("AttributeCount", wintypes.DWORD), ("Attributes", ctypes.c_void_p),
+                ("TargetAlias", wintypes.LPWSTR), ("UserName", wintypes.LPWSTR)]
+
+def credential_persistence(image):
+    target = "WinArchiveFSPro:archive:" + str(image.resolve()).upper()
+    advapi = ctypes.WinDLL("advapi32", use_last_error=True)
+    credential = ctypes.POINTER(Credential)()
+    advapi.CredReadW.argtypes = [wintypes.LPCWSTR, wintypes.DWORD, wintypes.DWORD,
+                                ctypes.POINTER(ctypes.POINTER(Credential))]
+    advapi.CredReadW.restype = wintypes.BOOL
+    advapi.CredFree.argtypes = [ctypes.c_void_p]
+    if not advapi.CredReadW(target, 1, 0, ctypes.byref(credential)):
+        assert ctypes.get_last_error() == 1168
+        return None
+    try:
+        return credential.contents.Persist
+    finally:
+        advapi.CredFree(credential)
 
 def check_read(image, name, offset, data, secret=None):
     assert cli('read', image, name, offset, len(data), secret=secret) == data.hex().upper(), (image, name, offset)
@@ -52,13 +78,54 @@ with tempfile.TemporaryDirectory(prefix='archivefs-advanced-') as tmp:
         check_read(image,'data.bin',offset,data[offset:offset+count],password)
     assert '中文.txt' in cli('list',image,secret=password)
     cli('password-save',image,secret='wrong-password',ok=False)
-    cli('password-save',image,secret=password)
+    assert credential_persistence(image) is None
+    cli('password-session',image,secret=password)
+    assert credential_persistence(image) == 1
     try:
         check_read(image,'data.bin',313,data[313:440])
+        cli('password-save',image,secret=password)
+        assert credential_persistence(image) == 2
         assert '中文.txt' in cli('list',image)
     finally:
         cli('password-forget',image)
+    assert credential_persistence(image) is None
     cli('verify',image,ok=False)
+    data_only=root/'data-encrypted.7z'
+    create(root,'-t7z','-mhe=off','-ms=off','-p'+password,data_only,'data.bin','中文.txt')
+    cli('password-session',data_only,secret='wrong-password',ok=False)
+    cli('password-session',data_only,secret=password)
+    try:
+        check_read(data_only,'data.bin',313,data[313:440])
+    finally:
+        cli('password-forget',data_only)
+    plain=root/'plain.zip'
+    with zipfile.ZipFile(plain,'w') as z:
+        z.writestr('plain.txt',b'plain')
+    cli('password-save',plain,secret=password,ok=False)
+    aes=root/'aes.zip'
+    (root/'small.txt').write_text('password test',encoding='ascii')
+    create(root,'-tzip','-mem=AES256','-mx=0','-p'+password,aes,'data.bin','small.txt')
+    cli('password-session',aes,secret='incorrect',ok=False)
+    cli('password-session',aes,secret=password)
+    try:
+        check_read(aes,'small.txt',0,b'password test')
+        assert credential_persistence(aes)==1
+    finally:
+        cli('password-forget',aes)
+    # Password checking authenticates one encrypted member; integrity checking
+    # verifies all members.
+    with zipfile.ZipFile(aes) as z:
+        large=z.getinfo('data.bin')
+    raw=bytearray(aes.read_bytes())
+    name_len,extra_len=struct.unpack_from('<HH',raw,large.header_offset+26)
+    raw[large.header_offset+30+name_len+extra_len+32]^=0xff
+    aes.write_bytes(raw)
+    cli('password-session',aes,secret=password)
+    try:
+        check_read(aes,'small.txt',0,b'password test')
+        cli('verify',aes,ok=False)
+    finally:
+        cli('password-forget',aes)
     out=root/'unpacked'
     cli('unpack',image,out,secret=password)
     assert (out/'data.bin').read_bytes()==data

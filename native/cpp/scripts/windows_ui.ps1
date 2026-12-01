@@ -25,6 +25,18 @@ function Value($w,[string]$id){(Control $w $id $false).GetCurrentPattern([System
 function Navigate($w,[string]$id){$e=Control $w $id;$pat=$null;if($e.TryGetCurrentPattern([System.Windows.Automation.SelectionItemPattern]::Pattern,[ref]$pat)){$pat.Select()}else{$e.GetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern).Invoke()}}
 function Choose($w,[string]$id,[string]$name){$e=Control $w $id;$e.GetCurrentPattern([System.Windows.Automation.ExpandCollapsePattern]::Pattern).Expand();$cond=New-Object System.Windows.Automation.PropertyCondition([System.Windows.Automation.AutomationElement]::NameProperty,$name);$item=Wait-Until {$i=$e.FindFirst([System.Windows.Automation.TreeScope]::Descendants,$cond);if(!$i){$i=$w.FindFirst([System.Windows.Automation.TreeScope]::Descendants,$cond)};if($i){return $i}} "combo option $name";$item.GetCurrentPattern([System.Windows.Automation.SelectionItemPattern]::Pattern).Select();try{$e.GetCurrentPattern([System.Windows.Automation.ExpandCollapsePattern]::Pattern).Collapse()}catch{}}
 function Items($w,[string]$id){$list=Control $w $id;$cond=New-Object System.Windows.Automation.PropertyCondition([System.Windows.Automation.AutomationElement]::ControlTypeProperty,[System.Windows.Automation.ControlType]::ListItem);$list.FindAll([System.Windows.Automation.TreeScope]::Descendants,$cond)}
+function Set-ArchivePassword($w,[string]$secret){
+  $input=Control $w 'ArchivePassword'
+  $pattern=$null
+  if($input.TryGetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern,[ref]$pattern)){$pattern.SetValue($secret)}
+  else{$input.SetFocus();[System.Windows.Forms.SendKeys]::SendWait($secret)}
+}
+function Password-Button($w,[string]$name){
+  $condition=New-Object System.Windows.Automation.AndCondition(
+    (New-Object System.Windows.Automation.PropertyCondition([System.Windows.Automation.AutomationElement]::NameProperty,$name)),
+    (New-Object System.Windows.Automation.PropertyCondition([System.Windows.Automation.AutomationElement]::ControlTypeProperty,[System.Windows.Automation.ControlType]::Button)))
+  Wait-Until { $button=$w.FindFirst([System.Windows.Automation.TreeScope]::Descendants,$condition);if($button -and $button.Current.IsEnabled -and !$button.Current.IsOffscreen){return $button} } "password dialog button $name"
+}
 function Close-Gui {if($script:p -and !$script:p.HasExited){$script:p.CloseMainWindow()|Out-Null;if(!$script:p.WaitForExit(10000)){$script:p.Kill();throw 'GUI did not exit'}};$script:p=$null}
 try{
   New-Item -ItemType Directory -Force "$root\source",(Split-Path -Parent $settings)|Out-Null
@@ -32,6 +44,60 @@ try{
   [IO.File]::WriteAllText("$root\extra.txt",'second selected file')
   & $cli unc-stop;if($LASTEXITCODE){throw 'Cannot stop UNC agent'}
   [IO.File]::WriteAllText($settings,(@{Root=$root;Alias=$alias;IncludeDrives=$false;IdleSeconds=60;MaxIdleImages=8;StartAtLogin=$false;Language=$Language}|ConvertTo-Json -Compress))
+  $encrypted=Join-Path $root 'encrypted.zip'
+  $fixture=Join-Path $PSScriptRoot '..\tests\fixtures\test_read_format_zip_traditional_encryption_data.zip.uu'
+  & python -c 'import binascii,sys,pathlib; data=pathlib.Path(sys.argv[1]).read_bytes().splitlines(); pathlib.Path(sys.argv[2]).write_bytes(bytes().join(binascii.a2b_uu(line) for line in data[1:-1] if line))' $fixture $encrypted
+  if($LASTEXITCODE){throw 'Cannot create encrypted GUI test archive'}
+  $unlockLabel=if($Language -eq 'zh-CN'){'解锁'}else{'Unlock'}
+  $cancelLabel=if($Language -eq 'zh-CN'){'取消'}else{'Cancel'}
+  $p=Start-Process $gui -ArgumentList @('--open',('"'+$encrypted+'"')) -PassThru
+  $w=Window $p 'ArchivePassword'
+  $dialog=Control $w 'ArchivePasswordDialog'
+  $remember=(Control $w 'ArchiveRememberPassword').GetCurrentPattern([System.Windows.Automation.TogglePattern]::Pattern)
+  if($remember.Current.ToggleState -ne [System.Windows.Automation.ToggleState]::Off){throw 'Archive password must not persist by default'}
+  Save-WindowScreenshot $p 'password-required'
+  (Password-Button $dialog $cancelLabel).GetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern).Invoke()
+  $null=Wait-Until {!(Find-Id $w 'ArchivePassword')} 'password dialog cancelled'
+  & $cli verify $encrypted 2>$null
+  if(!$LASTEXITCODE){throw 'Cancelled dialog saved a password'}
+  Close-Gui
+  $p=Start-Process $gui -ArgumentList @('--open',('"'+$encrypted+'"')) -PassThru
+  $w=Window $p 'ArchivePassword'
+  $dialog=Control $w 'ArchivePasswordDialog'
+  Set-ArchivePassword $dialog 'incorrect'
+  (Password-Button $dialog $unlockLabel).GetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern).Invoke()
+  $null=Wait-Until {$errorText=Find-Id $w 'ArchivePasswordError';$errorText -and ($errorText.Current.Name -match 'Incorrect password|密码错误')} 'incorrect password retry'
+  Save-WindowScreenshot $p 'password-retry'
+  Set-ArchivePassword $dialog '12345678'
+  (Password-Button $dialog $unlockLabel).GetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern).Invoke()
+  $null=Wait-Until {foreach($item in (Items $w 'FileList')){if($item.Current.Name -like 'foo.txt*'){return $item}}} 'unlocked archive entries'
+  $null=Control $w 'MountImage'
+  Close-Gui
+  & $cli verify $encrypted
+  if($LASTEXITCODE){throw 'Session password was not shared with CLI'}
+  & $cli password-forget $encrypted
+  if($LASTEXITCODE){throw 'Cannot remove session password'}
+  & $cli unc-start
+  if($LASTEXITCODE){throw 'Cannot start UNC agent for password test'}
+  $unc='\\$sfs\'+$alias+'\encrypted.zip'
+  $existing=@(Get-Process WinArchiveFSPro -ErrorAction SilentlyContinue|ForEach-Object Id)
+  if([IO.Directory]::Exists($unc)){throw 'Locked UNC archive opened before password entry'}
+  $p=Wait-Until {Get-Process WinArchiveFSPro -ErrorAction SilentlyContinue|Where-Object {$_.Id -notin $existing}|Select-Object -First 1} 'automatic UNC password dialog'
+  $w=Window $p 'ArchivePassword'
+  $dialog=Control $w 'ArchivePasswordDialog'
+  Set-ArchivePassword $dialog '12345678'
+  (Password-Button $dialog $unlockLabel).GetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern).Invoke()
+  $null=Wait-Until {[IO.File]::Exists($unc+'\foo.txt')} 'unlocked UNC archive'
+  if(!([IO.File]::ReadAllBytes($unc+'\foo.txt').Length)){throw 'Unlocked UNC archive has no data'}
+  $null=Wait-Until {$p.HasExited} 'UNC password window closed'
+  $p=$null
+  $shell=New-Object -ComObject Shell.Application
+  foreach($window in @($shell.Windows())){try{if($window.Document.Folder.Self.Path.TrimEnd('\') -eq $unc){$window.Quit()}}catch{}}
+  & $cli password-forget $encrypted
+  if($LASTEXITCODE){throw 'Cannot forget UNC session password'}
+  & $cli unc-stop
+  if($LASTEXITCODE){throw 'Cannot stop UNC agent after password test'}
+  Write-Host 'PASS automatic password prompt, cancellation, incorrect password retry, session sharing and direct UNC unlock'
   $p=Start-Process $gui -ArgumentList @('--pack',('"'+"$root\source"+'"'),('"'+"$root\extra.txt"+'"')) -PassThru
   $w=Window $p 'SourceList'
   $null=Wait-Until {(Items $w 'SourceList').Count -eq 2} 'two selected sources'

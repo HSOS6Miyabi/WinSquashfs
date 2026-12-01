@@ -14,6 +14,7 @@ private:
     std::uint64_t preview_revision_=0;
     std::stop_source preview_stop_,device_stop_;
     std::stop_source stop_;
+    std::function<void()> cancel_password_dialog_;
     std::shared_ptr<archivefs::ArchiveTree> archive_;
     Node directory_;
     std::filesystem::path image_;

@@ -105,7 +105,7 @@ MainWindow::MainWindow(){
     nav_host_.Content(content);Grid::SetRow(nav_host_,1);root.Children().Append(nav_host_);
     auto footer=panel(true);progress_=ProgressRing();progress_.Width(20);progress_.Height(20);progress_.IsActive(false);progress_.Visibility(Visibility::Collapsed);footer.Children().Append(progress_);status_=identify(label(tr(L"Ready",L"就绪")),L"StatusText");cancel_=button(tr(L"Cancel",L"取消"),[this]{stop_.request_stop();});cancel_.IsEnabled(false);footer.Children().Append(cancel_);footer.Children().Append(status_);Grid::SetRow(footer,2);root.Children().Append(footer);
     mount_timer_=DispatcherQueue().CreateTimer();mount_timer_.Interval(std::chrono::seconds(1));mount_timer_.Tick([this](auto const&,auto const&){auto count=mounts_.size();std::erase_if(mounts_,[](auto& m){return !m->mounted();});if(count!=mounts_.size()&&!busy_){refresh_mounts();refresh_drive_choices();}if(!busy_)check_source();});mount_timer_.Start();
-    Closed([this](auto const&,auto const&){closing_=true;stop_.request_stop();preview_stop_.request_stop();device_stop_.request_stop();mount_timer_.Stop();mounts_.clear();});
+    Closed([this](auto const&,auto const&){closing_=true;stop_.request_stop();if(cancel_password_dialog_)cancel_password_dialog_();preview_stop_.request_stop();device_stop_.request_stop();mount_timer_.Stop();mounts_.clear();});
     navigate(0);
 }
 HWND MainWindow::hwnd(){HWND result=nullptr;check_hresult(get_strong().as<Microsoft::UI::Xaml::Window>().as<IWindowNative>()->get_WindowHandle(&result));return result;}
@@ -236,14 +236,15 @@ fire_and_forget MainWindow::unlock_archive_path(fs::path path,int mode,std::u16s
         auto remember=identify(check(tr(L"Remember password after signing out",L"注销后仍记住密码")),L"ArchiveRememberPassword");
         content.Children().Append(remember);
         content.Children().Append(label(tr(L"Otherwise, the password is kept for the current Windows sign-in session.",L"默认仅在当前 Windows 登录会话中保存密码。"),12));
-        auto message=identify(label(rejected?tr(L"Incorrect password or damaged encrypted data. Try again.",L"密码错误或加密数据已损坏，请重新输入。"):L""),L"ArchivePasswordError");
+        auto message=identify(label(rejected?tr(L"Incorrect password or damaged encrypted data. Try again.",L"密码错误或加密数据已损坏，请重新输入。"):hstring{}),L"ArchivePasswordError");
         content.Children().Append(message);
         ProgressRing progress;progress.Width(24);progress.Height(24);progress.IsActive(false);progress.Visibility(Visibility::Collapsed);
         identify(progress,L"ArchivePasswordProgress");content.Children().Append(progress);
         dialog.Content(content);
         auto state=std::make_shared<PasswordDialogState>();
+        cancel_password_dialog_=[state]{state->stop.request_stop();};
         auto weak=make_weak(dialog);
-        input.PasswordChanged([weak,state](auto const& sender,auto const&){
+        input.PasswordChanged([weak,state](Windows::Foundation::IInspectable const& sender,RoutedEventArgs const&){
             if(auto d=weak.get())d.IsPrimaryButtonEnabled(!state->checking&&!sender.as<PasswordBox>().Password().empty());
         });
         dialog.PrimaryButtonClick([path,input,remember,message,progress,state,chinese=chinese_](ContentDialog const& sender,ContentDialogButtonClickEventArgs const& args){
@@ -254,11 +255,11 @@ fire_and_forget MainWindow::unlock_archive_path(fs::path path,int mode,std::u16s
         });
         dialog.Opened([input](auto const&,auto const&){input.Focus(FocusState::Programmatic);});
         auto result=co_await dialog.ShowAsync();
-        input.Password(L"");busy_=false;
+        input.Password(L"");busy_=false;cancel_password_dialog_={};
         if(closing_)co_return;
         if(result==ContentDialogResult::Primary)open_image(std::move(path),mode,std::move(drive));
         else status_.Text(tr(L"Archive opening cancelled",L"已取消打开存档"));
-    }catch(...){busy_=false;if(!closing_)report(std::current_exception());}
+    }catch(...){busy_=false;cancel_password_dialog_={};if(!closing_)report(std::current_exception());}
 }
 void MainWindow::open_image(fs::path path,int mode,std::u16string drive){
     auto opener=make_archive_source_opener(application_directory());
