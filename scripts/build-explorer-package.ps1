@@ -34,41 +34,48 @@ try{
         Copy-Item -LiteralPath $path -Destination $stage
     }
     Add-Type -AssemblyName System.Drawing
-    # Decode the PNG frame directly, preserving its alpha channel on every host architecture.
     $ico=[IO.File]::ReadAllBytes((Join-Path $app 'Assets\app-icon.ico'))
-    if($ico.Length -lt 6 -or [BitConverter]::ToUInt16($ico,0) -ne 0 -or [BitConverter]::ToUInt16($ico,2) -ne 1){throw 'Invalid ICO header'}
-    $count=[BitConverter]::ToUInt16($ico,4)
-    if(6+16*$count -gt $ico.Length){throw 'Truncated ICO directory'}
+    if($ico.Length -lt 6 -or [BitConverter]::ToUInt16($ico,0) -ne 0 -or [BitConverter]::ToUInt16($ico,2) -ne 1){
+        throw 'Invalid application icon'
+    }
+    $frameCount=[BitConverter]::ToUInt16($ico,4)
+    $directoryEnd=6+16*$frameCount
+    if(!$frameCount -or $directoryEnd -gt $ico.Length){throw 'Invalid application icon directory'}
     $png=$null
-    for($i=0;$i -lt $count;$i++){
+    $best=0
+    for($i=0;$i -lt $frameCount;$i++){
         $entry=6+16*$i
-        if($ico[$entry] -ne 0 -or $ico[$entry+1] -ne 0){continue}
+        $width=if($ico[$entry]){[int]$ico[$entry]}else{256}
+        $height=if($ico[$entry+1]){[int]$ico[$entry+1]}else{256}
         $length=[long][BitConverter]::ToUInt32($ico,$entry+8)
         $offset=[long][BitConverter]::ToUInt32($ico,$entry+12)
-        if($length -lt 33 -or $offset -lt 6+16*$count -or $offset+$length -gt $ico.Length){throw 'Invalid ICO frame bounds'}
-        if([BitConverter]::ToString($ico,[int]$offset,8) -ne '89-50-4E-47-0D-0A-1A-0A'){continue}
-        $png=[byte[]]::new([int]$length)
-        [Array]::Copy($ico,[int]$offset,$png,0,[int]$length)
-        break
+        if($offset -lt $directoryEnd -or $length -lt 8 -or $offset+$length -gt $ico.Length){throw 'Invalid icon frame bounds'}
+        if($width -ne $height -or $width -le $best -or
+           [BitConverter]::ToString($ico,[int]$offset,8) -ne '89-50-4E-47-0D-0A-1A-0A'){continue}
+        $png=New-Object byte[] ([int]$length)
+        [Buffer]::BlockCopy($ico,[int]$offset,$png,0,[int]$length)
+        $best=$width
     }
-    if(!$png){throw '256px PNG frame is missing from the application icon'}
-    $stream=[IO.MemoryStream]::new($png,$false)
+    if(!$png -or $best -lt 150){throw 'Application icon requires a PNG frame of at least 150 pixels'}
+    $pngStream=[IO.MemoryStream]::new($png,$false)
     try{
-        $image=[Drawing.Image]::FromStream($stream,$true,$true)
+        $image=[Drawing.Image]::FromStream($pngStream,$true,$true)
         try{
-            if($image.Width -ne 256 -or $image.Height -ne 256){throw 'Invalid application icon dimensions'}
+            if($image.Width -ne $best -or $image.Height -ne $best){throw 'Icon PNG frame dimensions differ from its directory entry'}
             foreach($logo in @{StoreLogo=50;Square150x150Logo=150;Square44x44Logo=44}.GetEnumerator()){
-                $bitmap=[Drawing.Bitmap]::new($logo.Value,$logo.Value,[Drawing.Imaging.PixelFormat]::Format32bppArgb)
+                $size=[int]$logo.Value
+                $bitmap=[Drawing.Bitmap]::new($size,$size,[Drawing.Imaging.PixelFormat]::Format32bppArgb)
                 $graphics=[Drawing.Graphics]::FromImage($bitmap)
                 try{
                     $graphics.Clear([Drawing.Color]::Transparent)
                     $graphics.InterpolationMode=[Drawing.Drawing2D.InterpolationMode]::HighQualityBicubic
-                    $graphics.DrawImage($image,0,0,[int]$logo.Value,[int]$logo.Value)
+                    $graphics.DrawImage($image,0,0,$size,$size)
                     $bitmap.Save((Join-Path "$stage\Assets" ($logo.Key+'.png')),[Drawing.Imaging.ImageFormat]::Png)
                 }finally{$graphics.Dispose();$bitmap.Dispose()}
             }
         }finally{$image.Dispose()}
-    }finally{$stream.Dispose()}
+    }finally{$pngStream.Dispose()}
+    Write-Host "PASS MSIX logo generation from $best-pixel PNG icon frame"
     $nsi=Get-Content (Join-Path $root 'installer\WinArchiveFSPro.nsi') -Raw
     $extensions=@([regex]::Matches($nsi,'!insertmacro RegisterExtension "([^"]+)" [01]')|ForEach-Object {$_.Groups[1].Value})
     $header=Get-Content (Join-Path $root 'native\cpp\mount_formats.hpp') -Raw
