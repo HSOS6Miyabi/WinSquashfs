@@ -16,6 +16,7 @@ New-Item -ItemType Directory -Force "$dist/licenses" | Out-Null
 Copy-Item native/cpp/vendor/libudfread/COPYING "$dist/licenses/libudfread.txt" -Force
 Copy-Item artifacts/winfsp.msi "$dist/prerequisites/WinFsp.msi"
 Copy-Item build/production/winsqfs-shell.dll "$dist/winsqfs-shell-$version.dll"
+Copy-Item build/production/WinArchiveFSPro.ExplorerCommand.dll,build/production/WinArchiveFSPro.Explorer.exe,installer/modern-menu.ps1 $dist -Force
 $core=(Resolve-Path build/production/archivefs_core.lib).Path
 msbuild native/cpp/gui/WinArchiveFSPro.vcxproj /restore /m /p:Configuration=Release "/p:Platform=$platform" "/p:ArchiveFSCoreLib=$core" "/p:OutDir=$dist/" /p:WindowsAppSDKSelfContained=true
 if($LASTEXITCODE){exit $LASTEXITCODE}

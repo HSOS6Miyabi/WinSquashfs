@@ -161,7 +161,8 @@ jobs:
           & ./tests/mount-menu.ps1 -AppDirectory $app -State Absent
           $p=Start-Process $setup -ArgumentList @('/S','/LANG=1033','/MOUNTMENU=1') -Wait -PassThru
           if($p.ExitCode) { throw "Installer exit $($p.ExitCode)" }
-          & ./tests/mount-menu.ps1 -AppDirectory $app -State Registered -Exercise
+          powershell.exe -NoLogo -NoProfile -STA -ExecutionPolicy Bypass -File ./tests/mount-menu.ps1 -AppDirectory $app -State Registered -Exercise
+          if($LASTEXITCODE){throw "Mount menu GUI test failed: $LASTEXITCODE"}
           if (!(Test-Path "$app/WinArchiveFSPro.exe")) { throw 'Missing GUI' }
           if (!(Test-Path "$app/WinArchiveFSPro.Unc.exe")) { throw 'Missing UNC agent' }
           if (!(Test-Path "$app/archivefs.exe")) { throw 'Missing native CLI' }

@@ -73,13 +73,20 @@ try{
     if($Exercise){
         if($State -ne 'Registered'){throw 'Exercise requires an installed, registered application'}
         Add-Type -AssemblyName UIAutomationClient,UIAutomationTypes
-        $p=Start-Process $gui -PassThru
+        $p=Start-Process $gui -WorkingDirectory $AppDirectory -PassThru
         try{
             $root=[System.Windows.Automation.AutomationElement]::RootElement
             $condition=New-Object System.Windows.Automation.PropertyCondition([System.Windows.Automation.AutomationElement]::ProcessIdProperty,$p.Id)
             $w=Wait-Until {
-                $window=$root.FindFirst([System.Windows.Automation.TreeScope]::Children,$condition)
-                if($window -and (Find-Control $window 'NavTools')){return $window}
+                $p.Refresh()
+                if($p.HasExited){throw "Application exited with code $($p.ExitCode)"}
+                if($p.MainWindowHandle -ne [IntPtr]::Zero){
+                    $window=[System.Windows.Automation.AutomationElement]::FromHandle($p.MainWindowHandle)
+                    if($window -and (Find-Control $window 'MountImage')){return $window}
+                }
+                foreach($window in $root.FindAll([System.Windows.Automation.TreeScope]::Children,$condition)){
+                    if(Find-Control $window 'MountImage'){return $window}
+                }
             } 'application window'
             $nav=Find-Control $w 'NavTools'
             $selection=$null

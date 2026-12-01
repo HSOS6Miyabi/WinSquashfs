@@ -94,6 +94,8 @@ Invoke-Checked cmake (@('-S','native/cpp','-B',$build,'-DARCHIVEFS_WITH_DWARFS=O
 Invoke-Checked cmake @('--build',$build,'--parallel',"$jobs")
 Copy-Item "$build/archivefs_core.dll","$build/WinArchiveFSPro.Unc.exe" $dist -Force
 Copy-Item "$build/archivefs-read.exe" "$dist/archivefs.exe" -Force
+Copy-Item "$build/WinArchiveFSPro.ExplorerCommand.dll","$build/WinArchiveFSPro.Explorer.exe" $dist -Force
+Copy-Item installer/modern-menu.ps1 $dist -Force
 Copy-Item "artifacts/native/*" $dist -Recurse -Force
 Copy-Item "$prefix/bin/mkdwarfs.exe" "$dist/tools/mkdwarfs.exe" -Force
 if (Test-Path "$prefix/bin/dwarfsck.exe") { Copy-Item "$prefix/bin/dwarfsck.exe" "$dist/tools/dwarfsck.exe" -Force }
