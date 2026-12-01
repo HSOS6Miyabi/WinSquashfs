@@ -83,6 +83,48 @@ int main(int argc,char** argv){
 #ifdef ARCHIVEFS_WITH_WINFSP
         if(std::string_view(argv[3])=="winfsp"){mounted_test(p,n);return 0;}
 #endif
+        if(mode=="archives"||mode=="archives-winfsp"){
+            auto opener=make_archive_source_opener({},1u<<20,4u<<20);
+            auto pool=std::make_shared<ImagePool>([opener](const std::filesystem::path& path,SourcePolicy policy){return opener(open_file_source(path,policy));},ImagePool::Settings{},opener);
+            auto view=remote_archive_projection(n,pool);
+            check(!view->writable_volume(),"archive view is read-only");
+            check(remote_archive_unc_path(u"\\\\sfs$\\root\\DAV\\test\\outer.zip")==u"\\\\$sfs\\archives\\dav\\test\\outer.zip","remote archive path aliases");
+            check(remote_archive_unc_path(u"\\\\$sfs\\ftp\\test\\image.tar")==u"\\\\$sfs\\archives\\ftp\\test\\image.tar","FTP archive path");
+            check(!remote_archive_unc_path(u"\\\\sfs$\\adb\\test\\outer.zip"),"device archive path unchanged");
+            auto raw=n->open(u"\\dav\\test\\outer.zip");
+            check(raw&&!raw->info.directory&&n->writable(raw),"raw remote archive remains writable");
+            auto directory=view->open(u"\\dav\\test");
+            auto children=view->list(directory);
+            auto listed=std::find_if(children.begin(),children.end(),[](const auto& item){return item->name==u"outer.zip";});
+            check(listed!=children.end()&&(*listed)->info.directory,"remote archive directory listing");
+            auto outer=view->open(u"\\dav\\test\\outer.zip");check(outer&&outer->info.directory,"remote archive open");
+            auto member=view->open(u"\\dav\\test\\outer.zip\\inner.tar.gz\\中文.txt");
+            check(member&&!member->info.directory&&member->info.size==8192,"nested remote archive member");
+            std::array<std::byte,123> bytes{};
+            check(view->read(member,7011,bytes)==bytes.size(),"remote nested positioned read");
+            for(std::size_t i=0;i<bytes.size();++i)check(bytes[i]==static_cast<std::byte>((7011+i)%251),"remote nested data");
+            check(!std::filesystem::exists(argv[2])||std::filesystem::is_empty(argv[2]),"no remote archive staging files");
+#ifdef ARCHIVEFS_WITH_WINFSP
+            if(mode=="archives-winfsp"){
+                NativeMount archive_mount(view,u"",u"\\$sfs\\archives");
+                auto path=L"\\\\$sfs\\archives\\dav\\test\\outer.zip\\inner.tar.gz\\中文.txt";
+                HANDLE file=CreateFileW(path,GENERIC_READ,FILE_SHARE_READ,nullptr,OPEN_EXISTING,FILE_ATTRIBUTE_NORMAL,nullptr);
+                check(file!=INVALID_HANDLE_VALUE,"mounted remote archive member");
+                LARGE_INTEGER pos{};pos.QuadPart=7011;DWORD done=0;std::array<std::byte,123> actual{};
+                auto ok=SetFilePointerEx(file,pos,nullptr,FILE_BEGIN)&&ReadFile(file,actual.data(),static_cast<DWORD>(actual.size()),&done,nullptr);
+                CloseHandle(file);
+                check(ok&&done==actual.size()&&actual==bytes,"mounted nested random read");
+                file=CreateFileW(path,GENERIC_WRITE,FILE_SHARE_READ,nullptr,OPEN_EXISTING,FILE_ATTRIBUTE_NORMAL,nullptr);
+                if(file!=INVALID_HANDLE_VALUE){CloseHandle(file);throw std::runtime_error("Remote archive view accepted writes");}
+            }
+#endif
+            // An update through the writable protocol view retires the cached generation.
+            std::array<std::byte,1> bad{std::byte{0}};
+            n->write(raw,0,bad,false,false);n->flush(raw);
+            bool stale=false;try{view->read(member,0,bytes);}catch(const std::exception&){stale=true;}
+            check(stale,"remote archive generation retired after raw write");
+            std::cout<<"PASS remote archive projection, nested random read and generation invalidation\n";return 0;
+        }
         if(mode=="recover"||mode=="conflict"||mode=="lost-response"){
             auto file=p->open(u"\\test\\a.txt");check(static_cast<bool>(file),"recover source");
             std::string x="AB";p->write(file,3,std::as_bytes(std::span(x)),false,false);

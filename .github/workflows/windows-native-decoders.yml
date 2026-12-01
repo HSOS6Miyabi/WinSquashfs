@@ -82,6 +82,11 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
+      - name: Restore verified WinFsp installer
+        uses: actions/cache@v4
+        with:
+          path: artifacts/winfsp.msi
+          key: archivefs-winfsp-msi-v1-${{ hashFiles('Directory.Build.props') }}
       - name: Install WinFsp
         shell: pwsh
         run: ./scripts/install-winfsp.ps1 -Architecture ${{ matrix.arch }}

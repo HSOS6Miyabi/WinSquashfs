@@ -7,6 +7,9 @@ from xml.sax.saxutils import escape
 import tempfile
 import subprocess
 import hashlib
+import io
+import tarfile
+import zipfile
 import sys
 
 
@@ -190,12 +193,40 @@ if len(sys.argv) == 4 and sys.argv[1] == "--serve":
     server.serve_forever()
     sys.exit(0)
 
-recovery("recover", b"012AB56789")
-recovery("conflict", b"XXXXXXXXXX")
-recovery("lost-response", b"012AB56789")
-exercise(True, "auto", 2, 2)
-exercise(False, "auto", 0, 4)
-exercise(True, "writeback", 0, 4)
-print("PASS HTTP PATCH selected only for advertised capability; cache policy and whole-file fallback")
+def exercise_archives(mode):
+    inner = io.BytesIO()
+    with tarfile.open(fileobj=inner, mode="w:gz") as tar:
+        content = bytes(i % 251 for i in range(8192))
+        info = tarfile.TarInfo("中文.txt")
+        info.size = len(content)
+        tar.addfile(info, io.BytesIO(content))
+    outer = io.BytesIO()
+    with zipfile.ZipFile(outer, "w", compression=zipfile.ZIP_DEFLATED) as archive:
+        archive.writestr("inner.tar.gz", inner.getvalue())
+    server = Server(True)
+    server.files["/dav/outer.zip"] = outer.getvalue()
+    worker = Thread(target=server.serve_forever, daemon=True)
+    worker.start()
+    try:
+        with tempfile.TemporaryDirectory() as directory:
+            subprocess.run([sys.argv[1], f"http://127.0.0.1:{server.server_port}", directory, mode], check=True, timeout=40)
+        assert server.files["/dav/outer.zip"][0] == 0
+        assert server.patches == 1 and server.puts == 0
+    finally:
+        server.shutdown()
+        server.server_close()
+        worker.join()
+
+
 if len(sys.argv)>2 and sys.argv[2]=="--winfsp":
     exercise(True, "winfsp", 2, 2)
+    exercise_archives("archives-winfsp")
+else:
+    recovery("recover", b"012AB56789")
+    recovery("conflict", b"XXXXXXXXXX")
+    recovery("lost-response", b"012AB56789")
+    exercise(True, "auto", 2, 2)
+    exercise(False, "auto", 0, 4)
+    exercise(True, "writeback", 0, 4)
+    exercise_archives("archives")
+    print("PASS HTTP PATCH selected only for advertised capability; cache policy and whole-file fallback")

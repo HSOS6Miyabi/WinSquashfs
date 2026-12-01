@@ -55,7 +55,7 @@ void cancelled(std::stop_token s){if(s.stop_requested())throw std::runtime_error
 void validate(const Settings& s){
     auto valid_alias=[](std::u16string_view alias){return !alias.empty()&&alias.size()<=64&&alias.find_first_of(u"\\/:*?\"<>| ")==std::u16string_view::npos&&alias!=u"."&&alias!=u".."&&alias.back()!=u'.'&&
         !std::any_of(alias.begin(),alias.end(),[](char16_t c){return c<32;});};
-    std::set<std::u16string,WindowsNameLess> aliases{u"UNC",u"mtp",u"adb",u"adb.r",u"dav",u"s3",u"ftp",u"ftps",u"sftp",u"scp",u"root"};
+    std::set<std::u16string,WindowsNameLess> aliases{u"UNC",u"mtp",u"adb",u"adb.r",u"dav",u"s3",u"ftp",u"ftps",u"sftp",u"scp",u"root",u"archives"};
     if(!s.adb_port||s.adb_port>65535)throw std::invalid_argument("invalid ADB Server port");
     if(s.root.empty()||!s.root.is_absolute()||!valid_alias(s.alias)||!aliases.insert(s.alias).second||
        s.idle_seconds>86400||s.max_idle_images>1024||s.cache_mib>4096||s.cache_mib>(std::numeric_limits<std::size_t>::max()>>20)||s.total_cache_mib>4096||s.total_cache_mib>(std::numeric_limits<std::size_t>::max()>>20)||s.extra_shares.size()>64)throw std::invalid_argument("invalid UNC settings");
@@ -96,7 +96,10 @@ std::u16string Settings::unc_path(const fs::path& source)const{auto p=fs::absolu
         auto value=p.u16string();auto end=value.find(u'\\',2);
         if(end!=value.npos){
             auto host=std::u16string_view(value).substr(2,end-2);
-            if(reserved_archive_host(host))return value;
+            if(reserved_archive_host(host)){
+                if(auto archive=remote_archive_unc_path(value))return *archive;
+                return value;
+            }
         }
     }for(auto& s:shares())if(s.server==u"sfs$"&&s.network==remote)if(auto path=image_unc_path(s,p))return *path;throw std::invalid_argument("image is outside the configured UNC shares");}
 std::vector<std::u16string> enabled_device_shares(const Settings& settings){
@@ -364,15 +367,25 @@ int run_agent(){
     }
     std::vector<RemoteConnection> remote_connections;
     try{remote_connections=load_remote_connections();}catch(const std::exception& e){notifications->error(u"Remote connections",to_utf16(e.what()));}
+    std::vector<std::pair<std::u16string,std::shared_ptr<Projection>>> archive_routes;
     for(auto protocol:{RemoteProtocol::dav,RemoteProtocol::s3,RemoteProtocol::ftp,RemoteProtocol::ftps,RemoteProtocol::sftp,RemoteProtocol::scp}){
         auto kind=to_utf16(std::string(remote_protocol_name(protocol)));
         auto projection=remote_projection(protocol,remote_connections,settings_directory()/L"remote-cache",
             [notifications,kind](std::string_view error){notifications->error(kind+u" remote filesystem",to_utf16(error));});
         device_routes.insert_or_assign(kind,projection);
+        archive_routes.emplace_back(kind,projection);
         for(auto server:{u"sfs$",u"$sfs",u"sfs.localhost"}){
             reserved.push_back({kind,{},false,server});
             device_mounts.push_back(std::make_unique<NativeMount>(projection,u"",std::u16string(u"\\")+server+u"\\"+kind));
         }
+    }
+    auto archive_namespace=namespace_projection();
+    archive_namespace->replace_routes(std::move(archive_routes));
+    auto archives=remote_archive_projection(archive_namespace,pool);
+    device_routes.insert_or_assign(u"archives",archives);
+    for(auto server:{u"sfs$",u"$sfs",u"sfs.localhost"}){
+        reserved.push_back({u"archives",{},false,server});
+        device_mounts.push_back(std::make_unique<NativeMount>(archives,u"",std::u16string(u"\\")+server+u"\\archives"));
     }
     if(!update_mounts(shares,true))throw std::runtime_error("Cannot update namespace root");
     for(auto server:{u"sfs$",u"$sfs",u"sfs.localhost"}){

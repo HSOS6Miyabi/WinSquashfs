@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 #include "remote_projection.hpp"
 #include "remote_recovery.hpp"
+#include "decoder_backend.hpp"
 #include <algorithm>
 #include <array>
 #include <chrono>
@@ -566,9 +567,134 @@ private:
         auto node=open(parent);if(!node)fail(RemoteError::missing,"Remote parent not found");return {node,name};
     }
 };
+class RemoteArchiveSource final:public RandomAccessSource,public std::enable_shared_from_this<RemoteArchiveSource>{
+    class Session final:public ReadSession{
+    public:
+        explicit Session(std::shared_ptr<const RemoteArchiveSource> source):source_(std::move(source)){source_->validate();}
+        void read_exact(std::uint64_t offset,std::span<std::byte> bytes)const override{source_->read(offset,bytes);}
+        void finish()override{source_->validate();}
+    private:
+        std::shared_ptr<const RemoteArchiveSource> source_;
+    };
+public:
+    RemoteArchiveSource(std::shared_ptr<Projection> raw,ProjectedNodePtr node):raw_(std::move(raw)),node_(std::move(node)){
+        auto m=owner(node_);std::lock_guard lock(m->mutex);auto& s=*node_->remote;m->refresh(s);
+        if(s.meta.directory||s.damaged||s.deleted)fail(RemoteError::conflict,"Remote source is not a readable file");
+        epoch_=s.epoch;size_=s.meta.size;index_=s.index;name_=s.meta.name;
+    }
+    std::u16string key()const{return u"remote:"+node_->path+u":"+to_utf16(std::to_string(index_))+u":"+to_utf16(std::to_string(epoch_));}
+    std::uint64_t size()const noexcept override{return size_;}
+    std::string filename()const override{return name_;}
+    std::unique_ptr<ReadSession> begin_read()const override{return std::make_unique<Session>(shared_from_this());}
+    bool source_changed()const noexcept override{
+        try{
+            auto m=node_->remote->owner.lock();
+            if(!m)return true;
+            std::unique_lock lock(m->mutex,std::try_to_lock);
+            if(!lock.owns_lock())return false;
+            auto& s=*node_->remote;
+            return stale(s)||(!s.dirty&&Clock::now()-s.checked>=std::chrono::seconds(m->config.metadata_seconds));
+        }catch(...){return true;}
+    }
+    void validate()const override{
+        auto m=owner(node_);std::lock_guard lock(m->mutex);check(*m);
+    }
+private:
+    std::shared_ptr<Projection> raw_;ProjectedNodePtr node_;
+    std::uint64_t epoch_=0,size_=0,index_=0;std::string name_;
+    bool stale(const RemoteFileState& s)const noexcept{return s.epoch!=epoch_||s.meta.size!=size_||s.meta.directory||s.deleted||s.damaged;}
+    void check(RemoteMount& m)const{
+        auto& s=*node_->remote;
+        if(stale(s))fail(RemoteError::conflict,"Remote archive source changed");
+        m.refresh(s);
+        if(stale(s))fail(RemoteError::conflict,"Remote archive source changed");
+    }
+    void read(std::uint64_t offset,std::span<std::byte> bytes)const{
+        if(offset>size_||bytes.size()>size_-offset)throw std::out_of_range("Remote archive source read outside file");
+        auto m=owner(node_);std::lock_guard lock(m->mutex);check(*m);
+        if(raw_->read(node_,offset,bytes)!=bytes.size())fail(RemoteError::protocol,"Short remote archive source read");
+        check(*m);
+    }
+};
+class RemoteArchiveView final:public Projection{
+public:
+    RemoteArchiveView(std::shared_ptr<Projection> raw,std::shared_ptr<ImagePool> pool):raw_(std::move(raw)),pool_(std::move(pool)){
+        if(!raw_||!pool_)throw std::invalid_argument("Missing remote archive view");
+    }
+    ProjectedNodePtr open(std::u16string_view path)const override{
+        auto components=parts(path);
+        if(components.empty())return raw_->open(u"\\");
+        std::u16string current=u"\\";
+        for(std::size_t i=0;i<components.size();++i){
+            current=append(current,components[i]);
+            auto n=raw_->open(current);
+            if(!n)return {};
+            if(n->info.directory){if(i+1==components.size())return n;continue;}
+            if(!n->remote)return i+1==components.size()?n:ProjectedNodePtr{};
+            if(is_image_extension(n->name)||i+1<components.size()){
+                auto source=std::make_shared<RemoteArchiveSource>(raw_,n);
+                std::shared_ptr<ImagePool::Lease> lease;
+                try{lease=pool_->acquire_source(source->key(),source,u"archives"+n->path);}
+                catch(const UnknownArchiveFormat&){return i+1==components.size()?n:ProjectedNodePtr{};}
+                std::u16string remainder;
+                for(auto j=i+1;j<components.size();++j)remainder=append(remainder,components[j]);
+                return project_archive(pool_,std::move(lease),{},n->path,remainder);
+            }
+            return n;
+        }
+        return {};
+    }
+    std::vector<ProjectedNodePtr> list(const ProjectedNodePtr& directory)const override{
+        if(!directory||!directory->info.directory)throw std::invalid_argument("Not a remote archive directory");
+        if(directory->archive)return list_projected_archive(directory);
+        auto result=raw_->list(directory);
+        for(auto& n:result)if(n->remote&&!n->info.directory&&is_image_extension(n->name)){
+            auto view=std::make_shared<ProjectedNode>(*n);view->info.directory=true;view->info.size=0;n=std::move(view);
+        }
+        return result;
+    }
+    void validate(const ProjectedNodePtr& n)const override{
+        if(!n)throw std::invalid_argument("Missing remote archive node");
+        if(n->archive)Projection::validate(n);else raw_->validate(n);
+    }
+    ProjectionInfo query_info(const ProjectedNodePtr& n)const override{
+        if(!n)throw std::invalid_argument("Missing remote archive node");
+        if(n->archive){Projection::validate(n);return n->info;}
+        return raw_->query_info(n);
+    }
+    std::size_t read(const ProjectedNodePtr& n,std::uint64_t offset,std::span<std::byte> bytes)const override{
+        if(!n)throw std::invalid_argument("Missing remote archive node");
+        return n->archive?Projection::read(n,offset,bytes):raw_->read(n,offset,bytes);
+    }
+    std::uint64_t capacity()const override{return raw_->capacity();}
+private:
+    std::shared_ptr<Projection> raw_;std::shared_ptr<ImagePool> pool_;
+};
 }
 std::shared_ptr<Projection> remote_projection(RemoteProtocol protocol,std::vector<RemoteConnection> connections,
     const fs::path& cache_directory,std::function<void(std::string_view)> error,RemoteTransportFactory factory){
     return std::make_shared<RemoteProjection>(protocol,std::move(connections),cache_directory,std::move(error),std::move(factory));
+}
+std::shared_ptr<Projection> remote_archive_projection(std::shared_ptr<Projection> remote,std::shared_ptr<ImagePool> pool){
+    return std::make_shared<RemoteArchiveView>(std::move(remote),std::move(pool));
+}
+std::optional<std::u16string> remote_archive_unc_path(std::u16string_view source){
+    if(source.starts_with(u"\\\\?\\UNC\\"))source.remove_prefix(8);
+    else if(source.starts_with(u"\\\\"))source.remove_prefix(2);
+    else return {};
+    auto end=source.find(u'\\');
+    if(end==source.npos)return {};
+    auto host=source.substr(0,end);
+    if(!equal(host,u"$sfs")&&!equal(host,u"sfs$")&&!equal(host,u"sfs.localhost"))return {};
+    auto components=parts(source.substr(end+1));
+    auto i=std::size_t{0};
+    if(!components.empty()&&equal(components[0],u"root"))++i;
+    if(components.size()<i+3)return {};
+    std::u16string protocol;
+    for(auto name:{u"dav",u"s3",u"ftp",u"ftps",u"sftp",u"scp"})if(equal(components[i],name)){protocol=name;break;}
+    if(protocol.empty())return {};
+    auto result=u"\\\\$sfs\\archives\\"+protocol;
+    for(++i;i<components.size();++i)result=append(result,components[i]);
+    return result;
 }
 }
