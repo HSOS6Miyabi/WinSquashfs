@@ -80,7 +80,7 @@ struct Variant{PROPVARIANT value{};~Variant(){PropVariantClear(&value);}Variant(
 std::u16string str(const Variant& p){
     if(p.value.vt==VT_EMPTY)return {};
     if(p.value.vt!=VT_BSTR)throw std::runtime_error("invalid archive text property");
-    const auto* w=p.value.bstrVal;
+    const auto w=p.value.bstrVal;
     return w?std::u16string(reinterpret_cast<const char16_t*>(w),SysStringLen(w)):std::u16string{};
 }
 U64 number(const Variant& p){
