@@ -60,6 +60,38 @@ try {
     $remoteProjected='\\sfs.localhost.localhost\'+$shareName+'\远程镜像.sqfs'
     $opened+=Open-AssociatedImage $remote $remoteProjected
 
+
+    # Invoke the actual registered Shell verb using the source path with spaces.
+    $beforeMount=@([IO.DriveInfo]::GetDrives()|ForEach-Object Name)
+    $beforeGui=@(Get-Process WinArchiveFSPro -ErrorAction SilentlyContinue|ForEach-Object Id)
+    $drive=$null
+    try {
+        $shell.ShellExecute($image,'','','WinArchiveFSPro.Mount',1)
+        for($i=0;$i -lt 160 -and !$drive;$i++){
+            foreach($candidate in [IO.DriveInfo]::GetDrives()){
+                if($candidate.Name -notin $beforeMount -and [IO.File]::Exists($candidate.Name+'payload.txt')){
+                    $drive=$candidate.Name
+                    break
+                }
+            }
+            if(!$drive){Start-Sleep -Milliseconds 250}
+        }
+        if(!$drive){throw 'Mount Shell verb did not mount a volume'}
+        if([IO.File]::ReadAllText($drive+'payload.txt') -ne 'association test'){
+            throw 'Mount Shell verb returned incorrect file data'
+        }
+        & $cli eject $drive.Substring(0,2)
+        if($LASTEXITCODE){throw 'Could not eject the volume opened by the Mount verb'}
+        for($i=0;$i -lt 40 -and [IO.Directory]::Exists($drive);$i++){Start-Sleep -Milliseconds 250}
+        if([IO.Directory]::Exists($drive)){throw 'Mounted volume was not removed'}
+        Write-Host 'PASS Mount Shell verb mounts and reads a real image'
+    }finally{
+        foreach($process in @(Get-Process WinArchiveFSPro -ErrorAction SilentlyContinue|Where-Object {$_.Id -notin $beforeGui})){
+            $process.CloseMainWindow()|Out-Null
+            if(!$process.WaitForExit(10000)){$process.Kill();$process.WaitForExit()}
+        }
+    }
+
     $existing=@(Get-Process WinArchiveFSPro -ErrorAction SilentlyContinue|ForEach-Object Id)
     $shell.ShellExecute($image,'','','edit',1)
     $rootElement=[System.Windows.Automation.AutomationElement]::RootElement

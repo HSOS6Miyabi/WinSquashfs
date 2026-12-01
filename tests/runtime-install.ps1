@@ -101,6 +101,7 @@ try {
     $app=Join-Path $env:ProgramFiles 'WinArchiveFSPro\app'
     . (Join-Path $PSScriptRoot 'icons.ps1')
     Assert-InstalledIcons -AppDirectory $app -Setup $Setup
+    & (Join-Path $PSScriptRoot 'mount-menu.ps1') -AppDirectory $app -State Registered
     & (Join-Path $PSScriptRoot 'installer-appearance.ps1') -Setup $Setup -Uninstaller (Join-Path (Split-Path -Parent $app) 'Uninstall.exe')
     $installedCli=Join-Path $app 'archivefs.exe'
     & $installedCli doctor

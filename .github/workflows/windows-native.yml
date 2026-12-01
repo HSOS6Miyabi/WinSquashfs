@@ -152,9 +152,16 @@ jobs:
         shell: pwsh
         run: |
           $setup=Resolve-Path artifacts/WinArchiveFSPro-Setup-x64.exe
-          $p=Start-Process $setup -ArgumentList @('/S','/LANG=1033') -Wait -PassThru
+          $p=Start-Process $setup -ArgumentList @('/S','/LANG=1033','/MOUNTMENU=0') -Wait -PassThru
           if($p.ExitCode) { throw "Installer exit $($p.ExitCode)" }
           $app=Join-Path $env:ProgramFiles 'WinArchiveFSPro/app'
+          & ./tests/mount-menu.ps1 -AppDirectory $app -State Absent
+          $p=Start-Process $setup -ArgumentList @('/S','/LANG=1033') -Wait -PassThru
+          if($p.ExitCode) { throw "Upgrade exit $($p.ExitCode)" }
+          & ./tests/mount-menu.ps1 -AppDirectory $app -State Absent
+          $p=Start-Process $setup -ArgumentList @('/S','/LANG=1033','/MOUNTMENU=1') -Wait -PassThru
+          if($p.ExitCode) { throw "Installer exit $($p.ExitCode)" }
+          & ./tests/mount-menu.ps1 -AppDirectory $app -State Registered -Exercise
           if (!(Test-Path "$app/WinArchiveFSPro.exe")) { throw 'Missing GUI' }
           if (!(Test-Path "$app/WinArchiveFSPro.Unc.exe")) { throw 'Missing UNC agent' }
           if (!(Test-Path "$app/archivefs.exe")) { throw 'Missing native CLI' }
@@ -175,6 +182,7 @@ jobs:
           } finally { if (!$gui.HasExited) { $gui.CloseMainWindow() | Out-Null; if (!$gui.WaitForExit(5000)) { $gui.Kill() } } }
           $p=Start-Process (Join-Path $env:ProgramFiles 'WinArchiveFSPro/Uninstall.exe') -ArgumentList '/S' -Wait -PassThru
           if ($p.ExitCode) { throw "Uninstaller exit $($p.ExitCode)" }
+          & ./tests/mount-menu.ps1 -State Removed
       - uses: actions/upload-artifact@v4
         if: always()
         with:

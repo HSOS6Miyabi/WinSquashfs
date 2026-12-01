@@ -170,6 +170,7 @@ Function .onInit
       StrCpy $MountMenuChoice 0
     ${EndIf}
   ${EndIf}
+  ${GetParameters} $R0
   ClearErrors
   ${GetOptions} $R0 "/MOUNTMENU=" $R1
   ${IfNot} ${Errors}
