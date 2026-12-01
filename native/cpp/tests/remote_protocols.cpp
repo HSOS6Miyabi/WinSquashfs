@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
 #include "remote_projection.hpp"
+#include "archive_file_source.hpp"
 #include "remote_control.hpp"
 #include "remote_recovery.hpp"
 #include "remote_unc_path.hpp"
@@ -83,6 +84,47 @@ int main(int argc,char** argv){
         auto n=namespace_projection();n->replace_routes({{u"dav",p}});
 #ifdef ARCHIVEFS_WITH_WINFSP
         if(std::string_view(argv[3])=="winfsp"){mounted_test(p,n);return 0;}
+#endif
+#ifdef _WIN32
+        if(mode=="archives-credentials"){
+            auto opener=make_archive_source_opener({},1u<<20,4u<<20);
+            auto pool=std::make_shared<ImagePool>([opener](const std::filesystem::path& path,SourcePolicy policy){return opener(open_archive_file_source(path,policy));},ImagePool::Settings{},opener);
+            auto view=remote_archive_projection(n,pool);
+            auto name=u"\\dav\\test\\encrypted.zip\\foo.txt";
+            auto credential=std::filesystem::path(u"\\\\sfs$\\root\\dav\\test\\encrypted.zip");
+            auto alias=std::filesystem::path(u"\\\\$sfs\\archives\\dav\\test\\encrypted.zip");
+            forget_archive_password(credential);
+            struct Cleanup{std::filesystem::path path;~Cleanup(){try{forget_archive_password(path);}catch(...){}}} cleanup{credential};
+            std::array<std::byte,32> bytes{};
+            bool locked=false;
+            try{auto node=view->open(name);check(static_cast<bool>(node),"encrypted ZIP member metadata");view->read(node,0,bytes);}catch(const std::exception&){locked=true;}
+            check(locked,"remote encrypted data is locked");
+            save_archive_password(credential,ArchivePassword("12345678"));
+            auto node=view->open(name);check(static_cast<bool>(node),"remote ZIP unlock");
+            check(view->read(node,0,bytes)==bytes.size(),"remote decrypted random read");
+            auto expected=bytes;
+            forget_archive_password(alias);
+            auto fresh=view->open(name);
+            bool relocked=false;
+            try{view->read(fresh,0,bytes);}catch(const std::exception&){relocked=true;}
+            check(relocked,"forgotten remote password invalidates cached archive");
+            bool retired=false;
+            try{view->validate(node);view->read(node,0,bytes);}catch(const std::exception&){retired=true;}
+            check(retired,"retired credential generation cannot read cached bytes");
+            save_archive_password(alias,ArchivePassword("12345678"));
+            auto reopened=view->open(name);
+            check(view->read(reopened,0,bytes)==bytes.size()&&bytes==expected,"password aliases share a credential");
+#ifdef ARCHIVEFS_WITH_WINFSP
+            NativeMount mount(view,u"",u"\\$sfs\\archives");
+            HANDLE handle=CreateFileW(L"\\\\$sfs\\archives\\dav\\test\\encrypted.zip\\foo.txt",GENERIC_READ,FILE_SHARE_READ,nullptr,OPEN_EXISTING,FILE_ATTRIBUTE_NORMAL,nullptr);
+            check(handle!=INVALID_HANDLE_VALUE,"mounted encrypted archive");
+            DWORD got=0;std::array<std::byte,32> actual{};
+            bool ok=ReadFile(handle,actual.data(),static_cast<DWORD>(actual.size()),&got,nullptr)!=0;
+            CloseHandle(handle);
+            check(ok&&got==actual.size()&&actual==expected,"mounted remote decryption");
+#endif
+            std::cout<<"PASS remote archive credentials and cache invalidation\n";return 0;
+        }
 #endif
         if(mode=="archives"||mode=="archives-winfsp"){
             auto opener=make_archive_source_opener({},1u<<20,4u<<20);

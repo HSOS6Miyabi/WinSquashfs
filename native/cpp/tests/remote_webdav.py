@@ -7,6 +7,7 @@ from xml.sax.saxutils import escape
 import tempfile
 import subprocess
 import hashlib
+import binascii
 import io
 import tarfile
 import zipfile
@@ -218,9 +219,29 @@ def exercise_archives(mode):
         worker.join()
 
 
+def exercise_credentials():
+    from pathlib import Path
+    lines=(Path(__file__).with_name("fixtures")/"test_read_format_zip_traditional_encryption_data.zip.uu").read_bytes().splitlines()
+    encrypted=b"".join(binascii.a2b_uu(line) for line in lines[1:-1] if line)
+    server=Server(True)
+    server.files["/dav/encrypted.zip"]=encrypted
+    worker=Thread(target=server.serve_forever,daemon=True)
+    worker.start()
+    try:
+        with tempfile.TemporaryDirectory() as directory:
+            subprocess.run([sys.argv[1],f"http://127.0.0.1:{server.server_port}",directory,"archives-credentials"],check=True,timeout=40)
+        assert server.files["/dav/encrypted.zip"]==encrypted
+        assert server.puts==server.patches==0
+    finally:
+        server.shutdown()
+        server.server_close()
+        worker.join()
+
+
 if len(sys.argv)>2 and sys.argv[2]=="--winfsp":
     exercise(True, "winfsp", 2, 2)
     exercise_archives("archives-winfsp")
+    exercise_credentials()
 else:
     recovery("recover", b"012AB56789")
     recovery("conflict", b"XXXXXXXXXX")

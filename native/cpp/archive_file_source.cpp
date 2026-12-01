@@ -76,7 +76,7 @@ struct SpannedSet {
         return tail.size()==4&&tail[0]==u'.'&&tail[1]>=u'r'&&tail[1]<=u'z'&&digits(std::u16string_view(tail).substr(2));
     }
 };
-std::optional<SpannedSet> spanned_set(const fs::path& path){
+std::optional<SpannedSet> spanned_set(const fs::path& path,bool probe=true){
     auto name=path.filename().u16string(),folded=name;std::transform(folded.begin(),folded.end(),folded.begin(),lower);
     auto dot=folded.rfind(u'.');if(dot==folded.npos||!dot)return {};
     auto ext=std::u16string_view(folded).substr(dot);
@@ -90,7 +90,7 @@ std::optional<SpannedSet> spanned_set(const fs::path& path){
     if(ext==u".zip")return SpannedSet{SpannedSet::Kind::zip,name.substr(0,dot)};
     if(ext.size()>=4&&ext.size()<=7&&ext.starts_with(u".z")&&digits(ext.substr(2))){
         auto base=name.substr(0,dot);
-        if(fs::exists(path.parent_path()/fs::path(base+u".zip")))return SpannedSet{SpannedSet::Kind::zip,base};
+        if(!probe||fs::exists(path.parent_path()/fs::path(base+u".zip")))return SpannedSet{SpannedSet::Kind::zip,base};
     }
     if(ext.size()==4&&ext[1]>=u'r'&&ext[1]<=u'z'&&digits(ext.substr(2)))
         return SpannedSet{SpannedSet::Kind::rar,name.substr(0,dot)};
@@ -204,9 +204,30 @@ private:
 };
 #ifdef _WIN32
 std::wstring credential_target(const fs::path& path){
-    auto full=fs::absolute(first_archive_part(path)).lexically_normal().wstring();
+    auto primary=path;
+    if(auto part=numbered(path.filename().u16string()))primary=path.parent_path()/fs::path(part_name(*part,1));
+    else if(auto set=spanned_set(path,false))primary=path.parent_path()/fs::path(set->first());
+    auto full=fs::absolute(primary).lexically_normal().wstring();
     if(full.starts_with(L"\\\\?\\UNC\\"))full=L"\\\\"+full.substr(8);
     else if(full.starts_with(L"\\\\?\\"))full.erase(0,4);
+    // Normalize aliases of the remote namespace lexically without opening
+    // files through the WinFsp provider from inside a filesystem callback.
+    if(full.starts_with(L"\\\\")){
+        auto end=full.find(L'\\',2);
+        if(end!=full.npos){
+            auto host=std::u16string_view(reinterpret_cast<const char16_t*>(full.data()+2),end-2);
+            if(same_name(host,u"$sfs")||same_name(host,u"sfs$")||same_name(host,u"sfs.localhost")){
+                auto rest=full.substr(end+1);
+                auto slash=rest.find(L'\\');
+                auto first=std::u16string_view(reinterpret_cast<const char16_t*>(rest.data()),std::min(slash,rest.size()));
+                if(slash!=rest.npos&&(same_name(first,u"root")||same_name(first,u"archives")))rest.erase(0,slash+1);
+                auto protocol_end=rest.find(L'\\');
+                auto protocol=std::u16string_view(reinterpret_cast<const char16_t*>(rest.data()),std::min(protocol_end,rest.size()));
+                for(auto name:{u"dav",u"s3",u"ftp",u"ftps",u"sftp",u"scp"})
+                    if(same_name(protocol,name)){full=L"\\\\$sfs\\"+rest;break;}
+            }
+        }
+    }
     if(full.empty()||full.size()>32700)throw std::invalid_argument("Invalid archive credential path");
     const auto length=static_cast<int>(full.size());
     auto n=LCMapStringEx(LOCALE_NAME_INVARIANT,LCMAP_UPPERCASE,full.data(),length,nullptr,0,nullptr,nullptr,0);
@@ -313,14 +334,17 @@ std::shared_ptr<RandomAccessSource> open_archive_file_source(const fs::path& pat
     std::shared_ptr<RandomAccessSource> source=part?std::static_pointer_cast<RandomAccessSource>(std::make_shared<SplitSource>(path,*part,policy)):open_volume_source(first_archive_part(path),policy);
     if(password)return with_archive_password(std::move(source),std::move(password));
 #ifdef _WIN32
-    auto target=credential_target(path);
-    auto saved=load_password(target);
-    return std::make_shared<PasswordSource>(std::move(source),std::move(saved),std::move(target));
+    return with_saved_archive_password(path,std::move(source));
 #else
     return source;
 #endif
 }
 #ifdef _WIN32
+std::shared_ptr<RandomAccessSource> with_saved_archive_password(const fs::path& path,std::shared_ptr<RandomAccessSource> source){
+    auto target=credential_target(path);
+    auto saved=load_password(target);
+    return std::make_shared<PasswordSource>(std::move(source),std::move(saved),std::move(target));
+}
 void save_archive_password(const fs::path& path,const ArchivePassword& password){
     auto target=credential_target(path);
     CREDENTIALW credential{};credential.Type=CRED_TYPE_GENERIC;credential.TargetName=target.data();

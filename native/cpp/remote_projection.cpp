@@ -2,6 +2,7 @@
 #include "remote_projection.hpp"
 #include "remote_recovery.hpp"
 #include "decoder_backend.hpp"
+#include "archive_file_source.hpp"
 #include <algorithm>
 #include <array>
 #include <chrono>
@@ -634,7 +635,11 @@ public:
             if(is_image_extension(n->name)||i+1<components.size()){
                 auto source=std::make_shared<RemoteArchiveSource>(raw_,n);
                 std::shared_ptr<ImagePool::Lease> lease;
-                try{lease=pool_->acquire_source(source->key(),source,u"archives"+n->path);}
+                std::shared_ptr<RandomAccessSource> input=source;
+#ifdef _WIN32
+                input=with_saved_archive_password(fs::path(u"\\\\$sfs"+n->path),std::move(input));
+#endif
+                try{lease=pool_->acquire_source(source->key(),input,u"archives"+n->path);}
                 catch(const UnknownArchiveFormat&){return i+1==components.size()?n:ProjectedNodePtr{};}
                 std::u16string remainder;
                 for(auto j=i+1;j<components.size();++j)remainder=append(remainder,components[j]);
