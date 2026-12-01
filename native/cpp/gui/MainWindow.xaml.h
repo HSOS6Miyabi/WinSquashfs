@@ -38,14 +38,16 @@ private:
     Microsoft::UI::Xaml::Controls::TextBox address_{nullptr},filter_{nullptr},preview_{nullptr};
     hstring tr(std::wstring_view en,std::wstring_view zh)const{return hstring(chinese_?zh:en);}
     HWND hwnd();
-    fire_and_forget run(Task task,hstring message);
+    fire_and_forget run(Task task,hstring message,std::function<void(std::exception_ptr)> on_error={});
     void report(std::exception_ptr error);
     void navigate(int page);
     void browser();void creator();void mount_page();void unc_page();void about_page();void device_page();void remote_page();
     fire_and_forget refresh_devices(archivefs::Settings settings,Microsoft::UI::Xaml::Controls::ListView list,
         std::shared_ptr<std::vector<std::u16string>> paths,Microsoft::UI::Xaml::Controls::TextBlock state,Microsoft::UI::Xaml::Controls::Button refresh);
-    void open_image(std::filesystem::path path,int mode=0);
-    fire_and_forget unlock_archive();
+    void open_image(std::filesystem::path path,int mode=0,std::u16string drive={});
+    fire_and_forget unlock_archive_path(std::filesystem::path path,int mode,std::u16string drive,bool rejected);
+    void unlock_archive();
+    void open_error(std::filesystem::path path,int mode,std::u16string drive,std::exception_ptr error);
     void refresh_entries();
     void search_subtree();fire_and_forget preview_selected();void extract(bool all);void mount_image();
     void mount_path(std::filesystem::path path,std::u16string drive);

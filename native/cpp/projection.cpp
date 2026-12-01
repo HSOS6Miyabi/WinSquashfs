@@ -57,8 +57,8 @@ std::vector<fs::path> extract_batch(const std::vector<fs::path>& sources,const f
 }
 struct ImagePool::Entry {std::u16string key;std::shared_future<std::shared_ptr<ArchiveTree>> future;std::size_t active=0;Clock::time_point idle=Clock::time_point::max();};
 struct ImagePool::State {
-    State(ArchiveOpener fn,Settings cfg,ArchiveSourceOpener source,OpenProgressSink progress):opener(std::move(fn)),source_opener(std::move(source)),settings(cfg),progress_sink(std::move(progress)){}
-    ArchiveOpener opener;ArchiveSourceOpener source_opener;Settings settings;OpenProgressSink progress_sink;mutable std::mutex mutex;std::condition_variable_any wake;std::uint64_t revision=0;std::map<std::u16string,std::shared_ptr<Entry>,WindowsNameLess> images;
+    State(ArchiveOpener fn,Settings cfg,ArchiveSourceOpener source,OpenProgressSink progress,ArchivePasswordRequest request):opener(std::move(fn)),source_opener(std::move(source)),settings(cfg),progress_sink(std::move(progress)),password_request(std::move(request)){}
+    ArchiveOpener opener;ArchiveSourceOpener source_opener;Settings settings;OpenProgressSink progress_sink;ArchivePasswordRequest password_request;mutable std::mutex mutex;std::condition_variable_any wake;std::uint64_t revision=0;std::map<std::u16string,std::shared_ptr<Entry>,WindowsNameLess> images;
     void changed(){++revision;wake.notify_all();}
     Clock::time_point deadline() const {
         auto next=Clock::time_point::max();
@@ -99,7 +99,7 @@ struct ImagePool::State {
     }
 };
 ImagePool::Lease::~Lease(){state_->release(entry_);}
-ImagePool::ImagePool(ArchiveOpener opener,Settings settings,ArchiveSourceOpener source_opener,OpenProgressSink progress):state_(std::make_shared<State>(std::move(opener),settings,std::move(source_opener),std::move(progress))){
+ImagePool::ImagePool(ArchiveOpener opener,Settings settings,ArchiveSourceOpener source_opener,OpenProgressSink progress,ArchivePasswordRequest password_request):state_(std::make_shared<State>(std::move(opener),settings,std::move(source_opener),std::move(progress),std::move(password_request))){
     if(!state_->opener||settings.idle_time.count()<0||settings.idle_time>std::chrono::hours(24)||settings.idle_images>1024)throw std::invalid_argument("invalid image cache configuration");
     worker_=std::jthread([state=state_](std::stop_token stop){
         std::unique_lock lock(state->mutex);
@@ -139,16 +139,16 @@ std::shared_ptr<ImagePool::Lease> ImagePool::acquire(const fs::path& path){
             return state_->source_opener(std::make_shared<ProgressSource>(std::move(source),std::move(progress)));
         }
         return state_->opener(absolute,SourcePolicy::transient_handle);
-    });
+    },absolute);
 }
-std::shared_ptr<ImagePool::Lease> ImagePool::acquire_source(std::u16string key,std::shared_ptr<const RandomAccessSource> source,std::u16string display){
+std::shared_ptr<ImagePool::Lease> ImagePool::acquire_source(std::u16string key,std::shared_ptr<const RandomAccessSource> source,std::u16string display,fs::path credential_path){
     if(!state_->source_opener||!source)throw std::invalid_argument("nested source opening is unavailable");
     return acquire_key(u"@"+key,std::move(display),[&](std::shared_ptr<OpenProgress> progress){
         if(progress)return state_->source_opener(std::make_shared<ProgressSource>(source,std::move(progress)));
         return state_->source_opener(source);
-    });
+    },credential_path);
 }
-std::shared_ptr<ImagePool::Lease> ImagePool::acquire_key(std::u16string key,std::u16string display,const std::function<std::shared_ptr<ArchiveTree>(std::shared_ptr<OpenProgress>)>& open){
+std::shared_ptr<ImagePool::Lease> ImagePool::acquire_key(std::u16string key,std::u16string display,const std::function<std::shared_ptr<ArchiveTree>(std::shared_ptr<OpenProgress>)>& open,const fs::path& credential_path){
     for(int attempt=0;attempt<2;++attempt){std::shared_ptr<Entry> entry;std::shared_ptr<std::promise<std::shared_ptr<ArchiveTree>>> promise;
         {std::lock_guard lock(state_->mutex);auto it=state_->images.find(key);if(it!=state_->images.end())entry=it->second;else{promise=std::make_shared<std::promise<std::shared_ptr<ArchiveTree>>>();entry=std::make_shared<Entry>();entry->key=key;entry->future=promise->get_future().share();state_->images.emplace(key,entry);state_->changed();}++entry->active;}
         try{
@@ -159,6 +159,11 @@ std::shared_ptr<ImagePool::Lease> ImagePool::acquire_key(std::u16string key,std:
                 }catch(...){}
                 struct Finish{std::shared_ptr<OpenProgress> value;~Finish(){if(value)value->done.store(true,std::memory_order_release);}} finish{progress};
                 try{auto opened=open(progress);if(!opened)throw std::runtime_error("archive opener returned no image");opened->validate_path();promise->set_value(std::move(opened));}
+                catch(const ArchivePasswordError&){
+                    auto error=std::current_exception();
+                    promise->set_exception(error);
+                    if(state_->password_request&&!credential_path.empty())try{state_->password_request(credential_path);}catch(...){}
+                }
                 catch(...){promise->set_exception(std::current_exception());}
             }
             auto tree=entry->future.get();if(!tree)throw std::runtime_error("archive opener returned no image");tree->validate_path();return std::shared_ptr<Lease>(new Lease(state_,entry,std::move(tree)));

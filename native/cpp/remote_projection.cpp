@@ -665,7 +665,7 @@ public:
 #ifdef _WIN32
                 input=with_saved_archive_password(fs::path(u"\\\\$sfs"+n->path),std::move(input));
 #endif
-                try{lease=pool_->acquire_source(std::move(key),input,u"archives"+n->path);}
+                try{lease=pool_->acquire_source(std::move(key),input,u"archives"+n->path,fs::path(u"\\\\$sfs"+n->path));}
                 catch(const UnknownArchiveFormat&){return i+1==components.size()?n:ProjectedNodePtr{};}
                 std::u16string remainder;
                 for(auto j=i+1;j<components.size();++j)remainder=append(remainder,components[j]);

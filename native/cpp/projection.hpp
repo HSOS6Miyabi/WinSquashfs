@@ -11,6 +11,7 @@
 #include <thread>
 #include <vector>
 namespace archivefs {
+using ArchivePasswordRequest=std::function<void(const std::filesystem::path&)>;
 using ArchiveSourceOpener=std::function<std::shared_ptr<ArchiveTree>(std::shared_ptr<const RandomAccessSource>)>;
 ArchiveSourceOpener make_archive_source_opener(std::filesystem::path decoders,std::size_t cache_bytes=64u<<20,
                                   std::size_t total_cache_bytes=std::numeric_limits<std::size_t>::max());
@@ -33,16 +34,16 @@ public:
         std::shared_ptr<State> state_;std::shared_ptr<Entry> entry_;std::shared_ptr<ArchiveTree> tree_;
     };
     struct Settings {std::chrono::milliseconds idle_time{60000};std::size_t idle_images=8;};
-    ImagePool(ArchiveOpener opener,Settings settings,ArchiveSourceOpener source_opener={},OpenProgressSink progress={});
+    ImagePool(ArchiveOpener opener,Settings settings,ArchiveSourceOpener source_opener={},OpenProgressSink progress={},ArchivePasswordRequest password_request={});
     ~ImagePool();
     ImagePool(const ImagePool&)=delete;
     ImagePool& operator=(const ImagePool&)=delete;
     std::shared_ptr<Lease> acquire(const std::filesystem::path& path);
-    std::shared_ptr<Lease> acquire_source(std::u16string key,std::shared_ptr<const RandomAccessSource> source,std::u16string display={});
+    std::shared_ptr<Lease> acquire_source(std::u16string key,std::shared_ptr<const RandomAccessSource> source,std::u16string display={},std::filesystem::path credential_path={});
     std::size_t size()const;
     void sweep();
 private:
-    std::shared_ptr<Lease> acquire_key(std::u16string key,std::u16string display,const std::function<std::shared_ptr<ArchiveTree>(std::shared_ptr<OpenProgress>)>& open);
+    std::shared_ptr<Lease> acquire_key(std::u16string key,std::u16string display,const std::function<std::shared_ptr<ArchiveTree>(std::shared_ptr<OpenProgress>)>& open,const std::filesystem::path& credential_path={});
     std::shared_ptr<State> state_;
     std::jthread worker_;
 };

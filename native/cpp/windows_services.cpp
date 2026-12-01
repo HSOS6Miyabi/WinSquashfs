@@ -296,6 +296,32 @@ private:
     }
 };
 }
+namespace {
+class ArchivePasswordPrompts {
+    struct Entry{Handle process;std::chrono::steady_clock::time_point started;};
+    std::map<std::u16string,Entry,WindowsNameLess> entries_;
+    std::mutex mutex_;
+public:
+    void request(const fs::path& path){
+        auto canonical=fs::absolute(path).lexically_normal();
+        auto key=canonical.u16string();
+        std::lock_guard lock(mutex_);
+        const auto now=std::chrono::steady_clock::now();
+        std::erase_if(entries_,[&](const auto& entry){
+            return now-entry.second.started>std::chrono::seconds(10)&&
+                WaitForSingleObject(entry.second.process.value,0)!=WAIT_TIMEOUT;
+        });
+        if(entries_.contains(key)||entries_.size()>=4)return;
+        auto exe=application_directory()/L"WinArchiveFSPro.exe";
+        if(canonical.wstring().find(L'"')!=std::wstring::npos)return;
+        auto command=L"\""+exe.wstring()+L"\" --unc \""+canonical.wstring()+L"\"";
+        STARTUPINFOW si{};si.cb=sizeof(si);PROCESS_INFORMATION pi{};
+        if(!CreateProcessW(exe.c_str(),command.data(),nullptr,nullptr,FALSE,0,nullptr,exe.parent_path().c_str(),&si,&pi))return;
+        Handle thread(pi.hThread);
+        entries_.emplace(std::move(key),Entry{Handle(pi.hProcess),now});
+    }
+};
+}
 int run_agent(){
     winfsp_runtime_info();
     UserSecurity security;
@@ -315,9 +341,14 @@ int run_agent(){
     auto notifications=std::make_shared<DesktopNotifications>(application_directory(),chinese);
     OpenProgressSink progress;
     if(settings.show_open_progress)progress=[notifications](std::shared_ptr<OpenProgress> p){notifications->opening(std::move(p));};
-    auto open_source=make_archive_source_opener(application_directory(),static_cast<std::size_t>(settings.cache_mib)<<20,static_cast<std::size_t>(settings.total_cache_mib)<<20);
+    auto decoder=make_archive_source_opener(application_directory(),static_cast<std::size_t>(settings.cache_mib)<<20,static_cast<std::size_t>(settings.total_cache_mib)<<20);
+    ArchiveSourceOpener open_source=[decoder](std::shared_ptr<const RandomAccessSource> source){
+        auto tree=decoder(std::move(source));tree->check_password();return tree;
+    };
+    auto prompts=std::make_shared<ArchivePasswordPrompts>();
     auto pool=std::make_shared<ImagePool>([open_source](const fs::path& path,SourcePolicy policy){return open_source(open_archive_file_source(path,policy));},
-        ImagePool::Settings{std::chrono::seconds(settings.idle_seconds),settings.max_idle_images},open_source,std::move(progress));
+        ImagePool::Settings{std::chrono::seconds(settings.idle_seconds),settings.max_idle_images},open_source,std::move(progress),
+        [prompts](const fs::path& path){prompts->request(path);});
     auto shares=settings.shares();
     auto namespace_root=namespace_projection();
     std::map<std::u16string,std::shared_ptr<Projection>,WindowsNameLess> local_routes,device_routes;
@@ -455,7 +486,7 @@ std::u16string register_unc_alias(const fs::path& source,std::stop_token stop){
 void open_unc(const fs::path& source,std::stop_token stop){auto path=register_unc_alias(source,stop);start_agent(stop);cancelled(stop);auto attributes=GetFileAttributesW(wide(path).c_str());if(attributes==INVALID_FILE_ATTRIBUTES)fail("open UNC image");if(!(attributes&FILE_ATTRIBUTE_DIRECTORY))throw std::runtime_error("UNC path is not an image directory");open_in_explorer(path);}
 struct MountedVolume::Impl {
     std::unique_ptr<NativeMount> mount;fs::path source_path;std::u16string point;Handle stop,done;std::jthread worker;std::mutex mutex;
-    Impl(const fs::path& source,const fs::path& decoders,std::u16string drive):source_path(fs::absolute(source)){winfsp_runtime_info();mount=std::make_unique<NativeMount>(mount_projection(make_archive_opener(decoders)(source,SourcePolicy::protected_handle)),std::move(drive));point=mount->mount_point();UserSecurity security;stop.value=CreateEventW(&security.attributes,TRUE,FALSE,eject_name(point,L"Stop").c_str());done.value=CreateEventW(&security.attributes,TRUE,FALSE,eject_name(point,L"Done").c_str());if(!stop||!done)fail("create eject events");ResetEvent(stop.value);ResetEvent(done.value);worker=std::jthread([this]{WaitForSingleObject(stop.value,INFINITE);std::lock_guard lock(mutex);mount->unmount();SetEvent(done.value);});}
+    Impl(const fs::path& source,const fs::path& decoders,std::u16string drive):source_path(fs::absolute(source)){winfsp_runtime_info();auto tree=make_archive_opener(decoders)(source,SourcePolicy::protected_handle);tree->check_password();mount=std::make_unique<NativeMount>(mount_projection(std::move(tree)),std::move(drive));point=mount->mount_point();UserSecurity security;stop.value=CreateEventW(&security.attributes,TRUE,FALSE,eject_name(point,L"Stop").c_str());done.value=CreateEventW(&security.attributes,TRUE,FALSE,eject_name(point,L"Done").c_str());if(!stop||!done)fail("create eject events");ResetEvent(stop.value);ResetEvent(done.value);worker=std::jthread([this]{WaitForSingleObject(stop.value,INFINITE);std::lock_guard lock(mutex);mount->unmount();SetEvent(done.value);});}
     ~Impl(){SetEvent(stop.value);if(worker.joinable())worker.join();}
 };
 MountedVolume::MountedVolume(const fs::path& path,const fs::path& decoders,std::u16string drive):impl_(std::make_unique<Impl>(path,decoders,std::move(drive))){}
