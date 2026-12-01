@@ -18,7 +18,31 @@ $p=$null
 function Find-Id($parent,[string]$id){$condition=New-Object System.Windows.Automation.PropertyCondition([System.Windows.Automation.AutomationElement]::AutomationIdProperty,$id);$parent.FindFirst([System.Windows.Automation.TreeScope]::Descendants,$condition)}
 function Wait-Until([scriptblock]$condition,[string]$description,[int]$seconds=40){$until=[DateTime]::UtcNow.AddSeconds($seconds);do{try{$result=&$condition;if($result){return $result}}catch{};Start-Sleep -Milliseconds 200}while([DateTime]::UtcNow -lt $until);throw "Timeout: $description"}
 function Control($window,[string]$id,[bool]$enabled=$true){Wait-Until { $c=Find-Id $window $id; if($c -and (!$enabled -or $c.Current.IsEnabled)){return $c} } "control $id"}
-function Window($process,[string]$id){$desktop=[System.Windows.Automation.AutomationElement]::RootElement;$cond=New-Object System.Windows.Automation.PropertyCondition([System.Windows.Automation.AutomationElement]::ProcessIdProperty,$process.Id);Wait-Until { $w=$desktop.FindFirst([System.Windows.Automation.TreeScope]::Children,$cond);if($w -and (Find-Id $w $id)){return $w}} "window $id"}
+function Window($process,[string]$id){
+  $desktop=[System.Windows.Automation.AutomationElement]::RootElement
+  $cond=New-Object System.Windows.Automation.PropertyCondition([System.Windows.Automation.AutomationElement]::ProcessIdProperty,$process.Id)
+  try {
+    Wait-Until {
+      foreach($w in $desktop.FindAll([System.Windows.Automation.TreeScope]::Children,$cond)){
+        if(Find-Id $w $id){return $w}
+      }
+      $process.Refresh()
+      if($process.MainWindowHandle -ne [IntPtr]::Zero){
+        $w=[System.Windows.Automation.AutomationElement]::FromHandle($process.MainWindowHandle)
+        if($w -and (Find-Id $w $id)){return $w}
+      }
+    } "window $id"
+  } catch {
+    $process.Refresh()
+    if($process.HasExited){throw "Process exited while opening $id (exit $($process.ExitCode))"}
+    foreach($w in $desktop.FindAll([System.Windows.Automation.TreeScope]::Children,$cond)){
+      $status=Find-Id $w 'StatusText'
+      if($status){Write-Host "Window status: $($status.Current.Name)"}
+    }
+    Save-WindowScreenshot $process "window-timeout-$id"
+    throw
+  }
+}
 function Invoke-Control($w,[string]$id){(Control $w $id).GetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern).Invoke()}
 function Set-Value($w,[string]$id,[string]$value){(Control $w $id).GetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern).SetValue($value)}
 function Value($w,[string]$id){(Control $w $id $false).GetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern).Current.Value}
@@ -28,8 +52,12 @@ function Items($w,[string]$id){$list=Control $w $id;$cond=New-Object System.Wind
 function Set-ArchivePassword($w,[string]$secret){
   $input=Control $w 'ArchivePassword'
   $pattern=$null
-  if($input.TryGetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern,[ref]$pattern)){$pattern.SetValue($secret)}
-  else{$input.SetFocus();[System.Windows.Forms.SendKeys]::SendWait($secret)}
+  if($input.TryGetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern,[ref]$pattern)){
+    try{$pattern.SetValue($secret);return}catch{}
+  }
+  $input.SetFocus()
+  [System.Windows.Forms.SendKeys]::SendWait('^a')
+  [System.Windows.Forms.SendKeys]::SendWait($secret)
 }
 function Password-Button($w,[string]$name){
   $condition=New-Object System.Windows.Automation.AndCondition(
@@ -48,22 +76,25 @@ try{
   $fixture=Join-Path $PSScriptRoot '..\tests\fixtures\test_read_format_zip_traditional_encryption_data.zip.uu'
   & python -c 'import binascii,sys,pathlib; data=pathlib.Path(sys.argv[1]).read_bytes().splitlines(); pathlib.Path(sys.argv[2]).write_bytes(bytes().join(binascii.a2b_uu(line) for line in data[1:-1] if line))' $fixture $encrypted
   if($LASTEXITCODE){throw 'Cannot create encrypted GUI test archive'}
+  Write-Host 'Checking encrypted ZIP fixture'
+  $verify=Start-Process $cli -ArgumentList @('verify',('"'+$encrypted+'"')) -Wait -PassThru -NoNewWindow
+  if($verify.ExitCode -eq 0){throw 'Encrypted fixture opened without a password'}
   $unlockLabel=if($Language -eq 'zh-CN'){'解锁'}else{'Unlock'}
   $cancelLabel=if($Language -eq 'zh-CN'){'取消'}else{'Cancel'}
   $p=Start-Process $gui -ArgumentList @('--open',('"'+$encrypted+'"')) -PassThru
   $w=Window $p 'ArchivePassword'
-  $dialog=Control $w 'ArchivePasswordDialog'
+  $dialog=$w
   $remember=(Control $w 'ArchiveRememberPassword').GetCurrentPattern([System.Windows.Automation.TogglePattern]::Pattern)
   if($remember.Current.ToggleState -ne [System.Windows.Automation.ToggleState]::Off){throw 'Archive password must not persist by default'}
   Save-WindowScreenshot $p 'password-required'
   (Password-Button $dialog $cancelLabel).GetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern).Invoke()
   $null=Wait-Until {!(Find-Id $w 'ArchivePassword')} 'password dialog cancelled'
-  & $cli verify $encrypted 2>$null
-  if(!$LASTEXITCODE){throw 'Cancelled dialog saved a password'}
+  $verify=Start-Process $cli -ArgumentList @('verify',('"'+$encrypted+'"')) -Wait -PassThru -NoNewWindow
+  if($verify.ExitCode -eq 0){throw 'Cancelled dialog saved a password'}
   Close-Gui
   $p=Start-Process $gui -ArgumentList @('--open',('"'+$encrypted+'"')) -PassThru
   $w=Window $p 'ArchivePassword'
-  $dialog=Control $w 'ArchivePasswordDialog'
+  $dialog=$w
   Set-ArchivePassword $dialog 'incorrect'
   (Password-Button $dialog $unlockLabel).GetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern).Invoke()
   $null=Wait-Until {$errorText=Find-Id $w 'ArchivePasswordError';$errorText -and ($errorText.Current.Name -match 'Incorrect password|密码错误')} 'incorrect password retry'
@@ -84,7 +115,7 @@ try{
   if([IO.Directory]::Exists($unc)){throw 'Locked UNC archive opened before password entry'}
   $p=Wait-Until {Get-Process WinArchiveFSPro -ErrorAction SilentlyContinue|Where-Object {$_.Id -notin $existing}|Select-Object -First 1} 'automatic UNC password dialog'
   $w=Window $p 'ArchivePassword'
-  $dialog=Control $w 'ArchivePasswordDialog'
+  $dialog=$w
   Set-ArchivePassword $dialog '12345678'
   (Password-Button $dialog $unlockLabel).GetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern).Invoke()
   $null=Wait-Until {[IO.File]::Exists($unc+'\foo.txt')} 'unlocked UNC archive'

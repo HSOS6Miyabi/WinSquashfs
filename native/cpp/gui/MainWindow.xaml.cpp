@@ -227,7 +227,7 @@ fire_and_forget MainWindow::unlock_archive_path(fs::path path,int mode,std::u16s
     if(busy_||closing_)co_return;
     busy_=true;
     try{
-        ContentDialog dialog;dialog.XamlRoot(body_.XamlRoot());identify(dialog,L"ArchivePasswordDialog");
+        ContentDialog dialog;dialog.XamlRoot(LayoutRoot().XamlRoot());identify(dialog,L"ArchivePasswordDialog");
         dialog.Title(box_value(tr(L"Unlock archive",L"解锁存档")));
         dialog.PrimaryButtonText(tr(L"Unlock",L"解锁"));
         dialog.CloseButtonText(tr(L"Cancel",L"取消"));
@@ -257,7 +257,7 @@ fire_and_forget MainWindow::unlock_archive_path(fs::path path,int mode,std::u16s
         dialog.Closing([state](auto const&,ContentDialogClosingEventArgs const& args){
             if(state->checking){state->stop.request_stop();args.Cancel(true);}
         });
-        dialog.Opened([input](auto const&,auto const&){input.Focus(FocusState::Programmatic);});
+        dialog.Opened([input](auto const&,auto const&){try{input.Focus(FocusState::Programmatic);}catch(const hresult_error&){} });
         auto result=co_await dialog.ShowAsync();
         input.Password(L"");busy_=false;cancel_password_dialog_={};
         if(closing_)co_return;
