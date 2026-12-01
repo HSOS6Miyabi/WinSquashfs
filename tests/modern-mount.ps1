@@ -79,18 +79,24 @@ try{
     $before=@([IO.DriveInfo]::GetDrives()|ForEach-Object Name)
     $guiBefore=@(Get-Process WinArchiveFSPro -ErrorAction SilentlyContinue|ForEach-Object Id)
     $guiInvoked=$true
-    # Invoke the command through the actual Windows 11 first-level menu.
-    & (Join-Path $PSScriptRoot 'modern-mount-ui.ps1') -Image $image
-    $deadline=[DateTime]::UtcNow.AddSeconds(60)
-    do{
-        foreach($d in [IO.DriveInfo]::GetDrives()){
-            if($d.Name -notin $before -and [IO.File]::Exists($d.Name+'payload.txt')){$drive=$d.Name;break}
-        }
-        if(!$drive){Start-Sleep -Milliseconds 250}
-    }while(!$drive -and [DateTime]::UtcNow -lt $deadline)
-    if(!$drive -or [IO.File]::ReadAllText($drive+'payload.txt') -ne 'Windows 11 mount command test'){
+    # Keep Explorer open until the command has mounted the archive and its
+    # contents are readable through the new filesystem.
+    $drive=& (Join-Path $PSScriptRoot 'modern-mount-ui.ps1') -Image $image -VerifyInvocation {
+        $deadline=[DateTime]::UtcNow.AddSeconds(60)
+        do{
+            foreach($d in [IO.DriveInfo]::GetDrives()){
+                if($d.Name -notin $before -and [IO.File]::Exists($d.Name+'payload.txt')){
+                    if([IO.File]::ReadAllText($d.Name+'payload.txt') -ne 'Windows 11 mount command test'){
+                        throw 'Mounted payload differs from the archive'
+                    }
+                    return $d.Name
+                }
+            }
+            Start-Sleep -Milliseconds 250
+        }while([DateTime]::UtcNow -lt $deadline)
         throw 'Packaged Explorer command did not mount and read the archive'
     }
+    if(!$drive){throw 'Mounted drive was not returned'}
     Invoke-Checked $cli @('eject',$drive.Substring(0,2))
     $drive=$null
     foreach($p in @(Get-Process WinArchiveFSPro -ErrorAction SilentlyContinue|Where-Object {$_.Id -notin $guiBefore})){

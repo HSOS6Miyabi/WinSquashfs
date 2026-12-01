@@ -1,6 +1,10 @@
-# SPDX-License-Identifier: GPL-3.0-only
-param([Parameter(Mandatory=$true)][string]$Image)
+﻿# SPDX-License-Identifier: GPL-3.0-only
+param(
+    [Parameter(Mandatory=$true)][string]$Image,
+    [Parameter(Mandatory=$true)][scriptblock]$VerifyInvocation
+)
 $ErrorActionPreference='Stop'
+& (Join-Path $PSScriptRoot 'prepare-ci-desktop.ps1')
 $Image=(Resolve-Path -LiteralPath $Image).Path
 $folder=Split-Path -Parent $Image
 $leaf=Split-Path -Leaf $Image
@@ -12,19 +16,71 @@ using System;
 using System.Runtime.InteropServices;
 public static class ArchiveFSExplorerInput {
     [DllImport("user32.dll")] public static extern bool SetForegroundWindow(IntPtr window);
+    [DllImport("user32.dll")] public static extern IntPtr GetForegroundWindow();
+    [StructLayout(LayoutKind.Sequential)] public struct Point {public int X,Y;}
+    [DllImport("user32.dll")] public static extern bool SetWindowPos(IntPtr window,IntPtr after,int x,int y,int width,int height,uint flags);
+    [DllImport("user32.dll")] public static extern IntPtr WindowFromPoint(Point point);
+    [DllImport("user32.dll")] public static extern IntPtr GetAncestor(IntPtr window,uint flags);
+    [DllImport("user32.dll")] public static extern uint GetWindowThreadProcessId(IntPtr window,out uint process);
+    [DllImport("user32.dll",CharSet=CharSet.Unicode)] public static extern int GetWindowText(IntPtr window,System.Text.StringBuilder text,int count);
+    public static IntPtr RootAt(int x,int y) {
+        return GetAncestor(WindowFromPoint(new Point{X=x,Y=y}),2);
+    }
+    public static string Describe(IntPtr window) {
+        uint process;
+        GetWindowThreadProcessId(window,out process);
+        var title=new System.Text.StringBuilder(256);
+        GetWindowText(window,title,title.Capacity);
+        string name="unknown";
+        try {name=System.Diagnostics.Process.GetProcessById((int)process).ProcessName;} catch {}
+        return name+" ("+process+"): "+title;
+    }
     [DllImport("user32.dll")] public static extern bool ShowWindowAsync(IntPtr window,int command);
     [DllImport("user32.dll")] public static extern bool SetCursorPos(int x,int y);
     [DllImport("user32.dll")] public static extern IntPtr SetThreadDpiAwarenessContext(IntPtr value);
-    [DllImport("user32.dll")] public static extern void mouse_event(uint flags,uint dx,uint dy,uint data,UIntPtr info);
-    public static void RightClick(int x,int y) {
-        if(!SetCursorPos(x,y)) throw new InvalidOperationException("Could not position cursor");
-        mouse_event(0x0008,0,0,0,UIntPtr.Zero);
-        mouse_event(0x0010,0,0,0,UIntPtr.Zero);
+    [StructLayout(LayoutKind.Sequential)] public struct MouseInput {
+        public int X,Y;
+        public uint Data,Flags,Time;
+        public UIntPtr Extra;
     }
-    public static void LeftClick(int x,int y) {
+    [StructLayout(LayoutKind.Sequential)] public struct KeyboardInput {
+        public ushort Key,Scan;
+        public uint Flags,Time;
+        public UIntPtr Extra;
+    }
+    [StructLayout(LayoutKind.Explicit)] public struct InputUnion {
+        [FieldOffset(0)] public MouseInput Mouse;
+        [FieldOffset(0)] public KeyboardInput Keyboard;
+    }
+    [StructLayout(LayoutKind.Sequential)] public struct Input {
+        public uint Type;
+        public InputUnion Value;
+    }
+    [DllImport("user32.dll",SetLastError=true)]
+    static extern uint SendInput(uint count,Input[] inputs,int size);
+    static void Send(Input input) {
+        if(SendInput(1,new[]{input},Marshal.SizeOf(typeof(Input)))!=1)
+            throw new System.ComponentModel.Win32Exception(Marshal.GetLastWin32Error(),"SendInput failed");
+    }
+    static void Mouse(uint flags) {
+        Send(new Input{Type=0,Value=new InputUnion{Mouse=new MouseInput{Flags=flags}}});
+    }
+    static void Key(ushort key,uint flags) {
+        Send(new Input{Type=1,Value=new InputUnion{Keyboard=new KeyboardInput{Key=key,Flags=flags}}});
+    }
+    static void Click(int x,int y,uint down,uint up) {
         if(!SetCursorPos(x,y)) throw new InvalidOperationException("Could not position cursor");
-        mouse_event(0x0002,0,0,0,UIntPtr.Zero);
-        mouse_event(0x0004,0,0,0,UIntPtr.Zero);
+        System.Threading.Thread.Sleep(100);
+        Mouse(down);
+        System.Threading.Thread.Sleep(100);
+        Mouse(up);
+    }
+    public static void RightClick(int x,int y) { Click(x,y,0x0008,0x0010); }
+    public static void LeftClick(int x,int y) { Click(x,y,0x0002,0x0004); }
+    public static void MenuKey() {
+        Key(0x5D,1);
+        System.Threading.Thread.Sleep(100);
+        Key(0x5D,3);
     }
 }
 '@
@@ -92,33 +148,108 @@ try{
     } 'Explorer folder'
     $hwnd=[IntPtr]([Int64]$window.HWND)
     [ArchiveFSExplorerInput]::ShowWindowAsync($hwnd,9)|Out-Null
+    [ArchiveFSExplorerInput]::SetWindowPos($hwnd,[IntPtr](-1),0,0,0,0,0x0043)|Out-Null
     [ArchiveFSExplorerInput]::SetForegroundWindow($hwnd)|Out-Null
+    $null=Wait-Explorer {
+        if([ArchiveFSExplorerInput]::GetForegroundWindow() -eq $hwnd){return $true}
+        [ArchiveFSExplorerInput]::SetForegroundWindow($hwnd)|Out-Null
+    } 'Explorer foreground window' 10
     $shellItem=$window.Document.Folder.ParseName($leaf)
     if(!$shellItem){throw 'Explorer did not resolve the archive file'}
     $window.Document.SelectItem($shellItem,0x1d)
     $automation=[System.Windows.Automation.AutomationElement]::FromHandle($hwnd)
     $item=Wait-Explorer {Find-FileElement $automation} 'archive item in Explorer'
-    $point=$item.GetClickablePoint()
-    [ArchiveFSExplorerInput]::RightClick([int]$point.X,[int]$point.Y)
-    $null=Wait-Explorer {
+    $modernMenu={
         $more=Find-MenuElement 'Show more options'
         if(!$more){$more=Find-MenuElement '显示更多选项'}
         $more
-    } 'Windows 11 modern context menu'
+    }
+    function Dismiss-TestOverlay([IntPtr]$handle){
+        if($env:GITHUB_ACTIONS -ne 'true' -or $env:RUNNER_ENVIRONMENT -ne 'github-hosted'){return}
+        $description=[ArchiveFSExplorerInput]::Describe($handle)
+        if($description -match '^StartMenuExperienceHost \((\d+)\): Start$' -or
+           $description -match '^WWAHost \((\d+)\): Microsoft account$'){
+            $overlay=Get-Process -Id ([int]$Matches[1]) -ErrorAction SilentlyContinue
+            if($overlay -and $overlay.ProcessName -in @('WWAHost','StartMenuExperienceHost') -and
+               $overlay.SessionId -eq (Get-Process -Id $PID).SessionId){
+                Write-Host "Closing test desktop overlay: $description"
+                Stop-Process -Id $overlay.Id -Force -ErrorAction SilentlyContinue
+                Start-Sleep -Milliseconds 1200
+            }
+        }
+    }
+    function Visible-FilePoint {
+        $item=Find-FileElement $automation
+        if(!$item){return}
+        $rect=$item.Current.BoundingRectangle
+        $y=[int]($rect.Top+$rect.Height/2)
+        foreach($fraction in @(0.95,0.08,0.5,0.75,0.25)){
+            $x=[int]($rect.Left+$rect.Width*$fraction)
+            $visible=[ArchiveFSExplorerInput]::RootAt($x,$y)
+            if($visible -eq $hwnd){return [System.Windows.Point]::new($x,$y)}
+            Dismiss-TestOverlay $visible
+        }
+    }
+    $shown=$false
+    [ArchiveFSExplorerInput]::ShowWindowAsync($hwnd,3)|Out-Null
+    for($attempt=0;$attempt -lt 6 -and !$shown;$attempt++){
+        [ArchiveFSExplorerInput]::SetForegroundWindow($hwnd)|Out-Null
+        $window.Document.SelectItem($shellItem,0x1d)
+        $item=Wait-Explorer {Find-FileElement $automation} 'selected archive item'
+        $item.SetFocus()
+        $point=Wait-Explorer {Visible-FilePoint} 'uncovered file row' 15
+        # An overlay can appear as the shell completes first-sign-in setup.
+        # Confirm that the selected row is still unobstructed after layout.
+        Start-Sleep -Milliseconds 800
+        $point=Wait-Explorer {Visible-FilePoint} 'stable Explorer file row' 15
+        if($attempt -lt 4){
+            [ArchiveFSExplorerInput]::RightClick([int]$point.X,[int]$point.Y)
+        }else{
+            if([ArchiveFSExplorerInput]::GetForegroundWindow() -ne $hwnd){continue}
+            [ArchiveFSExplorerInput]::MenuKey()
+        }
+        try{$null=Wait-Explorer $modernMenu 'Windows 11 modern context menu' 5;$shown=$true}
+        catch{
+            Save-MenuScreenshot ("win11-context-attempt-"+$attempt+".png")
+            Dismiss-TestOverlay ([ArchiveFSExplorerInput]::GetForegroundWindow())
+            Dismiss-TestOverlay ([ArchiveFSExplorerInput]::RootAt([int]$point.X,[int]$point.Y))
+        }
+    }
+    if(!$shown){throw 'Windows 11 modern context menu did not appear after native input'}
     $mount=Wait-Explorer {Find-MenuElement 'Mount (WinArchiveFSPro)'} 'first-level WinArchiveFSPro Mount command'
     Save-MenuScreenshot 'win11-modern-mount-menu.png'
-    $invoke=$null
-    if($mount.TryGetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern,[ref]$invoke)){
-        $invoke.Invoke()
-    }else{
-        $point=$mount.GetClickablePoint()
-        [ArchiveFSExplorerInput]::LeftClick([int]$point.X,[int]$point.Y)
-    }
-    Write-Host 'PASS Windows 11 first-level Explorer Mount menu is visible and invoked'
+    # Use actual mouse input. Some Explorer providers expose InvokePattern
+    # but do not dispatch it like a user click.
+    $point=Wait-Explorer {
+        $command=Find-MenuElement 'Mount (WinArchiveFSPro)'
+        if(!$command -or !$command.Current.IsEnabled){return}
+        $bounds=$command.Current.BoundingRectangle
+        if($bounds.Width -le 0 -or $bounds.Height -le 0){return}
+        # A modern XAML menu can report no UIA clickable point even when its
+        # actual bounding rectangle is visible and accepts mouse input.
+        $point=[System.Windows.Point]::new(
+            $bounds.Left+$bounds.Width/2,$bounds.Top+$bounds.Height/2)
+        $target=[ArchiveFSExplorerInput]::RootAt([int]$point.X,[int]$point.Y)
+        $description=[ArchiveFSExplorerInput]::Describe($target)
+        if($description -notmatch '^explorer \('){
+            Dismiss-TestOverlay $target
+            return
+        }
+        if(!(Find-MenuElement 'Show more options') -and !(Find-MenuElement '显示更多选项')){return}
+        $point
+    } 'unobstructed Mount menu command'
+    [ArchiveFSExplorerInput]::LeftClick([int]$point.X,[int]$point.Y)
+    # Keep the Explorer window alive until the asynchronously launched
+    # command has completed its observable work.
+    & $VerifyInvocation
+    Write-Host 'PASS Windows 11 first-level Explorer Mount menu invocation'
 }catch{
     try{Save-MenuScreenshot 'win11-modern-mount-menu-failure.png'}catch{}
     throw
 }finally{
-    if($window -and [Int64]$window.HWND -notin $existing){try{$window.Quit()}catch{}}
+    if($window){
+        try{[ArchiveFSExplorerInput]::SetWindowPos([IntPtr]([Int64]$window.HWND),[IntPtr](-2),0,0,0,0,0x0013)|Out-Null}catch{}
+        if([Int64]$window.HWND -notin $existing){try{$window.Quit()}catch{}}
+    }
     if($previousDpi -ne [IntPtr]::Zero){[ArchiveFSExplorerInput]::SetThreadDpiAwarenessContext($previousDpi)|Out-Null}
 }
