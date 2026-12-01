@@ -98,8 +98,9 @@ std::optional<SpannedSet> spanned_set(const fs::path& path,bool probe=true){
 }
 class VolumeSource final:public RandomAccessSource {
 public:
-    VolumeSource(std::shared_ptr<RandomAccessSource> primary,std::map<std::u16string,std::shared_ptr<RandomAccessSource>> parts):
-        primary_(std::move(primary)),parts_(std::move(parts)){}
+    VolumeSource(std::shared_ptr<RandomAccessSource> primary,std::map<std::u16string,std::shared_ptr<RandomAccessSource>> parts,
+        std::function<void()> validate_members={}):
+        primary_(std::move(primary)),parts_(std::move(parts)),validate_members_(std::move(validate_members)){}
     std::uint64_t size()const noexcept override{return primary_->size();}
     std::string filename()const override{return primary_->filename();}
     std::unique_ptr<ReadSession> begin_read()const override{return primary_->begin_read();}
@@ -109,13 +110,14 @@ public:
         return {};
     }
     void validate()const override{primary_->validate();for(auto& p:parts_)p.second->validate();}
-    void validate_path()const override{primary_->validate_path();for(auto& p:parts_)p.second->validate_path();}
+    void validate_path()const override{primary_->validate_path();for(auto& p:parts_)p.second->validate_path();if(validate_members_)validate_members_();}
     bool source_changed()const noexcept override{
         return primary_->source_changed()||std::any_of(parts_.begin(),parts_.end(),[](auto& p){return p.second->source_changed();});
     }
 private:
     std::shared_ptr<RandomAccessSource> primary_;
     std::map<std::u16string,std::shared_ptr<RandomAccessSource>> parts_;
+    std::function<void()> validate_members_;
 };
 std::shared_ptr<RandomAccessSource> open_volume_source(const fs::path& path,SourcePolicy policy) {
     auto primary=open_file_source(path,policy);
@@ -171,19 +173,21 @@ public:
         }
         if(found.empty()||!found.contains(part.index)||!found.contains(1)||found.rbegin()->first!=found.size())
             throw std::runtime_error("Split archive has missing parts");
-        std::uint64_t total=0;
         for(auto& [index,member]:found){
             (void)index;
-            auto input=open_file_source(member,policy);
-            if(!input->size()||input->size()>static_cast<std::uint64_t>(INT64_MAX)-total)
-                throw std::length_error("Invalid split archive size");
-            total+=input->size();ends_.push_back(total);parts_.push_back(std::move(input));
+            add_part(open_file_source(member,policy));
         }
         const auto next=static_cast<unsigned>(found.size()+1);
         // The numbering width belongs to the set; do not confuse a distinct
         // set with a different width with a newly added part.
         auto next_name=part_name(part,next);
         if(auto p=numbered(next_name);p&&p->width==part.width)next_=directory/fs::path(next_name);
+        validate_path();
+    }
+    SplitSource(std::u16string_view name,std::vector<std::shared_ptr<RandomAccessSource>> members,
+        std::function<void()> validate_members):name_(filename_utf8(fs::path(name))),validate_members_(std::move(validate_members)){
+        if(members.empty())throw std::invalid_argument("Missing split archive parts");
+        for(auto& member:members)add_part(std::move(member));
         validate_path();
     }
     std::uint64_t size()const noexcept override{return ends_.back();}
@@ -193,6 +197,7 @@ public:
     void validate_path()const override{
         for(auto& p:parts_)p->validate_path();
         if(!next_.empty()&&fs::exists(next_))throw std::runtime_error("Split archive part set changed");
+        if(validate_members_)validate_members_();
     }
     bool source_changed()const noexcept override{
         return std::any_of(parts_.begin(),parts_.end(),[](auto& p){return p->source_changed();});
@@ -201,6 +206,13 @@ private:
     std::string name_;fs::path next_;
     std::vector<std::shared_ptr<RandomAccessSource>> parts_;
     std::vector<std::uint64_t> ends_;
+    std::function<void()> validate_members_;
+    void add_part(std::shared_ptr<RandomAccessSource> input){
+        const auto total=ends_.empty()?0:ends_.back();
+        if(!input||!input->size()||input->size()>static_cast<std::uint64_t>(INT64_MAX)-total)
+            throw std::length_error("Invalid split archive size");
+        ends_.push_back(total+input->size());parts_.push_back(std::move(input));
+    }
 };
 #ifdef _WIN32
 std::wstring credential_target(const fs::path& path){
@@ -314,6 +326,63 @@ bool is_numbered_archive_name(std::u16string_view name){
     auto dot=name.rfind(u'.');if(dot==name.npos||dot==0)return false;
     auto ext=std::u16string(name.substr(dot));std::transform(ext.begin(),ext.end(),ext.begin(),lower);
     return ((ext.size()==4&&ext[1]>=u'r'&&ext[1]<=u'y')||(ext.size()>=4&&ext.size()<=7&&ext[1]==u'z'))&&std::all_of(ext.begin()+2,ext.end(),[](auto c){return c>=u'0'&&c<=u'9';});
+}
+bool may_have_archive_volumes(std::u16string_view name){
+    return numbered(name).has_value()||spanned_set(fs::path(name),false).has_value();
+}
+ArchiveVolumePlan plan_archive_volumes(std::u16string_view name,const std::vector<std::u16string>& siblings){
+    if(auto part=numbered(name)){
+        std::map<unsigned,std::u16string> found;
+        for(auto& sibling:siblings){
+            auto candidate=numbered(sibling);
+            if(!candidate||candidate->width!=part->width||!same_name(candidate->base,part->base))continue;
+            if(candidate->index>4096||!found.emplace(candidate->index,sibling).second)
+                throw std::runtime_error("Invalid or duplicate split archive part");
+        }
+        if(found.empty()||!found.contains(part->index)||!found.contains(1)||found.rbegin()->first!=found.size())
+            throw std::runtime_error("Split archive has missing parts");
+        ArchiveVolumePlan result{true,numbered(found.begin()->second)->base,{}};
+        for(auto& [index,member]:found){(void)index;result.members.push_back(member);}
+        return result;
+    }
+    if(auto set=spanned_set(fs::path(name),false)){
+        std::vector<std::u16string> members;
+        for(auto& sibling:siblings)if(set->accepts(sibling)){
+            if(members.size()>=4096)throw std::length_error("Archive volume limit exceeded");
+            if(std::any_of(members.begin(),members.end(),[&](auto& m){return same_name(m,sibling);}))
+                throw std::runtime_error("Duplicate archive volume");
+            members.push_back(sibling);
+        }
+        auto primary=std::find_if(members.begin(),members.end(),[&](auto& m){return same_name(m,set->first());});
+        if(primary==members.end())throw std::runtime_error("Primary archive volume is missing");
+        auto canonical=*primary;
+        members.erase(primary);
+        std::sort(members.begin(),members.end());
+        members.insert(members.begin(),canonical);
+        return {false,std::move(canonical),std::move(members)};
+    }
+    return {false,std::u16string(name),{std::u16string(name)}};
+}
+std::shared_ptr<RandomAccessSource> open_archive_volumes(const ArchiveVolumePlan& plan,
+    const ArchiveVolumeOpener& open,std::function<void()> validate_members){
+    if(plan.members.empty()||!open)throw std::invalid_argument("Missing archive volumes");
+    if(plan.concatenated){
+        std::vector<std::shared_ptr<RandomAccessSource>> members;
+        members.reserve(plan.members.size());
+        for(auto& name:plan.members)members.push_back(open(name));
+        return std::make_shared<SplitSource>(plan.filename,std::move(members),std::move(validate_members));
+    }
+    auto primary=open(plan.members.front());
+    if(!primary)throw std::runtime_error("Missing primary archive volume");
+    if(plan.members.size()==1)return primary;
+    std::map<std::u16string,std::shared_ptr<RandomAccessSource>> members;
+    members.emplace(plan.members.front(),primary);
+    for(std::size_t i=1;i<plan.members.size();++i){
+        auto member=open(plan.members[i]);
+        if(!member)throw std::runtime_error("Missing archive volume");
+        members.emplace(plan.members[i],std::move(member));
+    }
+    return std::make_shared<VolumeSource>(std::move(primary),std::move(members),std::move(validate_members));
 }
 fs::path first_archive_part(const fs::path& path){
     if(auto part=numbered(path.filename().u16string()))return path.parent_path()/fs::path(part_name(*part,1));

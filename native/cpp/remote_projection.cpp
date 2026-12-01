@@ -660,13 +660,12 @@ public:
             if(n->info.directory){if(i+1==components.size())return n;continue;}
             if(!n->remote)return i+1==components.size()?n:ProjectedNodePtr{};
             if(is_image_extension(n->name)||i+1<components.size()){
-                auto source=std::make_shared<RemoteArchiveSource>(raw_,n);
+                auto [input,key]=archive_source(n);
                 std::shared_ptr<ImagePool::Lease> lease;
-                std::shared_ptr<RandomAccessSource> input=source;
 #ifdef _WIN32
                 input=with_saved_archive_password(fs::path(u"\\\\$sfs"+n->path),std::move(input));
 #endif
-                try{lease=pool_->acquire_source(source->key(),input,u"archives"+n->path);}
+                try{lease=pool_->acquire_source(std::move(key),input,u"archives"+n->path);}
                 catch(const UnknownArchiveFormat&){return i+1==components.size()?n:ProjectedNodePtr{};}
                 std::u16string remainder;
                 for(auto j=i+1;j<components.size();++j)remainder=append(remainder,components[j]);
@@ -701,6 +700,35 @@ public:
     std::uint64_t capacity()const override{return raw_->capacity();}
 private:
     std::shared_ptr<Projection> raw_;std::shared_ptr<ImagePool> pool_;
+    std::pair<std::shared_ptr<RandomAccessSource>,std::u16string> archive_source(const ProjectedNodePtr& node)const{
+        if(!may_have_archive_volumes(node->name)){
+            auto source=std::make_shared<RemoteArchiveSource>(raw_,node);
+            return {source,source->key()};
+        }
+        auto names=[node]{
+            auto m=owner(node);std::lock_guard lock(m->mutex);
+            std::vector<std::u16string> result;
+            for(auto& entry:m->listing(remote_parent(node->remote->path)))
+                if(!entry.info.directory)result.push_back(entry.name);
+            return result;
+        };
+        const auto plan=plan_archive_volumes(node->name,names());
+        const auto parent=node->path.substr(0,node->path.find_last_of(u'\\'));
+        std::u16string key=u"remote-volumes:";
+        auto input=open_archive_volumes(plan,[&](std::u16string_view name){
+            auto part=equal(name,node->name)?node:raw_->open(append(parent,name));
+            if(!part||!part->remote||part->info.directory)
+                fail(RemoteError::missing,"Remote archive volume is missing");
+            auto source=std::make_shared<RemoteArchiveSource>(raw_,part);
+            auto member_key=source->key();
+            key+=to_utf16(std::to_string(member_key.size()))+u":"+member_key;
+            return source;
+        },[names,plan,node]{
+            if(plan_archive_volumes(node->name,names())!=plan)
+                fail(RemoteError::conflict,"Remote archive volume set changed");
+        });
+        return {std::move(input),std::move(key)};
+    }
 };
 }
 std::shared_ptr<Projection> remote_projection(RemoteProtocol protocol,std::vector<RemoteConnection> connections,

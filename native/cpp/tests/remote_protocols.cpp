@@ -189,6 +189,22 @@ int main(int argc,char** argv){
             std::array<std::byte,123> bytes{};
             check(view->read(member,7011,bytes)==bytes.size(),"remote nested positioned read");
             for(std::size_t i=0;i<bytes.size();++i)check(bytes[i]==static_cast<std::byte>((7011+i)%251),"remote nested data");
+            auto first=view->open(u"\\dav\\test\\split.zip.001\\member.bin");
+            auto second=view->open(u"\\dav\\test\\split.zip.002\\member.bin");
+            check(first&&second&&first->info.size==8192&&second->info.size==8192,"remote numbered volume aliases");
+            for(auto& split:{first,second}){
+                check(view->read(split,4030,bytes)==bytes.size(),"remote cross-volume read");
+                for(std::size_t i=0;i<bytes.size();++i)check(bytes[i]==static_cast<std::byte>((4030+i)%251),"remote cross-volume data");
+                check(view->read(split,8000,bytes)==bytes.size(),"remote last volume read");
+                for(std::size_t i=0;i<bytes.size();++i)check(bytes[i]==static_cast<std::byte>((8000+i)%251),"remote last volume data");
+            }
+            bool gap=false;
+            try{(void)view->open(u"\\dav\\test\\gap.zip.001\\member.bin");}catch(const std::exception&){gap=true;}
+            check(gap,"remote missing split volume rejected");
+            auto spanned=plan_archive_volumes(u"spanned.z02",{u"spanned.z02",u"spanned.zip",u"spanned.z01",u"unrelated.zip"});
+            check(!spanned.concatenated&&spanned.members==std::vector<std::u16string>{u"spanned.zip",u"spanned.z01",u"spanned.z02"},"spanned ZIP volume selection");
+            auto rar=plan_archive_volumes(u"multi.part02.rar",{u"multi.part03.rar",u"multi.part01.rar",u"multi.part02.rar"});
+            check(!rar.concatenated&&rar.members==std::vector<std::u16string>{u"multi.part01.rar",u"multi.part02.rar",u"multi.part03.rar"},"spanned RAR volume selection");
             check(!std::filesystem::exists(argv[2])||std::filesystem::is_empty(argv[2]),"no remote archive staging files");
 #ifdef ARCHIVEFS_WITH_WINFSP
             if(mode=="archives-winfsp"){
@@ -199,7 +215,16 @@ int main(int argc,char** argv){
                 LARGE_INTEGER pos{};pos.QuadPart=7011;DWORD done=0;std::array<std::byte,123> actual{};
                 auto ok=SetFilePointerEx(file,pos,nullptr,FILE_BEGIN)&&ReadFile(file,actual.data(),static_cast<DWORD>(actual.size()),&done,nullptr);
                 CloseHandle(file);
+                check(view->read(member,7011,bytes)==bytes.size(),"nested comparison read");
                 check(ok&&done==actual.size()&&actual==bytes,"mounted nested random read");
+                auto split_path=L"\\\\$sfs\\archives\\dav\\test\\split.zip.002\\member.bin";
+                file=CreateFileW(split_path,GENERIC_READ,FILE_SHARE_READ,nullptr,OPEN_EXISTING,FILE_ATTRIBUTE_NORMAL,nullptr);
+                check(file!=INVALID_HANDLE_VALUE,"mounted remote numbered volume");
+                pos.QuadPart=4030;done=0;
+                ok=SetFilePointerEx(file,pos,nullptr,FILE_BEGIN)&&ReadFile(file,actual.data(),static_cast<DWORD>(actual.size()),&done,nullptr);
+                CloseHandle(file);
+                check(ok&&done==actual.size(),"mounted cross-volume read");
+                for(std::size_t i=0;i<actual.size();++i)check(actual[i]==static_cast<std::byte>((4030+i)%251),"mounted cross-volume data");
                 file=CreateFileW(path,GENERIC_WRITE,FILE_SHARE_READ,nullptr,OPEN_EXISTING,FILE_ATTRIBUTE_NORMAL,nullptr);
                 if(file!=INVALID_HANDLE_VALUE){CloseHandle(file);throw std::runtime_error("Remote archive view accepted writes");}
             }
@@ -209,6 +234,11 @@ int main(int argc,char** argv){
             n->write(raw,0,bad,false,false);n->flush(raw);
             bool stale=false;try{view->read(member,0,bytes);}catch(const std::exception&){stale=true;}
             check(stale,"remote archive generation retired after raw write");
+            auto part=n->open(u"\\dav\\test\\split.zip.002");
+            check(static_cast<bool>(part),"raw numbered volume");
+            n->write(part,0,bad,false,false);n->flush(part);
+            stale=false;try{view->read(first,4030,bytes);}catch(const std::exception&){stale=true;}
+            check(stale,"remote archive generation retired after volume update");
             std::cout<<"PASS remote archive projection, nested random read and generation invalidation\n";return 0;
         }
         if(mode=="recover"||mode=="conflict"||mode=="lost-response"){

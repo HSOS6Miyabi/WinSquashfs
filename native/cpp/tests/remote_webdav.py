@@ -224,13 +224,22 @@ def exercise_archives(mode):
         archive.writestr("inner.tar.gz", inner.getvalue())
     server = Server(True)
     server.files["/dav/outer.zip"] = outer.getvalue()
+    split = io.BytesIO()
+    with zipfile.ZipFile(split, "w", compression=zipfile.ZIP_STORED) as archive:
+        archive.writestr("member.bin", content)
+    data = split.getvalue()
+    for index, start in enumerate(range(0, len(data), 4096), 1):
+        server.files[f"/dav/split.zip.{index:03}"] = data[start:start + 4096]
+        if index != 2:
+            server.files[f"/dav/gap.zip.{index:03}"] = data[start:start + 4096]
     worker = Thread(target=server.serve_forever, daemon=True)
     worker.start()
     try:
         with tempfile.TemporaryDirectory() as directory:
             subprocess.run([sys.argv[1], f"http://127.0.0.1:{server.server_port}", directory, mode], check=True, timeout=40)
         assert server.files["/dav/outer.zip"][0] == 0
-        assert server.patches == 1 and server.puts == 0
+        assert server.files["/dav/split.zip.002"][0] == 0
+        assert server.patches == 2 and server.puts == 0
     finally:
         server.shutdown()
         server.server_close()
