@@ -25,7 +25,14 @@ jobs:
     steps:
       - run: git config --global core.autocrlf input
       - uses: actions/checkout@v4
+      - name: Restore native decoder binaries
+        id: native-decoders
+        uses: actions/cache/restore@v4
+        with:
+          path: artifacts/decoder-cache-${{ matrix.arch }}
+          key: archivefs-native-decoders-v1-${{ matrix.arch }}-${{ matrix.runner }}-${{ hashFiles('scripts/build-alternate-readers.sh', 'native/cpp/squashfs_parallel.c', 'native/erofs-reader.c', 'native/cpp/erofs_abi.c', 'native/cpp/scripts/erofs_binary.py', 'native/cpp/scripts/squashfs_creator_patch.py', 'native/cpp/tests/getsubopt_compat.c') }}
       - uses: msys2/setup-msys2@v2
+        if: steps.native-decoders.outputs.cache-hit != 'true'
         with:
           msystem: ${{ matrix.msystem }}
           update: true
@@ -45,7 +52,7 @@ jobs:
             libiconv:p
             libwinpthread:p
       - name: Install signed archived x86 compression libraries
-        if: matrix.arch == 'x86'
+        if: matrix.arch == 'x86' && steps.native-decoders.outputs.cache-hit != 'true'
         shell: msys2 {0}
         run: |
           set -euo pipefail
@@ -58,8 +65,20 @@ jobs:
             pacman --config "$PWD/pacman.conf" -U --noconfirm "$package"
           done
       - name: Build native SquashFS and EROFS libraries
+        if: steps.native-decoders.outputs.cache-hit != 'true'
         shell: msys2 {0}
-        run: bash scripts/build-alternate-readers.sh ${{ matrix.arch }}
+        run: bash scripts/build-alternate-readers.sh ${{ matrix.arch }} "$PWD/artifacts/decoder-cache-${{ matrix.arch }}"
+      - name: Stage native decoder distribution
+        shell: pwsh
+        run: |
+          $arch='${{ matrix.arch }}'
+          $cache="artifacts/decoder-cache-$arch"
+          foreach($name in @('winsqfs-native.dll','winsqfs-erofs.dll','tools/archivefs-tar2sqfs.exe','tools/mkfs.erofs.exe','licenses')){
+            if(!(Test-Path "$cache/$name")){throw "Missing cached decoder component: $name"}
+          }
+          $out="artifacts/readers-$arch"
+          New-Item -ItemType Directory -Force $out | Out-Null
+          Copy-Item "$cache/*" $out -Recurse -Force
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
@@ -69,16 +88,34 @@ jobs:
       - uses: ilammy/msvc-dev-cmd@v1
         with:
           arch: ${{ matrix.arch }}
+      - name: Restore compiler cache
+        id: compiler-cache
+        uses: mozilla-actions/sccache-action@v0.0.11
+        continue-on-error: true
+        with:
+          version: v0.18.0
+      - name: Configure compiler cache
+        if: steps.compiler-cache.outcome == 'success'
+        shell: pwsh
+        run: |
+          if (Get-Command sccache -ErrorAction SilentlyContinue) {
+            'SCCACHE_GHA_ENABLED=true' >> $env:GITHUB_ENV
+            'SCCACHE_IGNORE_SERVER_IO_ERROR=1' >> $env:GITHUB_ENV
+            'CMAKE_C_COMPILER_LAUNCHER=sccache' >> $env:GITHUB_ENV
+            'CMAKE_CXX_COMPILER_LAUNCHER=sccache' >> $env:GITHUB_ENV
+          }
       - uses: actions/cache/restore@v4
         id: dwarfs-cache
         with:
           path: |
             .deps/${{ matrix.arch }}/dwarfs-install
             .deps/${{ matrix.arch }}/vcpkg-installed
-          key: archivefs-native-dwarfs-v0.15.10-${{ matrix.arch }}-v2
+          key: archivefs-dwarfs-complete-v3-${{ matrix.arch }}-${{ hashFiles('native/cpp/scripts/build.ps1') }}
+          restore-keys: |
+            archivefs-native-dwarfs-v0.15.10-${{ matrix.arch }}-v2
       - uses: actions/cache/restore@v4
         id: dwarfs-ports
-        if: steps.dwarfs-cache.outputs.cache-hit != 'true'
+        if: steps.dwarfs-cache.outputs.cache-hit != 'true' && steps.dwarfs-cache.outputs.cache-matched-key == ''
         with:
           path: .deps/${{ matrix.arch }}/vcpkg-installed
           key: archivefs-native-dwarfs-ports-v0.15.10-${{ matrix.arch }}-v1
@@ -87,13 +124,16 @@ jobs:
         shell: pwsh
         run: ./native/cpp/scripts/build.ps1 -Stage ConfigureDependencies -Architecture ${{ matrix.arch }}
       - uses: actions/cache/save@v4
-        if: steps.dwarfs-cache.outputs.cache-hit != 'true' && steps.dwarfs-ports.outputs.cache-hit != 'true'
+        if: steps.dwarfs-cache.outputs.cache-hit != 'true' && steps.dwarfs-cache.outputs.cache-matched-key == '' && steps.dwarfs-ports.outputs.cache-hit != 'true'
         with:
           path: .deps/${{ matrix.arch }}/vcpkg-installed
           key: ${{ steps.dwarfs-ports.outputs.cache-primary-key }}
       - name: Build official DwarFS library and tools
         shell: pwsh
         run: ./native/cpp/scripts/build.ps1 -Stage Dependencies -Architecture ${{ matrix.arch }}
+      - name: Install production core dependencies
+        shell: pwsh
+        run: ./native/cpp/scripts/build.ps1 -Stage CoreDependencies -Architecture ${{ matrix.arch }}
       - uses: actions/cache/save@v4
         if: steps.dwarfs-cache.outputs.cache-hit != 'true'
         with:
@@ -112,13 +152,11 @@ jobs:
           $vcpkg=$env:VCPKG_INSTALLATION_ROOT
           if(!$vcpkg){$vcpkg=$env:VCPKG_ROOT}
           $triplet="$arch-windows-static-md"
-          & "$vcpkg/vcpkg.exe" install 'libarchive[core,bzip2,lz4,lzma,zstd]' nlohmann-json xxhash 'curl[core,ssl]' 'libxml2[core]' 'libssh2[core,zlib]' --classic --recurse "--triplet=$triplet" "--x-install-root=$ports"
-          if($LASTEXITCODE){exit $LASTEXITCODE}
           $env:PKG_CONFIG_PATH="$ports/$triplet/lib/pkgconfig"
           $env:PATH="$ports/$triplet/tools/pkgconf;$env:PATH"
           cmake -S native/cpp -B build/production -G Ninja -DCMAKE_BUILD_TYPE=Release "-DCMAKE_TOOLCHAIN_FILE=$vcpkg/scripts/buildsystems/vcpkg.cmake" "-DVCPKG_TARGET_TRIPLET=$triplet" "-DVCPKG_INSTALLED_DIR=$ports" "-DCMAKE_PREFIX_PATH=$prefix" -DCMAKE_MSVC_RUNTIME_LIBRARY=MultiThreadedDLL -DARCHIVEFS_WITH_DWARFS=ON -DARCHIVEFS_BUILD_SHELL=ON -DBUILD_TESTING=OFF -DVCPKG_MANIFEST_MODE=OFF
           if($LASTEXITCODE){exit $LASTEXITCODE}
-          cmake --build build/production --parallel 2
+          cmake --build build/production --parallel ([Math]::Min(4,[Math]::Max(1,[Environment]::ProcessorCount)))
           if($LASTEXITCODE){exit $LASTEXITCODE}
           Copy-Item build/production/archivefs-read.exe "$out/archivefs.exe"
           Copy-Item build/production/archivefs_core.dll,build/production/WinArchiveFSPro.Unc.exe $out
@@ -150,6 +188,12 @@ jobs:
           }
       - name: Test actual decoders and architecture
         run: python native/cpp/scripts/native_readers_test.py artifacts/readers-${{ matrix.arch }} ${{ matrix.arch }}
+      - name: Save tested native decoders
+        uses: actions/cache/save@v4
+        if: steps.native-decoders.outputs.cache-hit != 'true'
+        with:
+          path: artifacts/decoder-cache-${{ matrix.arch }}
+          key: ${{ steps.native-decoders.outputs.cache-primary-key }}
       - uses: actions/upload-artifact@v4
         with:
           name: WinArchiveFSPro-native-readers-${{ matrix.arch }}

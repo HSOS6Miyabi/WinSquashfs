@@ -59,8 +59,12 @@ int main(int argc,char** argv){
         check(parse_ftp_timestamp("19700101000000")==0,"FTP epoch");
         check(parse_ftp_timestamp("20240229010203.123")==1709168523,"FTP leap day and fraction");
         check(!parse_ftp_timestamp("20230229010203")&&!parse_ftp_timestamp("20240229010203.bad"),"invalid FTP timestamps");
-        for(auto time:{-11644473600LL,-1LL,0LL,2147483648LL,4294967295LL,253402300799LL})
-            check(parse_ftp_timestamp(format_ftp_timestamp(time))==time,"FTP UTC timestamp round trip");
+        check(parse_ftp_timestamp("16010101000000")==-11644473600LL&&parse_ftp_timestamp("99991231235959")==253402300799LL,"FTP calendar bounds");
+        check(!parse_ftp_timestamp("19000229000000")&&!parse_ftp_timestamp("99991231235960"),"FTP invalid leap day and range");
+        for(auto time:{-11644473600LL,-1LL,0LL,2147483648LL,4294967295LL,253402300799LL}){
+            auto formatted=format_ftp_timestamp(time);
+            if(parse_ftp_timestamp(formatted)!=time)throw std::runtime_error("FTP UTC timestamp round trip: "+std::to_string(time)+" -> "+formatted);
+        }
         auto source_path=parse_remote_unc(L"\\\\$sfs\\sftp\\NAS\\源\\a.bin");
         auto destination_path=parse_remote_unc(L"\\\\sfs$\\root\\SFTP\\nas\\target");
         check(source_path&&destination_path&&server_paste_target(*destination_path,*source_path)==L"/target/a.bin","server paste path aliases");

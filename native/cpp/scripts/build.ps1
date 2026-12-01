@@ -1,6 +1,8 @@
 # SPDX-License-Identifier: GPL-3.0-only
-param([ValidateSet('All','ConfigureDependencies','Dependencies','Application','CoreDistribution','Gui','Tests')][string]$Stage='All', [ValidateSet('x86','x64','arm64')][string]$Architecture='x64')
+param([ValidateSet('All','ConfigureDependencies','Dependencies','CoreDependencies','Application','CoreDistribution','Gui','Tests')][string]$Stage='All', [ValidateSet('x86','x64','arm64')][string]$Architecture='x64', [switch]$SkipCoreTests)
 $ErrorActionPreference = 'Stop'
+if ($SkipCoreTests -and $Stage -ne 'CoreDistribution') { throw 'SkipCoreTests is only valid for CoreDistribution with a separate required core test job' }
+$jobs = [Math]::Min(4,[Math]::Max(1,[Environment]::ProcessorCount))
 $root = (Resolve-Path "$PSScriptRoot/../../..").Path
 Set-Location $root
 function Invoke-Checked { param([string]$Command, [string[]]$Arguments) & $Command @Arguments; if ($LASTEXITCODE) { throw "$Command failed with exit code $LASTEXITCODE" } }
@@ -77,16 +79,19 @@ if ($Stage -eq 'Gui') {
     return
 }
 Invoke-Checked "$vcpkg/vcpkg.exe" @('install','libarchive[core,bzip2,lz4,lzma,zstd]','nlohmann-json','xxhash','curl[core,ssl]','libxml2[core]','libssh2[core,zlib]','--classic','--recurse',"--triplet=$triplet","--x-install-root=$ports")
+if ($Stage -eq 'CoreDependencies') { return }
 $env:PKG_CONFIG_PATH = "$ports/$triplet/lib/pkgconfig"
 $env:PATH = "$ports/$triplet/tools/pkgconf;$env:PATH"
 # The test build uses deterministic mock decoder libraries. The application
 # build links the official DwarFS reader and is exercised by real images.
-Invoke-Checked cmake (@('-S','native/cpp','-B',$test,'-DARCHIVEFS_WITH_DWARFS=OFF','-DBUILD_TESTING=ON','-DVCPKG_MANIFEST_MODE=OFF')+$flags)
-Invoke-Checked cmake @('--build',$test,'--parallel','2')
-Invoke-Checked ctest @('--test-dir',$test,'--output-on-failure')
+if (!$SkipCoreTests) {
+    Invoke-Checked cmake (@('-S','native/cpp','-B',$test,'-DARCHIVEFS_WITH_DWARFS=OFF','-DBUILD_TESTING=ON','-DVCPKG_MANIFEST_MODE=OFF')+$flags)
+    Invoke-Checked cmake @('--build',$test,'--parallel',"$jobs")
+    Invoke-Checked ctest @('--test-dir',$test,'--output-on-failure','--parallel',"$jobs")
+}
 if ($Stage -eq 'Tests') { return }
 Invoke-Checked cmake (@('-S','native/cpp','-B',$build,'-DARCHIVEFS_WITH_DWARFS=ON','-DBUILD_TESTING=OFF','-DARCHIVEFS_BUILD_BENCHMARKS=ON','-DVCPKG_MANIFEST_MODE=OFF',"-DCMAKE_PREFIX_PATH=$prefix")+$flags)
-Invoke-Checked cmake @('--build',$build,'--parallel','2')
+Invoke-Checked cmake @('--build',$build,'--parallel',"$jobs")
 Copy-Item "$build/archivefs_core.dll","$build/WinArchiveFSPro.Unc.exe" $dist -Force
 Copy-Item "$build/archivefs-read.exe" "$dist/archivefs.exe" -Force
 Copy-Item "artifacts/native/*" $dist -Recurse -Force

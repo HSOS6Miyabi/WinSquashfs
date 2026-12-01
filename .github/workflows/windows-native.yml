@@ -52,16 +52,34 @@ jobs:
         shell: pwsh
         run: ./scripts/install-winfsp.ps1
       - uses: ilammy/msvc-dev-cmd@v1
+      - name: Restore compiler cache
+        id: compiler-cache
+        uses: mozilla-actions/sccache-action@v0.0.11
+        continue-on-error: true
+        with:
+          version: v0.18.0
+      - name: Configure compiler cache
+        if: steps.compiler-cache.outcome == 'success'
+        shell: pwsh
+        run: |
+          if (Get-Command sccache -ErrorAction SilentlyContinue) {
+            'SCCACHE_GHA_ENABLED=true' >> $env:GITHUB_ENV
+            'SCCACHE_IGNORE_SERVER_IO_ERROR=1' >> $env:GITHUB_ENV
+            'CMAKE_C_COMPILER_LAUNCHER=sccache' >> $env:GITHUB_ENV
+            'CMAKE_CXX_COMPILER_LAUNCHER=sccache' >> $env:GITHUB_ENV
+          }
       - uses: actions/cache/restore@v4
         id: dwarfs-cache
         with:
           path: |
             .deps/dwarfs-install
             .deps/vcpkg-installed
-          key: archivefs-dwarfs-v0.15.10-static-md-v2-${{ runner.os }}
+          key: archivefs-dwarfs-complete-v3-x64-${{ hashFiles('native/cpp/scripts/build.ps1') }}
+          restore-keys: |
+            archivefs-dwarfs-v0.15.10-static-md-v2-${{ runner.os }}
       - uses: actions/cache/restore@v4
         id: dwarfs-ports
-        if: steps.dwarfs-cache.outputs.cache-hit != 'true'
+        if: steps.dwarfs-cache.outputs.cache-hit != 'true' && steps.dwarfs-cache.outputs.cache-matched-key == ''
         with:
           path: .deps/vcpkg-installed
           key: archivefs-dwarfs-ports-v0.15.10-static-md-v1-${{ runner.os }}
@@ -70,13 +88,16 @@ jobs:
         shell: pwsh
         run: ./native/cpp/scripts/build.ps1 -Stage ConfigureDependencies
       - uses: actions/cache/save@v4
-        if: steps.dwarfs-cache.outputs.cache-hit != 'true' && steps.dwarfs-ports.outputs.cache-hit != 'true'
+        if: steps.dwarfs-cache.outputs.cache-hit != 'true' && steps.dwarfs-cache.outputs.cache-matched-key == '' && steps.dwarfs-ports.outputs.cache-hit != 'true'
         with:
           path: .deps/vcpkg-installed
           key: ${{ steps.dwarfs-ports.outputs.cache-primary-key }}
       - name: Build official DwarFS reader and tools
         shell: pwsh
         run: ./native/cpp/scripts/build.ps1 -Stage Dependencies
+      - name: Install production core dependencies
+        shell: pwsh
+        run: ./native/cpp/scripts/build.ps1 -Stage CoreDependencies
       - uses: actions/cache/save@v4
         if: steps.dwarfs-cache.outputs.cache-hit != 'true'
         with:
@@ -86,7 +107,7 @@ jobs:
           key: ${{ steps.dwarfs-cache.outputs.cache-primary-key }}
       - name: Build and test native applications
         shell: pwsh
-        run: ./native/cpp/scripts/build.ps1 -Stage CoreDistribution
+        run: ./native/cpp/scripts/build.ps1 -Stage CoreDistribution -SkipCoreTests
       - name: Test real archives and mounted filesystem
         timeout-minutes: 35
         run: python -u native/cpp/scripts/windows_integration.py artifacts/dist
@@ -99,7 +120,6 @@ jobs:
           path: artifacts/benchmarks/
           if-no-files-found: ignore
       - name: Compile and package WinUI
-        if: success() || failure()
         shell: pwsh
         run: ./native/cpp/scripts/build.ps1 -Stage Gui
       - name: WinUI interaction and localization tests
@@ -170,6 +190,22 @@ jobs:
         shell: pwsh
         run: ./scripts/install-winfsp.ps1
       - uses: ilammy/msvc-dev-cmd@v1
+      - name: Restore compiler cache
+        id: compiler-cache
+        uses: mozilla-actions/sccache-action@v0.0.11
+        continue-on-error: true
+        with:
+          version: v0.18.0
+      - name: Configure compiler cache
+        if: steps.compiler-cache.outcome == 'success'
+        shell: pwsh
+        run: |
+          if (Get-Command sccache -ErrorAction SilentlyContinue) {
+            'SCCACHE_GHA_ENABLED=true' >> $env:GITHUB_ENV
+            'SCCACHE_IGNORE_SERVER_IO_ERROR=1' >> $env:GITHUB_ENV
+            'CMAKE_C_COMPILER_LAUNCHER=sccache' >> $env:GITHUB_ENV
+            'CMAKE_CXX_COMPILER_LAUNCHER=sccache' >> $env:GITHUB_ENV
+          }
       - uses: actions/cache/restore@v4
         id: core-cache
         with:
@@ -194,14 +230,6 @@ jobs:
           ARCHIVEFS_TRACE: '1'
         shell: pwsh
         run: ./native/cpp/scripts/build.ps1 -Stage Tests
-      - name: Compile WinUI application
-        if: always()
-        shell: pwsh
-        run: |
-          $core=Join-Path $PWD '.deps/archivefs-test/archivefs_core.lib'
-          $out=Join-Path $PWD 'artifacts/core-ui'
-          msbuild native/cpp/gui/WinArchiveFSPro.vcxproj /restore /m /p:Configuration=Release /p:Platform=x64 "/p:ArchiveFSCoreLib=$core" "/p:OutDir=$out/" /p:WindowsAppSDKSelfContained=true
-          if($LASTEXITCODE){exit $LASTEXITCODE}
 
   linux-sanitizers:
     runs-on: ubuntu-latest
@@ -275,11 +303,15 @@ jobs:
           name: WinArchiveFSPro-mount-comparison
           path: artifacts/mount-comparison
           if-no-files-found: warn
+  architecture-compatibility:
+    uses: ./.github/workflows/windows-architectures.yml
+  remote-protocols:
+    uses: ./.github/workflows/remote-filesystems.yml
   alternate-distributions:
     uses: ./.github/workflows/windows-native-decoders.yml
   release-candidate:
     if: github.ref != 'refs/heads/main' && !startsWith(github.ref, 'refs/tags/v')
-    needs: [windows, windows-core, installer-runtime, product-upgrade, linux-sanitizers, alternate-distributions]
+    needs: [windows, windows-core, installer-runtime, product-upgrade, linux-sanitizers, architecture-compatibility, remote-protocols, alternate-distributions]
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -307,7 +339,7 @@ jobs:
           if-no-files-found: error
   release:
     if: github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/v')
-    needs: [windows, windows-core, installer-runtime, product-upgrade, linux-sanitizers, alternate-distributions]
+    needs: [windows, windows-core, installer-runtime, product-upgrade, linux-sanitizers, architecture-compatibility, remote-protocols, alternate-distributions]
     runs-on: ubuntu-latest
     permissions:
       contents: write

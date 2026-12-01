@@ -1,8 +1,6 @@
 name: Remote filesystem protocol integration
 on:
-  push:
-    branches: ['refactor/native-cpp-validation', 'refactor/native-cpp', 'main']
-    paths: ['native/cpp/remote*', 'native/cpp/namespace_projection.cpp', 'native/cpp/tests/remote*', 'native/cpp/CMakeLists.txt', '.github/workflows/remote-filesystems.yml']
+  workflow_call:
   workflow_dispatch:
 permissions:
   contents: read

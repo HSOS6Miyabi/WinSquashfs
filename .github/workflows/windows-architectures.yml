@@ -1,12 +1,16 @@
 name: Native Windows architecture compatibility
 on:
-  push:
-    branches: ['refactor/native-cpp-validation', 'refactor/native-cpp']
-    paths:
-      - 'native/cpp/**'
-      - 'scripts/install-winfsp.ps1'
-      - '.github/workflows/windows-architectures.yml'
+  workflow_call:
+    inputs:
+      compile_gui:
+        type: boolean
+        default: false
   workflow_dispatch:
+    inputs:
+      compile_gui:
+        description: Compile the GUI against the test core as well
+        type: boolean
+        default: true
 permissions:
   contents: read
 concurrency:
@@ -41,6 +45,22 @@ jobs:
       - uses: ilammy/msvc-dev-cmd@v1
         with:
           arch: ${{ matrix.compiler }}
+      - name: Restore compiler cache
+        id: compiler-cache
+        uses: mozilla-actions/sccache-action@v0.0.11
+        continue-on-error: true
+        with:
+          version: v0.18.0
+      - name: Configure compiler cache
+        if: steps.compiler-cache.outcome == 'success'
+        shell: pwsh
+        run: |
+          if (Get-Command sccache -ErrorAction SilentlyContinue) {
+            'SCCACHE_GHA_ENABLED=true' >> $env:GITHUB_ENV
+            'SCCACHE_IGNORE_SERVER_IO_ERROR=1' >> $env:GITHUB_ENV
+            'CMAKE_C_COMPILER_LAUNCHER=sccache' >> $env:GITHUB_ENV
+            'CMAKE_CXX_COMPILER_LAUNCHER=sccache' >> $env:GITHUB_ENV
+          }
       - uses: actions/cache@v4
         with:
           path: .deps/vcpkg-installed
@@ -58,11 +78,13 @@ jobs:
           if($LASTEXITCODE){exit $LASTEXITCODE}
           cmake -S native/cpp -B build/architecture -G Ninja -DCMAKE_BUILD_TYPE=Release "-DCMAKE_TOOLCHAIN_FILE=$vcpkg/scripts/buildsystems/vcpkg.cmake" "-DVCPKG_TARGET_TRIPLET=$triplet" "-DVCPKG_INSTALLED_DIR=$ports" -DCMAKE_MSVC_RUNTIME_LIBRARY=MultiThreadedDLL -DARCHIVEFS_WITH_DWARFS=OFF -DARCHIVEFS_BUILD_SHELL=ON -DBUILD_TESTING=ON -DVCPKG_MANIFEST_MODE=OFF
           if($LASTEXITCODE){exit $LASTEXITCODE}
-          cmake --build build/architecture --parallel 2
+          $jobs=[Math]::Min(4,[Math]::Max(1,[Environment]::ProcessorCount))
+          cmake --build build/architecture --parallel $jobs
           if($LASTEXITCODE){exit $LASTEXITCODE}
-          ctest --test-dir build/architecture --output-on-failure
+          ctest --test-dir build/architecture --output-on-failure --parallel $jobs
           if($LASTEXITCODE){exit $LASTEXITCODE}
       - name: Compile WinUI for target architecture
+        if: inputs.compile_gui
         shell: pwsh
         run: |
           $core=Join-Path $PWD 'build/architecture/archivefs_core.lib'
@@ -73,7 +95,9 @@ jobs:
         shell: pwsh
         run: |
           $expected=[Convert]::ToUInt16('${{ matrix.pe }}',16)
-          foreach($file in @('build/architecture/archivefs-read.exe','build/architecture/archivefs_core.dll','build/architecture/WinArchiveFSPro.Unc.exe','build/architecture/winsqfs-shell.dll','build/architecture/pack-shell.exe','artifacts/architecture-ui/WinArchiveFSPro.exe')){
+          $files=@('build/architecture/archivefs-read.exe','build/architecture/archivefs_core.dll','build/architecture/WinArchiveFSPro.Unc.exe','build/architecture/winsqfs-shell.dll','build/architecture/pack-shell.exe')
+          if ('${{ inputs.compile_gui }}' -eq 'true') {$files += 'artifacts/architecture-ui/WinArchiveFSPro.exe'}
+          foreach($file in $files){
             $bytes=[IO.File]::ReadAllBytes((Resolve-Path $file).Path)
             $offset=[BitConverter]::ToInt32($bytes,60)
             if([BitConverter]::ToUInt16($bytes,$offset+4) -ne $expected){throw "Incorrect PE architecture: $file"}
