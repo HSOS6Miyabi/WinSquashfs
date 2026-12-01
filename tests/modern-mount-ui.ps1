@@ -129,7 +129,11 @@ try{
         if($visible -eq $hwnd){return $true}
         if($env:GITHUB_ACTIONS -eq 'true' -and $env:RUNNER_ENVIRONMENT -eq 'github-hosted'){
             $description=[ArchiveFSExplorerInput]::Describe($visible)
-            if($description -match '^WWAHost \((\d+)\): Microsoft account$'){
+            if($description -match '^StartMenuExperienceHost \(\d+\): Start$'){
+                Write-Host 'Dismissing Start menu on the test desktop'
+                [ArchiveFSExplorerInput]::ShowWindowAsync($visible,0)|Out-Null
+            }
+            elseif($description -match '^WWAHost \((\d+)\): Microsoft account$'){
                 $overlay=Get-Process -Id ([int]$Matches[1]) -ErrorAction SilentlyContinue
                 if($overlay -and $overlay.ProcessName -eq 'WWAHost' -and $overlay.SessionId -eq (Get-Process -Id $PID).SessionId){
                     Write-Host "Closing onboarding window: $description"
@@ -138,6 +142,7 @@ try{
             }
         }
         [ArchiveFSExplorerInput]::SetWindowPos($hwnd,[IntPtr](-1),0,0,0,0,0x0043)|Out-Null
+        [ArchiveFSExplorerInput]::SetForegroundWindow($hwnd)|Out-Null
         throw "File selection is covered by $([ArchiveFSExplorerInput]::Describe($visible))"
     } 'Explorer file is visible at its clickable point' 20
     [ArchiveFSExplorerInput]::RightClick([int]$point.X,[int]$point.Y)
