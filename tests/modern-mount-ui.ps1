@@ -1,6 +1,7 @@
 # SPDX-License-Identifier: GPL-3.0-only
 param([Parameter(Mandatory=$true)][string]$Image)
 $ErrorActionPreference='Stop'
+& (Join-Path $PSScriptRoot 'prepare-ci-desktop.ps1')
 $Image=(Resolve-Path -LiteralPath $Image).Path
 $folder=Split-Path -Parent $Image
 $leaf=Split-Path -Leaf $Image
@@ -12,6 +13,7 @@ using System;
 using System.Runtime.InteropServices;
 public static class ArchiveFSExplorerInput {
     [DllImport("user32.dll")] public static extern bool SetForegroundWindow(IntPtr window);
+    [DllImport("user32.dll")] public static extern IntPtr GetForegroundWindow();
     [DllImport("user32.dll")] public static extern bool ShowWindowAsync(IntPtr window,int command);
     [DllImport("user32.dll")] public static extern bool SetCursorPos(int x,int y);
     [DllImport("user32.dll")] public static extern IntPtr SetThreadDpiAwarenessContext(IntPtr value);
@@ -93,6 +95,10 @@ try{
     $hwnd=[IntPtr]([Int64]$window.HWND)
     [ArchiveFSExplorerInput]::ShowWindowAsync($hwnd,9)|Out-Null
     [ArchiveFSExplorerInput]::SetForegroundWindow($hwnd)|Out-Null
+    $null=Wait-Explorer {
+        if([ArchiveFSExplorerInput]::GetForegroundWindow() -eq $hwnd){return $true}
+        [ArchiveFSExplorerInput]::SetForegroundWindow($hwnd)|Out-Null
+    } 'Explorer foreground window' 10
     $shellItem=$window.Document.Folder.ParseName($leaf)
     if(!$shellItem){throw 'Explorer did not resolve the archive file'}
     $window.Document.SelectItem($shellItem,0x1d)
