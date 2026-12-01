@@ -88,6 +88,11 @@ jobs:
           if($LASTEXITCODE){exit $LASTEXITCODE}
           ctest --test-dir build/architecture --output-on-failure --parallel $jobs
           if($LASTEXITCODE){exit $LASTEXITCODE}
+      - name: Restore verified 7-Zip test installer
+        uses: actions/cache@v4
+        with:
+          path: artifacts/7zip-test/${{ matrix.arch }}
+          key: archivefs-7zip-26.00-${{ matrix.arch }}-v1
       - name: Test encrypted and spanned archives
         shell: pwsh
         run: ./native/cpp/scripts/test-sevenzip.ps1 -Architecture ${{ matrix.arch }} -Cli build/architecture/archivefs-read.exe

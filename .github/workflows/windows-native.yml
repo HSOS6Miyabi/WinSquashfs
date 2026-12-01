@@ -245,6 +245,11 @@ jobs:
           ARCHIVEFS_TRACE: '1'
         shell: pwsh
         run: ./native/cpp/scripts/build.ps1 -Stage Tests
+      - name: Restore verified 7-Zip test installer
+        uses: actions/cache@v4
+        with:
+          path: artifacts/7zip-test/x64
+          key: archivefs-7zip-26.00-x64-v1
       - name: Test encrypted and spanned archives
         shell: pwsh
         run: ./native/cpp/scripts/test-sevenzip.ps1 -Architecture x64 -Cli .deps/archivefs-test/archivefs-read.exe
