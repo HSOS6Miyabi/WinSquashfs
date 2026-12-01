@@ -16,10 +16,12 @@ namespace archivefs {
 
 class ArchivePasswordError final:public std::runtime_error {
 public:
-    explicit ArchivePasswordError(bool supplied):
-        std::runtime_error(supplied?"Incorrect password or damaged encrypted data":"Archive password required"),supplied_(supplied){}
+    explicit ArchivePasswordError(bool supplied,std::filesystem::path path={}):
+        std::runtime_error(supplied?"Incorrect password or damaged encrypted data":"Archive password required"),
+        supplied_(supplied),path_(std::move(path)){}
     bool supplied()const noexcept{return supplied_;}
-private:bool supplied_;
+    const std::filesystem::path& path()const noexcept{return path_;}
+private:bool supplied_;std::filesystem::path path_;
 };
 
 enum class ArchiveFormat { squashfs, dwarfs, erofs, unknown, zip, seven_zip, rar, tar, cpio, cab, iso9660, ar, lha, compressed_stream, udf };

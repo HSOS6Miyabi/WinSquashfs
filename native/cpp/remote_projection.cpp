@@ -669,7 +669,7 @@ public:
                 catch(const UnknownArchiveFormat&){return i+1==components.size()?n:ProjectedNodePtr{};}
                 std::u16string remainder;
                 for(auto j=i+1;j<components.size();++j)remainder=append(remainder,components[j]);
-                return project_archive(pool_,std::move(lease),{},n->path,remainder);
+                return project_archive(pool_,std::move(lease),fs::path(u"\\\\$sfs"+n->path),n->path,remainder);
             }
             return n;
         }

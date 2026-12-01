@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 #pragma once
 #include "archive_tree.hpp"
+#include "archive_file_source.hpp"
 #include "device_provider.hpp"
 #include "open_progress.hpp"
 #include <chrono>
@@ -15,6 +16,8 @@ using ArchivePasswordRequest=std::function<void(const std::filesystem::path&)>;
 using ArchiveSourceOpener=std::function<std::shared_ptr<ArchiveTree>(std::shared_ptr<const RandomAccessSource>)>;
 ArchiveSourceOpener make_archive_source_opener(std::filesystem::path decoders,std::size_t cache_bytes=64u<<20,
                                   std::size_t total_cache_bytes=std::numeric_limits<std::size_t>::max());
+std::shared_ptr<RandomAccessSource> open_archive_path_source(const std::filesystem::path& path,
+    const ArchiveSourceOpener& opener,SourcePolicy policy=SourcePolicy::protected_handle,ArchivePasswordPtr password={});
 using ArchiveOpener=std::function<std::shared_ptr<ArchiveTree>(const std::filesystem::path&,SourcePolicy)>;
 ArchiveOpener make_archive_opener(std::filesystem::path decoders,std::size_t cache_bytes=64u<<20,
                                   std::size_t total_cache_bytes=std::numeric_limits<std::size_t>::max());

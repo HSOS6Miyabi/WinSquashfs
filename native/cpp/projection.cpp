@@ -40,7 +40,7 @@ ArchiveSourceOpener make_archive_source_opener(fs::path decoders,std::size_t cac
 }
 ArchiveOpener make_archive_opener(fs::path decoders,std::size_t cache_bytes,std::size_t total_cache_bytes){
     auto open=make_archive_source_opener(std::move(decoders),cache_bytes,total_cache_bytes);
-    return [open=std::move(open)](const fs::path& path,SourcePolicy policy){return open(open_archive_file_source(path,policy));};
+    return [open=std::move(open)](const fs::path& path,SourcePolicy policy){return open(open_archive_path_source(path,open,policy));};
 }
 std::vector<fs::path> extract_batch(const std::vector<fs::path>& sources,const fs::path& directory,
                                     const ArchiveOpener& opener,std::stop_token stop){
@@ -264,12 +264,79 @@ public:
     bool source_changed()const noexcept override{return tree_->source_changed();}
 private:std::shared_ptr<ArchiveTree> tree_;ArchiveTree::NodePtr node_;
 };
+std::shared_ptr<RandomAccessSource> nested_input(const std::shared_ptr<ArchiveTree>& tree,const ArchiveTree::NodePtr& node){
+    auto parent=node->parent.lock();
+    if(!parent||!may_have_archive_volumes(node->windows_name))return std::make_shared<NestedSource>(tree,node);
+    std::vector<std::u16string> siblings;
+    for(auto& child:tree->children(parent))
+        if(child->info.kind==FileKind::regular)siblings.push_back(child->windows_name);
+    auto plan=plan_archive_volumes(node->windows_name,siblings);
+    return open_archive_volumes(plan,[&](std::u16string_view name)->std::shared_ptr<RandomAccessSource>{
+        auto part=tree->find_child(parent,name);
+        if(!part||part->info.kind!=FileKind::regular)throw std::runtime_error("Nested archive volume is missing");
+        return std::make_shared<NestedSource>(tree,std::move(part));
+    });
+}
+std::shared_ptr<RandomAccessSource> nested_password(std::shared_ptr<RandomAccessSource> source,const fs::path& path,ArchivePasswordPtr password={}){
+    if(password)return with_archive_password(std::move(source),std::move(password));
+#ifdef _WIN32
+    if(!path.empty())return with_saved_archive_password(path,std::move(source));
+#else
+    (void)path;
+#endif
+    return source;
+}
+}
+std::shared_ptr<RandomAccessSource> open_archive_path_source(const fs::path& path,
+    const ArchiveSourceOpener& opener,SourcePolicy policy,ArchivePasswordPtr password){
+    if(!opener)throw std::invalid_argument("Missing archive source opener");
+    const auto absolute=fs::absolute(path).lexically_normal();
+    std::error_code ec;
+    if(fs::is_regular_file(absolute,ec))return open_archive_file_source(absolute,policy,std::move(password));
+    // Locate the physical archive without reading any projected UNC directory
+    // from inside the UNC service itself.
+    auto outer=absolute.parent_path();
+    while(!outer.empty()&&outer!=outer.root_path()){
+        ec.clear();
+        if(fs::is_regular_file(outer,ec))break;
+        if(fs::is_directory(outer,ec)){outer.clear();break;}
+        outer=outer.parent_path();
+    }
+    if(outer.empty()||outer==outer.root_path())return open_archive_file_source(absolute,policy,std::move(password));
+    const auto relative=absolute.lexically_relative(outer);
+    auto parts=components(relative.u16string());
+    if(parts.empty())throw std::invalid_argument("Missing nested archive path");
+    auto credential=outer;
+    auto authenticate=[&](std::shared_ptr<RandomAccessSource> input){
+        try{
+            auto tree=opener(std::move(input));tree->check_password();return tree;
+        }catch(const ArchivePasswordError& e){throw ArchivePasswordError(e.supplied(),credential);}
+    };
+    auto tree=authenticate(open_archive_file_source(outer,policy));
+    auto node=tree->root();
+    unsigned depth=0;
+    for(std::size_t i=0;i<parts.size();++i){
+        if(node->info.kind!=FileKind::directory)throw std::invalid_argument("Nested archive path is not a directory");
+        auto found=tree->find_child(node,parts[i]);
+        if(!found)throw std::runtime_error("Nested archive member is missing");
+        credential/=fs::path(found->windows_name);
+        node=found->info.kind==FileKind::symlink?tree->resolve_link(found):found;
+        if(!node)throw std::runtime_error("Nested archive link target is missing");
+        if(node->info.kind==FileKind::directory)continue;
+        if(node->info.kind!=FileKind::regular||++depth>32)throw std::invalid_argument("Invalid nested archive source");
+        auto source=nested_input(tree,node);
+        if(i+1==parts.size())return nested_password(std::move(source),credential,std::move(password));
+        tree=authenticate(nested_password(std::move(source),credential));
+        node=tree->root();
+    }
+    throw std::invalid_argument("Nested archive source is a directory");
 }
 ProjectedNodePtr project_archive(const std::shared_ptr<ImagePool>& pool,std::shared_ptr<ImagePool::Lease> lease,
     fs::path physical,std::u16string_view prefix,std::u16string_view relative){
     if(!pool||!lease)throw std::invalid_argument("missing archive projection");
     auto parts=components(relative);
     auto path=std::u16string(prefix);
+    auto credential=physical;
     auto tree=lease->tree();
     auto node=tree->root();
     unsigned depth=0;
@@ -278,15 +345,16 @@ ProjectedNodePtr project_archive(const std::shared_ptr<ImagePool>& pool,std::sha
         node=tree->find_child(node,parts[i]);
         if(!node)return {};
         path=child_path(path,node->windows_name);
+        if(!credential.empty())credential/=fs::path(node->windows_name);
         auto target=node->info.kind==FileKind::symlink?tree->resolve_link(node):node;
         if(!supported(target)){if(i+1<parts.size())return {};break;}
         auto projected_name=node->windows_name;
         node=std::move(target);
         if(node->info.kind==FileKind::regular&&(is_image_extension(projected_name)||i+1<parts.size())){
             if(depth>=32)throw std::runtime_error("nested image depth exceeds 32");
-            auto source=std::make_shared<NestedSource>(tree,node);
+            auto source=nested_password(nested_input(tree,node),credential);
             auto key=u"nested:"+to_utf16(std::to_string(reinterpret_cast<std::uintptr_t>(tree.get())))+u":"+tree->path_of(node);
-            try{lease=pool->acquire_source(std::move(key),source,path);}
+            try{lease=pool->acquire_source(std::move(key),source,path,credential);}
             catch(const UnknownArchiveFormat&){if(i+1<parts.size())return {};continue;}
             ++depth;tree=lease->tree();node=tree->root();
         }

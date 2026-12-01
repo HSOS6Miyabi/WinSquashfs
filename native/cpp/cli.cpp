@@ -92,7 +92,7 @@ struct Language {
     }
 };
 std::shared_ptr<ArchiveReader> open_archive(const std::filesystem::path& source,const std::filesystem::path& modules,ArchivePasswordPtr password={}) {
-    std::shared_ptr<const RandomAccessSource> input=open_archive_file_source(source,SourcePolicy::protected_handle,std::move(password));
+    std::shared_ptr<const RandomAccessSource> input=open_archive_path_source(source,make_archive_source_opener(modules),SourcePolicy::protected_handle,std::move(password));
     auto backend=open_decoder_backend(std::move(input),modules);
     auto info=backend->info();
     // A format-specific block size avoids splitting normal SquashFS blocks.

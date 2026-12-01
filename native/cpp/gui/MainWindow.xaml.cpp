@@ -58,7 +58,8 @@ fire_and_forget validate_password_dialog(ContentDialog dialog,ContentDialogButto
         std::exception_ptr error;
         co_await resume_background();
         try{
-            auto tree=make_archive_source_opener(application_directory())(open_archive_file_source(path,SourcePolicy::transient_handle,password));
+            auto opener=make_archive_source_opener(application_directory());
+            auto tree=opener(open_archive_path_source(path,opener,SourcePolicy::transient_handle,password));
             if(!tree->check_password(token))throw std::invalid_argument("Archive contains no encrypted members");
             tree->validate_path();
             if(token.stop_requested())throw std::runtime_error("operation cancelled");
@@ -215,10 +216,13 @@ void MainWindow::unlock_archive(){
 }
 void MainWindow::open_error(fs::path path,int mode,std::u16string drive,std::exception_ptr error){
     try{std::rethrow_exception(error);}
-    catch(const ArchivePasswordError& e){unlock_archive_path(std::move(path),mode,std::move(drive),e.supplied());}
+    catch(const ArchivePasswordError& e){
+        auto credential=e.path().empty()?path:e.path();
+        unlock_archive_path(std::move(credential),mode,std::move(drive),e.supplied(),std::move(path));
+    }
     catch(...){report(error);}
 }
-fire_and_forget MainWindow::unlock_archive_path(fs::path path,int mode,std::u16string drive,bool rejected){
+fire_and_forget MainWindow::unlock_archive_path(fs::path path,int mode,std::u16string drive,bool rejected,fs::path resume_path){
     auto lifetime=get_strong();
     if(busy_||closing_)co_return;
     busy_=true;
@@ -257,14 +261,14 @@ fire_and_forget MainWindow::unlock_archive_path(fs::path path,int mode,std::u16s
         auto result=co_await dialog.ShowAsync();
         input.Password(L"");busy_=false;cancel_password_dialog_={};
         if(closing_)co_return;
-        if(result==ContentDialogResult::Primary)open_image(std::move(path),mode,std::move(drive));
+        if(result==ContentDialogResult::Primary)open_image(resume_path.empty()?std::move(path):std::move(resume_path),mode,std::move(drive));
         else status_.Text(tr(L"Archive opening cancelled",L"已取消打开存档"));
     }catch(...){busy_=false;cancel_password_dialog_={};if(!closing_)report(std::current_exception());}
 }
 void MainWindow::open_image(fs::path path,int mode,std::u16string drive){
     auto opener=make_archive_source_opener(application_directory());
     run([this,path,mode,drive,opener](std::stop_token stop)->std::function<void()>{
-        auto source=open_archive_file_source(path,SourcePolicy::transient_handle);
+        auto source=open_archive_path_source(path,opener,SourcePolicy::transient_handle);
         if(mode==3){
             auto format=detect_format(*source);
             if(format==ArchiveFormat::zip||format==ArchiveFormat::seven_zip||format==ArchiveFormat::rar||source->has_archive_volumes()){

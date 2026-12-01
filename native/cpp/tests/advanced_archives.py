@@ -35,7 +35,7 @@ class Credential(ctypes.Structure):
                 ("TargetAlias", wintypes.LPWSTR), ("UserName", wintypes.LPWSTR)]
 
 def credential_persistence(image):
-    target = "WinArchiveFSPro:archive:" + str(image.resolve()).upper()
+    target = "WinArchiveFSPro:archive:" + str(image.absolute()).upper()
     advapi = ctypes.WinDLL("advapi32", use_last_error=True)
     credential = ctypes.POINTER(Credential)()
     advapi.CredReadW.argtypes = [wintypes.LPCWSTR, wintypes.DWORD, wintypes.DWORD,
@@ -80,16 +80,31 @@ with tempfile.TemporaryDirectory(prefix='archivefs-advanced-') as tmp:
     cli('password-save',image,secret='wrong-password',ok=False)
     assert credential_persistence(image) is None
     cli('password-session',image,secret=password)
-    assert credential_persistence(image) == 1
+    assert credential_persistence(image) == 1, ("session credential persistence", credential_persistence(image))
     try:
         check_read(image,'data.bin',313,data[313:440])
         cli('password-save',image,secret=password)
-        assert credential_persistence(image) == 2
+        assert credential_persistence(image) == 2, ("persistent credential persistence", credential_persistence(image))
         assert '中文.txt' in cli('list',image)
     finally:
         cli('password-forget',image)
     assert credential_persistence(image) is None
     cli('verify',image,ok=False)
+    # Read an encrypted inner archive using its own credential, without extraction.
+    outer=root/'outer.zip'
+    with zipfile.ZipFile(outer,'w',compression=zipfile.ZIP_DEFLATED) as z:
+        z.write(image,'folder/inner.7z')
+    inner=outer/'folder'/'inner.7z'
+    cli('verify',inner,ok=False)
+    check_read(inner,'data.bin',65529,data[65529:65700],password)
+    cli('password-session',inner,secret=password)
+    try:
+        assert credential_persistence(inner)==1
+        check_read(inner,'data.bin',313,data[313:440])
+        assert credential_persistence(outer) is None
+    finally:
+        cli('password-forget',inner)
+    cli('verify',inner,ok=False)
     data_only=root/'data-encrypted.7z'
     create(root,'-t7z','-mhe=off','-ms=off','-p'+password,data_only,'data.bin','中文.txt')
     cli('password-session',data_only,secret='wrong-password',ok=False)
@@ -135,6 +150,19 @@ with tempfile.TemporaryDirectory(prefix='archivefs-advanced-') as tmp:
     assert first.exists() and second.exists()
     check_read(first,'data.bin',65529,data[65529:65700],password)
     check_read(second,'data.bin',len(data)-37,data[-37:],password)
+    nested_split=root/'nested-split.zip'
+    with zipfile.ZipFile(nested_split,'w',compression=zipfile.ZIP_STORED) as z:
+        for part in sorted(root.glob('split.7z.*')):
+            z.write(part,'parts/'+part.name)
+    nested_first=nested_split/'parts'/first.name
+    nested_second=nested_split/'parts'/second.name
+    check_read(nested_second,'data.bin',65529,data[65529:65700],password)
+    cli('password-session',nested_first,secret=password)
+    try:
+        check_read(nested_second,'data.bin',len(data)-37,data[-37:])
+    finally:
+        cli('password-forget',nested_second)
+    cli('verify',nested_first,ok=False)
     saved=second.read_bytes()
     second.unlink()
     cli('verify',first,secret=password,ok=False)
