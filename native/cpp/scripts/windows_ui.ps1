@@ -59,6 +59,18 @@ function Set-ArchivePassword($w,[string]$secret){
   [System.Windows.Forms.SendKeys]::SendWait('^a')
   [System.Windows.Forms.SendKeys]::SendWait($secret)
 }
+function Submit-ArchivePasswordDialog($dialog,[bool]$cancel=$false){
+  # Exercise the dialog's native keyboard interaction. The password box is
+  # also a stable automation element when XAML puts template buttons in a popup.
+  $input=Control $dialog 'ArchivePassword'
+  $input.SetFocus()
+  $null=Wait-Until {
+    $focused=[System.Windows.Automation.AutomationElement]::FocusedElement
+    $focused -and $focused.Current.ProcessId -eq $input.Current.ProcessId -and
+      ($focused.Current.AutomationId -eq 'ArchivePassword' -or $focused.Current.IsPassword)
+  } 'password input keyboard focus'
+  [System.Windows.Forms.SendKeys]::SendWait($(if($cancel){'{ESC}'}else{'{ENTER}'}))
+}
 function Password-Button($w,[string]$name){
   $condition=New-Object System.Windows.Automation.AndCondition(
     (New-Object System.Windows.Automation.PropertyCondition([System.Windows.Automation.AutomationElement]::NameProperty,$name)),
@@ -156,8 +168,6 @@ try{
   Write-Host 'Checking encrypted ZIP fixture'
   $verify=Start-Process $cli -ArgumentList @('verify',('"'+$encrypted+'"')) -Wait -PassThru -NoNewWindow
   if($verify.ExitCode -eq 0){throw 'Encrypted fixture opened without a password'}
-  $unlockLabel=if($Language -eq 'zh-CN'){'解锁'}else{'Unlock'}
-  $cancelLabel=if($Language -eq 'zh-CN'){'取消'}else{'Cancel'}
   $p=Start-Process $gui -ArgumentList @('--open',('"'+$encrypted+'"')) -PassThru
   $w=Window $p 'ArchivePassword'
   $dialog=Find-Id $w 'ArchivePasswordDialog'
@@ -165,7 +175,7 @@ try{
   $remember=(Control $w 'ArchiveRememberPassword').GetCurrentPattern([System.Windows.Automation.TogglePattern]::Pattern)
   if($remember.Current.ToggleState -ne [System.Windows.Automation.ToggleState]::Off){throw 'Archive password must not persist by default'}
   Save-WindowScreenshot $p 'password-required'
-  (Password-Button $dialog $cancelLabel).GetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern).Invoke()
+  Submit-ArchivePasswordDialog $dialog $true
   $null=Wait-Until {!(Find-Id $w 'ArchivePassword')} 'password dialog cancelled'
   $verify=Start-Process $cli -ArgumentList @('verify',('"'+$encrypted+'"')) -Wait -PassThru -NoNewWindow
   if($verify.ExitCode -eq 0){throw 'Cancelled dialog saved a password'}
@@ -175,11 +185,11 @@ try{
   $dialog=Find-Id $w 'ArchivePasswordDialog'
   if(!$dialog -or !(Find-Id $dialog 'ArchivePassword')){$dialog=$w}
   Set-ArchivePassword $dialog 'incorrect'
-  (Password-Button $dialog $unlockLabel).GetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern).Invoke()
+  Submit-ArchivePasswordDialog $dialog
   $null=Wait-Until {$errorText=Find-Id $w 'ArchivePasswordError';$errorText -and ($errorText.Current.Name -match 'Incorrect password|密码错误')} 'incorrect password retry'
   Save-WindowScreenshot $p 'password-retry'
   Set-ArchivePassword $dialog '12345678'
-  (Password-Button $dialog $unlockLabel).GetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern).Invoke()
+  Submit-ArchivePasswordDialog $dialog
   $null=Wait-Until {foreach($item in (Items $w 'FileList')){if($item.Current.Name -like 'foo.txt*'){return $item}}} 'unlocked archive entries'
   $null=Control $w 'MountImage'
   Close-Gui
@@ -197,7 +207,7 @@ try{
   $dialog=Find-Id $w 'ArchivePasswordDialog'
   if(!$dialog -or !(Find-Id $dialog 'ArchivePassword')){$dialog=$w}
   Set-ArchivePassword $dialog '12345678'
-  (Password-Button $dialog $unlockLabel).GetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern).Invoke()
+  Submit-ArchivePasswordDialog $dialog
   $null=Wait-Until {[IO.File]::Exists($unc+'\foo.txt')} 'unlocked UNC archive'
   if(!([IO.File]::ReadAllBytes($unc+'\foo.txt').Length)){throw 'Unlocked UNC archive has no data'}
   $null=Wait-Until {$p.HasExited} 'UNC password window closed'
@@ -221,7 +231,7 @@ try{
   $dialog=Find-Id $w 'ArchivePasswordDialog'
   if(!$dialog -or !(Find-Id $dialog 'ArchivePassword')){$dialog=$w}
   Set-ArchivePassword $dialog '12345678'
-  (Password-Button $dialog $unlockLabel).GetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern).Invoke()
+  Submit-ArchivePasswordDialog $dialog
   $null=Wait-Until {Test-Path (Join-Path $batchOut 'encrypted.zip.extracted\foo.txt')} 'batch extraction resumed'
   $null=Wait-Until {!(Find-Id $w 'ArchivePassword')} 'batch password dialog dismissed'
   Close-Gui
