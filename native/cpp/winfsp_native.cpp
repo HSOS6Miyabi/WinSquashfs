@@ -16,6 +16,9 @@ typedef NTSTATUS* PNTSTATUS;
 #include <winfsp/winfsp.h>
 #include <sddl.h>
 #include <winver.h>
+#include <winioctl.h>
+#include <bcrypt.h>
+#include <map>
 #include <array>
 #include <cstring>
 #include <mutex>
@@ -78,6 +81,33 @@ UINT64 time_value(std::int64_t seconds)noexcept{constexpr auto epoch=11644473600
 void fill_info(const ProjectionInfo& info,FSP_FSCTL_FILE_INFO& result,bool writable=false){result={};result.FileAttributes=(writable?0:FILE_ATTRIBUTE_READONLY)|(info.directory?FILE_ATTRIBUTE_DIRECTORY:FILE_ATTRIBUTE_ARCHIVE)|(info.unavailable?FILE_ATTRIBUTE_SYSTEM|FILE_ATTRIBUTE_OFFLINE:0);result.FileSize=info.directory?0:info.size;result.AllocationSize=result.FileSize>UINT64_MAX-4095?result.FileSize:((result.FileSize+4095)/4096)*4096;result.CreationTime=result.LastWriteTime=result.ChangeTime=time_value(info.modified);result.LastAccessTime=time_value(info.accessed.value_or(info.modified));result.IndexNumber=info.index;}
 NTSTATUS exception_status()noexcept{try{throw;}catch(const std::bad_alloc&){return STATUS_INSUFFICIENT_RESOURCES;}catch(const ArchivePasswordError&){return STATUS_ACCESS_DENIED;}catch(const RemoteFailure& e){switch(e.code()){case RemoteError::missing:return STATUS_OBJECT_NAME_NOT_FOUND;case RemoteError::exists:return STATUS_OBJECT_NAME_COLLISION;case RemoteError::permission:return STATUS_ACCESS_DENIED;case RemoteError::conflict:return STATUS_SHARING_VIOLATION;case RemoteError::unsupported:return STATUS_NOT_SUPPORTED;case RemoteError::timeout:return api().from_win32(ERROR_SEM_TIMEOUT);case RemoteError::offline:return api().from_win32(ERROR_CONNECTION_REFUSED);case RemoteError::not_empty:return STATUS_DIRECTORY_NOT_EMPTY;case RemoteError::no_space:return STATUS_DISK_FULL;default:return STATUS_FILE_INVALID;}}catch(const DeviceFailure& e){switch(e.code()){case DeviceError::unavailable:return api().from_win32(ERROR_CONNECTION_REFUSED);case DeviceError::offline:return api().from_win32(ERROR_DEVICE_NOT_CONNECTED);case DeviceError::permission:return STATUS_ACCESS_DENIED;case DeviceError::missing:return STATUS_OBJECT_NAME_NOT_FOUND;case DeviceError::timeout:return api().from_win32(ERROR_SEM_TIMEOUT);case DeviceError::unsupported:return STATUS_NOT_SUPPORTED;default:return STATUS_FILE_INVALID;}}catch(const std::invalid_argument&){return STATUS_INVALID_PARAMETER;}catch(const std::system_error& e){return api().from_win32(static_cast<ULONG>(e.code().value()));}catch(...){return STATUS_FILE_INVALID;}}
 template<class F>NTSTATUS protect(F&& f)noexcept{try{return f();}catch(...){return exception_status();}}
+class OffloadTokens {
+    using Clock=std::chrono::steady_clock;
+    struct Entry {OffloadSourcePtr source;Clock::time_point expiry;};
+    std::mutex mutex_;
+    std::map<RemoteOffloadToken,Entry> entries_;
+    void prune(Clock::time_point now){
+        std::erase_if(entries_,[now](const auto& entry){return entry.second.expiry<=now;});
+    }
+public:
+    RemoteOffloadToken issue(OffloadSourcePtr source,std::uint32_t ttl){
+        const auto duration=std::chrono::milliseconds(ttl?std::min(ttl,300000u):60000u);
+        std::lock_guard lock(mutex_);auto now=Clock::now();prune(now);
+        if(entries_.size()>=256)throw RemoteFailure(RemoteError::unsupported,"Offload token capacity reached");
+        RemoteOffloadToken token{};
+        do{
+            if(BCryptGenRandom(nullptr,token.data(),static_cast<ULONG>(token.size()),BCRYPT_USE_SYSTEM_PREFERRED_RNG)<0)
+                throw std::runtime_error("Cannot generate offload token");
+        }while(entries_.contains(token));
+        entries_.emplace(token,Entry{std::move(source),now+duration});
+        return token;
+    }
+    OffloadSourcePtr find(const RemoteOffloadToken& token){
+        std::lock_guard lock(mutex_);prune(Clock::now());
+        auto it=entries_.find(token);return it==entries_.end()?OffloadSourcePtr{}:it->second.source;
+    }
+};
+OffloadTokens& offload_tokens(){static OffloadTokens store;return store;}
 constexpr UINT32 forbidden=FILE_WRITE_DATA|FILE_APPEND_DATA|FILE_WRITE_EA|FILE_WRITE_ATTRIBUTES|DELETE|WRITE_DAC|WRITE_OWNER;
 }
 struct NativeMount::Impl {
@@ -182,10 +212,37 @@ struct NativeMount::Impl {
         auto node=s.projection->open(narrow(name));if(node)c.node=std::move(node);
         return STATUS_SUCCESS;
     });}
-    static NTSTATUS control(FSP_FILE_SYSTEM* fs,PVOID raw,UINT32 code,PVOID input,ULONG input_size,PVOID,ULONG,PULONG transferred)noexcept{return protect([&]()->NTSTATUS{
+    static NTSTATUS control(FSP_FILE_SYSTEM* fs,PVOID raw,UINT32 code,PVOID input,ULONG input_size,PVOID output,ULONG output_size,PULONG transferred)noexcept{return protect([&]()->NTSTATUS{
         *transferred=0;auto& s=self(fs);
-        if(code!=remote_control_code||!raw||!input||!s.projection->writable_volume())return STATUS_INVALID_DEVICE_REQUEST;
+        if(!raw||!input||!s.projection->writable_volume())return STATUS_INVALID_DEVICE_REQUEST;
         auto& c=context(raw);
+        if(code==remote_offload_read_control||code==FSCTL_OFFLOAD_READ){
+            if(!(c.access&FILE_READ_DATA))return STATUS_ACCESS_DENIED;
+            if(input_size!=sizeof(RemoteOffloadReadInput))return STATUS_INVALID_PARAMETER;
+            if(!output||output_size<sizeof(RemoteOffloadReadOutput))return STATUS_BUFFER_TOO_SMALL;
+            RemoteOffloadReadInput req;std::memcpy(&req,input,sizeof(req));
+            if(req.size!=sizeof(req)||req.flags||req.reserved||!req.length||
+               req.offset>UINT64_MAX-req.length)return STATUS_INVALID_PARAMETER;
+            auto source=s.projection->prepare_offload(c.node,req.offset,req.length);
+            if(!source)return STATUS_NOT_SUPPORTED;
+            RemoteOffloadReadOutput result;
+            result.length=source->length;result.token=offload_tokens().issue(std::move(source),req.ttl_ms);
+            std::memcpy(output,&result,sizeof(result));*transferred=sizeof(result);return STATUS_SUCCESS;
+        }
+        if(code==remote_offload_write_control||code==FSCTL_OFFLOAD_WRITE){
+            if(!(c.access&FILE_WRITE_DATA)||!s.projection->writable(c.node))return STATUS_ACCESS_DENIED;
+            if(input_size!=sizeof(RemoteOffloadWriteInput))return STATUS_INVALID_PARAMETER;
+            if(!output||output_size<sizeof(RemoteOffloadWriteOutput))return STATUS_BUFFER_TOO_SMALL;
+            RemoteOffloadWriteInput req;std::memcpy(&req,input,sizeof(req));
+            if(req.size!=sizeof(req)||req.flags||!req.length||
+               req.offset>UINT64_MAX-req.length||req.transfer_offset>UINT64_MAX-req.length)return STATUS_INVALID_PARAMETER;
+            auto source=offload_tokens().find(req.token);
+            if(!source)return STATUS_INVALID_PARAMETER;
+            if(!s.projection->write_offload(c.node,source,req.offset,req.transfer_offset,req.length))return STATUS_NOT_SUPPORTED;
+            RemoteOffloadWriteOutput result;result.length=req.length;
+            std::memcpy(output,&result,sizeof(result));*transferred=sizeof(result);return STATUS_SUCCESS;
+        }
+        if(code!=remote_control_code)return STATUS_INVALID_DEVICE_REQUEST;
         if(!(c.access&FILE_READ_DATA))return STATUS_ACCESS_DENIED;
         auto command=decode_remote_control(std::span(static_cast<const std::byte*>(input),input_size));
         if(!s.projection->writable(c.node))return STATUS_ACCESS_DENIED;

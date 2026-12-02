@@ -4,6 +4,7 @@
 #include "remote_cache_profiles.hpp"
 #ifdef ARCHIVEFS_WITH_WINFSP
 #include "winfsp_native.hpp"
+#include "remote_control.hpp"
 #include <windows.h>
 #endif
 #include <archive.h>
@@ -190,6 +191,31 @@ void test_s3_mount(RemoteConnection c){
     check(fs::remove(dir/L"empty"/L"renamed"),"S3 nested directory deletion");
     check(fs::remove(dir/L"empty"),"S3 empty directory deletion");
     check(remote->list("/").empty(),"S3 mounted directory cleanup");
+    // Test token transfer between two independently opened WinFsp handles.
+    // Preallocation keeps the filesystem's cached destination size unchanged.
+    std::string source_data(4096,'A');
+    remote->replace("/offload-source",source_data.size(),bytes(source_data),{},true);
+    remote->replace("/offload-target",source_data.size(),bytes(std::string(source_data.size(),'Z')),{},true);
+    {
+        constexpr DWORD shares=FILE_SHARE_READ|FILE_SHARE_WRITE|FILE_SHARE_DELETE;
+        Handle src{CreateFileW((dir/L"offload-source").c_str(),GENERIC_READ,shares,nullptr,OPEN_EXISTING,FILE_FLAG_NO_BUFFERING,nullptr)};
+        Handle dst{CreateFileW((alias/L"offload-target").c_str(),GENERIC_READ|GENERIC_WRITE,shares,nullptr,OPEN_EXISTING,FILE_FLAG_NO_BUFFERING,nullptr)};
+        check(src.value!=INVALID_HANDLE_VALUE&&dst.value!=INVALID_HANDLE_VALUE,"offload handles");
+        RemoteOffloadReadInput request;request.length=source_data.size();
+        RemoteOffloadReadOutput ticket;
+        check(DeviceIoControl(src.value,remote_offload_read_control,&request,sizeof(request),&ticket,sizeof(ticket),&done,nullptr)!=0&&
+              done==sizeof(ticket)&&ticket.length==source_data.size(),"issue offload token");
+        RemoteOffloadWriteInput write;write.length=ticket.length;write.token=ticket.token;
+        RemoteOffloadWriteOutput result;
+        auto bad=write;bad.token[0]^=1;
+        check(!DeviceIoControl(dst.value,remote_offload_write_control,&bad,sizeof(bad),&result,sizeof(result),&done,nullptr),"reject unknown token");
+        check(!DeviceIoControl(src.value,remote_offload_write_control,&write,sizeof(write),&result,sizeof(result),&done,nullptr),"reject write on read-only handle");
+        check(DeviceIoControl(dst.value,remote_offload_write_control,&write,sizeof(write),&result,sizeof(result),&done,nullptr)!=0&&
+              done==sizeof(result)&&result.length==source_data.size(),"transfer offload token");
+        check(read(*remote,"/offload-target")==source_data,"offload bytes committed");
+    }
+    remote->remove("/offload-source",false);remote->remove("/offload-target",false);
+    std::cout<<"PASS WinFsp private offload controls, token validation and access checks\n";
     std::cout<<"PASS actual WinFsp S3 UNC create/read/random-write/resize/flush/rename/delete and aliases\n";
 }
 #endif
@@ -303,6 +329,15 @@ int main(int argc,char** argv){
             check(read(*t,"/offload-target")=="0123456789"&&ns->query_info(target).size==10,"offload bytes and live destination metadata");
             std::array<std::byte,10> result{};check(ns->read(target,0,result)==10&&!std::memcmp(result.data(),"0123456789",10),"live handle sees offloaded bytes");
             check(!std::filesystem::exists(cache),"offload avoids local write cache");
+            t->replace("/offload-sized",0,{}, {},true);
+            auto sized=p->open(u"\\test\\offload-sized");
+            check(static_cast<bool>(sized),"preallocated offload destination");
+            p->resize(sized,10);
+            check(p->query_info(sized).size==10,"destination preallocation");
+            check(p->write_offload(sized,ticket,0,0,10),"offload into preallocated destination");
+            p->flush(sized);
+            check(read(*t,"/offload-sized")=="0123456789","flush preserves offloaded bytes");
+            t->remove("/offload-sized",false);
             auto stale=p->prepare_offload(source,0,10);check(static_cast<bool>(stale),"second offload ticket");
             t->replace("/offload-source",10,bytes("abcdefghij"),t->stat("/offload-source").revision);
             bool conflict=false;
