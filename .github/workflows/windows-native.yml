@@ -38,6 +38,14 @@ jobs:
     timeout-minutes: 180
     steps:
       - uses: actions/checkout@v4
+      - name: Restore verified NSIS installer
+        uses: actions/cache@v4
+        with:
+          path: artifacts/nsis/nsis-3.13-setup.exe
+          key: archivefs-nsis-3.13-DB9A1038BBC0E53FEF24F423FD609979BD578E942F1BE1198DB186D1C42652A3
+      - name: Install and test NSIS toolchain
+        shell: pwsh
+        run: ./scripts/test-nsis.ps1
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'

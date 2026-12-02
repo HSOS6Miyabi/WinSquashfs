@@ -93,42 +93,68 @@ function Test-ComboSelection($w,[string]$id,[string]$name){
   }
   return $true
 }
-function Choose($w,[string]$id,[string]$name){
-  $element=Control $w $id
-  if(Test-ComboSelection $w $id $name){return}
-  $expand=$element.GetCurrentPattern([System.Windows.Automation.ExpandCollapsePattern]::Pattern)
-  for($attempt=0;$attempt -lt 3;$attempt++){
-    try{
-      if($expand.Current.ExpandCollapseState -ne [System.Windows.Automation.ExpandCollapseState]::Expanded){$expand.Expand()}
-      $item=Wait-Until {Find-ComboOption $w $element $name} "combo option $name" 3
-      $item.GetCurrentPattern([System.Windows.Automation.SelectionItemPattern]::Pattern).Select()
-      $null=Wait-Until {Test-ComboSelection $w $id $name} "applied combo selection $name" 5
-      if($expand.Current.ExpandCollapseState -eq [System.Windows.Automation.ExpandCollapseState]::Expanded){$expand.Collapse()}
-      $null=Wait-Until {Test-ComboSelection $w $id $name} "retained combo selection $name" 5
-      return
-    }catch{
-      try{$expand.Collapse()}catch{}
-      $element=Control $w $id
-      $expand=$element.GetCurrentPattern([System.Windows.Automation.ExpandCollapsePattern]::Pattern)
+function Confirm-ComboSelection($w,[string]$id,[string]$name){
+  $script:comboStableSince=$null
+  $null=Wait-Until {
+    $combo=Find-Id $w $id
+    if(!$combo){$script:comboStableSince=$null;return $false}
+    $state=$combo.GetCurrentPattern([System.Windows.Automation.ExpandCollapsePattern]::Pattern).Current.ExpandCollapseState
+    if($state -ne [System.Windows.Automation.ExpandCollapseState]::Collapsed -or !(Test-ComboSelection $w $id $name)){
+      $script:comboStableSince=$null
+      return $false
     }
-  }
+    if($null -eq $script:comboStableSince){$script:comboStableSince=[DateTime]::UtcNow}
+    return ([DateTime]::UtcNow-$script:comboStableSince).TotalMilliseconds -ge 1000
+  } "committed combo selection $id=$name" 8
+}
+function Choose($w,[string]$id,[string]$name){
   $choices=switch($id){
     'RemoteProtocol' {@('WebDAV','S3','FTP','FTPS','SFTP','SCP')}
     'RemoteCacheMode' {if($Language -eq 'zh-CN'){@('自动','写回','直接')}else{@('Automatic','Write back','Direct')}}
     default {@()}
   }
   $index=[Array]::IndexOf([object[]]@($choices),$name)
-  if($index -lt 0){throw "Cannot select combo option $name"}
-  # Exercise the native keyboard selector when the popup is hosted in a
-  # separate accessibility tree. Confirm the resulting selection.
-  $element=Show-Control $w $id
-  $point=$element.GetClickablePoint()
-  $p.Refresh()
-  if(!(Activate-TestWindow $p)){throw 'Cannot activate the application for keyboard selection'}
-  [WindowCapture]::Click([int]$point.X,[int]$point.Y)
-  if([WindowCapture]::ForegroundProcessId() -ne $p.Id){throw 'Combo keyboard input would target a different process'}
-  [System.Windows.Forms.SendKeys]::SendWait('{HOME}'+('{DOWN}'*$index)+'{ENTER}')
-  $null=Wait-Until {Test-ComboSelection $w $id $name} "keyboard combo selection $name" 10
+  for($attempt=0;$attempt -lt 3;$attempt++){
+    try{
+      $element=Show-Control $w $id
+      if(Test-ComboSelection $w $id $name){
+        Confirm-ComboSelection $w $id $name
+        return
+      }
+      if(!(Activate-TestWindow $p)){throw 'Cannot activate application for combo selection'}
+      $expand=$element.GetCurrentPattern([System.Windows.Automation.ExpandCollapsePattern]::Pattern)
+      if($expand.Current.ExpandCollapseState -eq [System.Windows.Automation.ExpandCollapseState]::Expanded){$expand.Collapse()}
+      $element.SetFocus()
+      $expand.Expand()
+      $null=Wait-Until {
+        $current=Find-Id $w $id
+        $current -and $current.GetCurrentPattern([System.Windows.Automation.ExpandCollapsePattern]::Pattern).Current.ExpandCollapseState -eq [System.Windows.Automation.ExpandCollapseState]::Expanded
+      } "expanded combo $id" 5
+      $item=$null
+      try{$item=Wait-Until {Find-ComboOption $w $element $name} "combo option $name" 3}catch{}
+      if($item -and !$item.Current.IsOffscreen -and $attempt -eq 0){
+        $point=$item.GetClickablePoint()
+        [WindowCapture]::Click([int]$point.X,[int]$point.Y)
+      }elseif($index -ge 0){
+        # Enter commits the highlighted choice in WinUI's default selection mode.
+        if([WindowCapture]::ForegroundProcessId() -ne $p.Id){throw 'Combo input would target a different process'}
+        [System.Windows.Forms.SendKeys]::SendWait('{HOME}'+('{DOWN}'*$index)+'{ENTER}')
+      }elseif($item){
+        $item.GetCurrentPattern([System.Windows.Automation.SelectionItemPattern]::Pattern).Select()
+        [System.Windows.Forms.SendKeys]::SendWait('{ENTER}')
+      }else{throw "Cannot find combo option $name"}
+      Confirm-ComboSelection $w $id $name
+      return
+    }catch{
+      Write-Host "Combo $id selection attempt $($attempt+1): $($_.Exception.Message)"
+      try{
+        $current=Find-Id $w $id
+        if($current){$pattern=$current.GetCurrentPattern([System.Windows.Automation.ExpandCollapsePattern]::Pattern);if($pattern.Current.ExpandCollapseState -eq [System.Windows.Automation.ExpandCollapseState]::Expanded){$pattern.Collapse()}}
+      }catch{}
+    }
+  }
+  if($p -and !$p.HasExited){Save-WindowScreenshot $p "combo-$id-failure"}
+  throw "Cannot commit combo selection $id=$name"
 }
 function Items($w,[string]$id){$list=Control $w $id;$cond=New-Object System.Windows.Automation.PropertyCondition([System.Windows.Automation.AutomationElement]::ControlTypeProperty,[System.Windows.Automation.ControlType]::ListItem);$list.FindAll([System.Windows.Automation.TreeScope]::Descendants,$cond)}
 function Send-LiteralText([string]$value){
@@ -296,6 +322,14 @@ function Expand-Remote($w,[string]$id){
 function Choose-Remote($w,[string]$id,[string]$name){
   $null=Show-Control $w $id
   Choose $w $id $name
+  if($id -eq 'RemoteProtocol'){
+    $prefix=@{WebDAV='dav';S3='s3';FTP='ftp';FTPS='ftps';SFTP='sftp';SCP='scp'}[$name]
+    $null=Wait-Until {
+      $preview=Find-Id $w 'RemoteUncPreview'
+      $preview -and $preview.Current.Name.Contains(('\\$sfs\'+$prefix+'\'))
+    } "UNC preview for $name" 10
+    Confirm-ComboSelection $w $id $name
+  }
 }
 function Close-Gui {if($script:p -and !$script:p.HasExited){$script:p.CloseMainWindow()|Out-Null;if(!$script:p.WaitForExit(10000)){$script:p.Kill();throw 'GUI did not exit'}};$script:p=$null}
 try{

@@ -1007,6 +1007,7 @@ void MainWindow::remote_editor(std::vector<RemoteConnection> profiles,int index)
     auto changed=[weak_update](auto const&,auto const&){if(auto f=weak_update.lock())(*f)();};
     for(auto const& field:{name,endpoint,root,user,bucket,region,fingerprint,key,shell_root,ca})field.TextChanged(changed);
     secret.PasswordChanged(changed);session.PasswordChanged(changed);protocol.SelectionChanged(changed);mode.SelectionChanged(changed);
+    protocol.DropDownClosed(changed);mode.DropDownClosed(changed);
     for(auto const& field:{ssh,sudo,partial,implicit_tls,readonly}){field.Checked(changed);field.Unchecked(changed);}
     for(auto const& field:{cache,read_cache,ttl,timeout})field.ValueChanged(changed);
     (*update)();

@@ -25,6 +25,14 @@ jobs:
     steps:
       - run: git config --global core.autocrlf input
       - uses: actions/checkout@v4
+      - name: Restore verified NSIS installer
+        uses: actions/cache@v4
+        with:
+          path: artifacts/nsis/nsis-3.13-setup.exe
+          key: archivefs-nsis-3.13-DB9A1038BBC0E53FEF24F423FD609979BD578E942F1BE1198DB186D1C42652A3
+      - name: Install and test NSIS toolchain
+        shell: pwsh
+        run: ./scripts/test-nsis.ps1
       - name: Prepare hosted interactive desktop
         shell: pwsh
         run: ./scripts/prepare-ci-desktop.ps1
