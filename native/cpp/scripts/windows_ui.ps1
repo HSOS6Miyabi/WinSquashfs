@@ -59,34 +59,36 @@ function Set-ArchivePassword($w,[string]$secret){
   [System.Windows.Forms.SendKeys]::SendWait('^a')
   [System.Windows.Forms.SendKeys]::SendWait($secret)
 }
-function Submit-ArchivePasswordDialog($dialog,[bool]$cancel=$false){
-  # Exercise the dialog's native keyboard interaction. The password box is
-  # also a stable automation element when XAML puts template buttons in a popup.
-  $input=Control $dialog 'ArchivePassword'
-  $input.SetFocus()
-  $null=Wait-Until {
-    $focused=[System.Windows.Automation.AutomationElement]::FocusedElement
-    $focused -and $focused.Current.ProcessId -eq $input.Current.ProcessId -and
-      ($focused.Current.AutomationId -eq 'ArchivePassword' -or $focused.Current.IsPassword)
-  } 'password input keyboard focus'
-  [System.Windows.Forms.SendKeys]::SendWait($(if($cancel){'{ESC}'}else{'{ENTER}'}))
-}
-function Password-Button($w,[string]$name){
-  $condition=New-Object System.Windows.Automation.AndCondition(
-    (New-Object System.Windows.Automation.PropertyCondition([System.Windows.Automation.AutomationElement]::NameProperty,$name)),
-    (New-Object System.Windows.Automation.PropertyCondition([System.Windows.Automation.AutomationElement]::ControlTypeProperty,[System.Windows.Automation.ControlType]::Button)))
-  Wait-Until {
-    foreach($button in $w.FindAll([System.Windows.Automation.TreeScope]::Descendants,$condition)){
-      if($button.Current.IsEnabled -and !$button.Current.IsOffscreen){return $button}
-    }
-    $desktop=[System.Windows.Automation.AutomationElement]::RootElement
-    $processCondition=New-Object System.Windows.Automation.PropertyCondition([System.Windows.Automation.AutomationElement]::ProcessIdProperty,$p.Id)
-    foreach($window in $desktop.FindAll([System.Windows.Automation.TreeScope]::Children,$processCondition)){
-      foreach($button in $window.FindAll([System.Windows.Automation.TreeScope]::Descendants,$condition)){
-        if($button.Current.IsEnabled -and !$button.Current.IsOffscreen){return $button}
+function Invoke-DialogAction($w,[string]$id,[bool]$primary){
+  $part=if($primary){'PrimaryButton'}else{'CloseButton'}
+  $target=$id+$part
+  try {
+    $element=Wait-Until {
+      $candidate=Find-Id $w $target
+      if(!$candidate){
+        $dialog=Find-Id $w $id
+        if($dialog){$candidate=Find-Id $dialog $part}
       }
+      if($candidate -and $candidate.Current.IsEnabled){return $candidate}
+    } "dialog button $target"
+    $element.GetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern).Invoke()
+  }catch{
+    # Print only accessibility metadata, never password contents.
+    $all=$w.FindAll([System.Windows.Automation.TreeScope]::Descendants,[System.Windows.Automation.Condition]::TrueCondition)
+    foreach($element in $all){
+      try{
+        $c=$element.Current
+        if($c.ControlType -eq [System.Windows.Automation.ControlType]::Button -or $c.AutomationId -like '*Dialog*'){
+          Write-Host ("UIA button/dialog: id={0}; name={1}; enabled={2}; offscreen={3}" -f $c.AutomationId,$c.Name,$c.IsEnabled,$c.IsOffscreen)
+        }
+      }catch{}
     }
-  } "password dialog button $name"
+    if($p -and !$p.HasExited){Save-WindowScreenshot $p "dialog-$target-failure"}
+    throw
+  }
+}
+function Submit-ArchivePasswordDialog($dialog,[bool]$cancel=$false){
+  Invoke-DialogAction $dialog 'ArchivePasswordDialog' (!$cancel)
 }
 function Show-Control($w,[string]$id,[bool]$enabled=$true){
   $element=Control $w $id $enabled
@@ -142,8 +144,8 @@ function Assert-RemoteEnabled($w,[string]$id,[bool]$expected){
   $null=Wait-Until {(Control $w $id $false).Current.IsEnabled -eq $expected} "$id enabled=$expected"
 }
 function Remote-DialogButton($w,[string]$id,[string]$name){
-  $dialog=Control $w $id $false
-  (Password-Button $dialog $name).GetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern).Invoke()
+  $primary=($name -in @('Discard changes','放弃修改','Remove','删除'))
+  Invoke-DialogAction $w $id $primary
 }
 function Expand-Remote($w,[string]$id){
   $element=Show-Control $w $id
@@ -186,7 +188,7 @@ try{
   if(!$dialog -or !(Find-Id $dialog 'ArchivePassword')){$dialog=$w}
   Set-ArchivePassword $dialog 'incorrect'
   Submit-ArchivePasswordDialog $dialog
-  $null=Wait-Until {$errorText=Find-Id $w 'ArchivePasswordError';$errorText -and ($errorText.Current.Name -match 'Incorrect password|密码错误')} 'incorrect password retry'
+  $null=Wait-Until {$errorText=Find-Id $w 'ArchivePasswordError';$errorText -and ($errorText.Current.Name -match 'Incorrect password|密码错误') -and (Control $w 'ArchivePassword').Current.IsEnabled} 'incorrect password retry'
   Save-WindowScreenshot $p 'password-retry'
   Set-ArchivePassword $dialog '12345678'
   Submit-ArchivePasswordDialog $dialog
