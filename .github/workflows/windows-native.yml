@@ -191,7 +191,7 @@ jobs:
           name: erofs-native
           path: artifacts/native
       - uses: ./.github/actions/install-winfsp
-      - uses: ./.github/actions/msvc-dev-cmd
+      - uses: ilammy/msvc-dev-cmd@v1
       - name: Restore compiler cache
         id: compiler-cache
         uses: mozilla-actions/sccache-action@v0.0.11
@@ -386,7 +386,7 @@ jobs:
         with:
           python-version: '3.12'
       - uses: ./.github/actions/install-winfsp
-      - uses: ./.github/actions/msvc-dev-cmd
+      - uses: ilammy/msvc-dev-cmd@v1
       - name: Restore compiler cache
         id: compiler-cache
         uses: mozilla-actions/sccache-action@v0.0.11
@@ -575,8 +575,9 @@ jobs:
       needs.architecture-compatibility.result == 'success' &&
       needs.remote-protocols.result == 'success' &&
       needs.alternate-distributions.result == 'success' &&
-      needs.unc-kernel-live.result == 'success' }}
-    needs: [mode, windows, windows-core, installer-runtime, product-upgrade, linux-sanitizers, architecture-compatibility, remote-protocols, alternate-distributions, unc-kernel-live]
+      needs.unc-kernel-live.result == 'success' &&
+      (needs.release.result == 'success' || needs.release.result == 'skipped') }}
+    needs: [mode, windows, windows-core, installer-runtime, product-upgrade, linux-sanitizers, architecture-compatibility, remote-protocols, alternate-distributions, unc-kernel-live, release]
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -628,7 +629,7 @@ jobs:
       - uses: actions/setup-python@v7
         with:
           python-version: '3.12'
-      - name: Restore x64 native tools and EROFS from CI dependency prerelease
+      - name: Restore x64 native tools and EROFS from latest product Release
         if: matrix.arch == 'x64'
         shell: pwsh
         env:
@@ -637,10 +638,10 @@ jobs:
           EROFS_KEY: archivefs-erofs-${{ hashFiles('native/erofs-reader.c', 'scripts/build-erofs.sh', 'native/cpp/scripts/erofs_binary.py', 'native/cpp/erofs_abi.c') }}
         run: |
           python scripts/ci-dependency-bundle.py restore native-x64 $env:NATIVE_KEY --root artifacts/cache-check
-          if($LASTEXITCODE -or !(Test-Path artifacts/cache-check/native/winsqfs-native.dll)){throw 'x64 native CI cache restore failed'}
+          if($LASTEXITCODE -or !(Test-Path artifacts/cache-check/native/winsqfs-native.dll)){throw 'x64 native latest Release cache restore failed'}
           python scripts/ci-dependency-bundle.py restore erofs-x64 $env:EROFS_KEY --root artifacts/cache-check
-          if($LASTEXITCODE -or !(Test-Path artifacts/cache-check/erofs/winsqfs-erofs.dll)){throw 'EROFS CI cache restore failed'}
-      - name: Restore architecture-native decoders from CI dependency prerelease
+          if($LASTEXITCODE -or !(Test-Path artifacts/cache-check/erofs/winsqfs-erofs.dll)){throw 'EROFS latest Release cache restore failed'}
+      - name: Restore architecture-native decoders from latest product Release
         if: matrix.arch != 'x64'
         shell: pwsh
         env:
@@ -648,15 +649,15 @@ jobs:
           CACHE_KEY: archivefs-native-decoders-v1-${{ matrix.arch }}-${{ matrix.runner }}-${{ hashFiles('scripts/build-alternate-readers.sh', 'native/cpp/squashfs_parallel.c', 'native/erofs-reader.c', 'native/cpp/erofs_abi.c', 'native/cpp/scripts/erofs_binary.py', 'native/cpp/scripts/squashfs_creator_patch.py', 'native/cpp/tests/getsubopt_compat.c') }}
         run: |
           python scripts/ci-dependency-bundle.py restore decoders-${{ matrix.arch }} $env:CACHE_KEY --root artifacts/cache-check
-          if($LASTEXITCODE -or !(Test-Path artifacts/cache-check/decoder-cache-${{ matrix.arch }}/winsqfs-erofs.dll)){throw 'Native decoder CI cache restore failed'}
-      - name: Restore DwarFS and vcpkg build cache from CI dependency prerelease
+          if($LASTEXITCODE -or !(Test-Path artifacts/cache-check/decoder-cache-${{ matrix.arch }}/winsqfs-erofs.dll)){throw 'Native decoder latest Release cache restore failed'}
+      - name: Restore DwarFS and vcpkg build cache from latest product Release
         shell: pwsh
         env:
           GH_TOKEN: ${{ github.token }}
           DWARFS_KEY: archivefs-dwarfs-complete-v3-${{ matrix.arch }}-${{ hashFiles('native/cpp/scripts/build.ps1') }}
         run: |
           python scripts/ci-dependency-bundle.py restore dwarfs-${{ matrix.arch }} $env:DWARFS_KEY --root artifacts/dwarfs-cache-check
-          if($LASTEXITCODE -or !(Test-Path artifacts/dwarfs-cache-check/dwarfs-install/bin/mkdwarfs.exe)){throw 'DwarFS CI cache restore failed'}
+          if($LASTEXITCODE -or !(Test-Path artifacts/dwarfs-cache-check/dwarfs-install/bin/mkdwarfs.exe)){throw 'DwarFS latest Release cache restore failed'}
           if(!(Get-ChildItem artifacts/dwarfs-cache-check/vcpkg-installed -File -Recurse | Select-Object -First 1)){throw 'vcpkg CI cache restore is empty'}
           & artifacts/dwarfs-cache-check/dwarfs-install/bin/mkdwarfs.exe --version
           if($LASTEXITCODE){throw 'Restored mkdwarfs executable failed'}
@@ -677,7 +678,7 @@ jobs:
       - uses: ./.github/actions/install-winfsp
         with:
           architecture: ${{ matrix.arch }}
-      - name: Verify CI dependency prerelease with real archives and mounted filesystems
+      - name: Verify latest product Release cache with real archives and mounted filesystems
         shell: pwsh
         run: |
           python -u native/cpp/scripts/windows_integration.py "artifacts/${{ matrix.distribution }}"

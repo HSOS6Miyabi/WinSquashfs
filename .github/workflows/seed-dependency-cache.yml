@@ -1,9 +1,9 @@
-name: Seed persistent CI dependency cache
+name: Seed latest product Release dependency cache
 on:
   workflow_dispatch:
     inputs:
       source_run_id:
-        description: 'Validated run whose dependency bundles should be stored in the CI dependency prerelease'
+        description: 'Validated run whose dependency bundles should be attached to the latest published product Release'
         required: true
         type: string
   push:
@@ -120,7 +120,7 @@ jobs:
           if found != set(expected):
               raise SystemExit("Incomplete set of native dependency bundles")
           PY
-      - name: Publish to CI dependency prerelease and restore verified dependency bundles
+      - name: Publish to latest product Release and restore verified dependency bundles
         env:
           GH_TOKEN: ${{ github.token }}
         run: python3 scripts/ci-dependency-bundle.py publish
@@ -168,14 +168,14 @@ jobs:
         run: |
           python scripts/ci-dependency-bundle.py restore decoders-${{ matrix.arch }} $env:CACHE_KEY --root artifacts/cache-check
           if($LASTEXITCODE -or !(Test-Path artifacts/cache-check/decoder-cache-${{ matrix.arch }}/winsqfs-erofs.dll)){throw 'Native decoder bundle restore failed'}
-      - name: Restore DwarFS and vcpkg build cache from CI dependency prerelease
+      - name: Restore DwarFS and vcpkg build cache from latest product Release
         shell: pwsh
         env:
           GH_TOKEN: ${{ github.token }}
           DWARFS_KEY: archivefs-dwarfs-complete-v3-${{ matrix.arch }}-${{ hashFiles('native/cpp/scripts/build.ps1') }}
         run: |
           python scripts/ci-dependency-bundle.py restore dwarfs-${{ matrix.arch }} $env:DWARFS_KEY --root artifacts/dwarfs-cache-check
-          if($LASTEXITCODE -or !(Test-Path artifacts/dwarfs-cache-check/dwarfs-install/bin/mkdwarfs.exe)){throw 'DwarFS CI cache restore failed'}
+          if($LASTEXITCODE -or !(Test-Path artifacts/dwarfs-cache-check/dwarfs-install/bin/mkdwarfs.exe)){throw 'DwarFS latest Release cache restore failed'}
           if(!(Get-ChildItem artifacts/dwarfs-cache-check/vcpkg-installed -File -Recurse | Select-Object -First 1)){throw 'vcpkg CI cache restore is empty'}
           & artifacts/dwarfs-cache-check/dwarfs-install/bin/mkdwarfs.exe --version
           if($LASTEXITCODE){throw 'Restored mkdwarfs executable failed'}
