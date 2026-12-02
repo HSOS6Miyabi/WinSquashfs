@@ -38,6 +38,7 @@ jobs:
         if: steps.native-decoders.outputs.cache-hit != 'true'
         with:
           msystem: ${{ matrix.msystem }}
+          release: ${{ matrix.arch != 'x86' }}
           update: true
           suppress-deprecation-warnings: msystem-mingw32
           install: git curl autoconf automake libtool make pkgconf python
@@ -215,6 +216,7 @@ jobs:
           path: ~/.nuget/packages
           key: archivefs-winui-v1-${{ matrix.arch }}-${{ hashFiles('native/cpp/gui/WinArchiveFSPro.vcxproj') }}
       - name: Assemble architecture-native application
+        id: assemble
         shell: pwsh
         run: ./native/cpp/scripts/package_alternate.ps1 -Architecture ${{ matrix.arch }}
       - uses: actions/upload-artifact@v4
@@ -248,7 +250,7 @@ jobs:
           ./native/cpp/scripts/windows_ui.ps1 -AppDirectory $out -Language en-US -Suite Remote
           ./native/cpp/scripts/windows_ui.ps1 -AppDirectory $out -Language zh-CN -Suite Remote
       - name: Archive interaction and localization
-        if: success() || failure()
+        if: ${{ !cancelled() && steps.assemble.outcome == 'success' }}
         shell: powershell
         timeout-minutes: 25
         run: |
@@ -260,9 +262,7 @@ jobs:
         timeout-minutes: 30
         run: |
           $arch='${{ matrix.arch }}'
-          choco install nsis --yes --no-progress
-          if($LASTEXITCODE){exit $LASTEXITCODE}
-          $nsis=Join-Path ([Environment]::GetEnvironmentVariable('ProgramFiles(x86)')) 'NSIS\makensis.exe'
+          $nsis=./scripts/install-nsis.ps1
           $props=([xml](Get-Content Directory.Build.props -Raw)).Project.PropertyGroup
           & $nsis "/DPRODUCT_VERSION=$($props.Version)" "/DWINFSP_MIN_VERSION=$($props.WinFspRuntimeVersion).0" "/DPRODUCT_ARCH=$arch" "/DDIST_DIR=..\artifacts\dist-$arch" installer/WinArchiveFSPro.nsi
           if($LASTEXITCODE){exit $LASTEXITCODE}

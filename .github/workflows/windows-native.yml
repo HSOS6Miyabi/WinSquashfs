@@ -4,6 +4,11 @@ on:
     branches: ['main']
     tags: ['v*']
   workflow_dispatch:
+    inputs:
+      publish:
+        description: 'Publish the tested version from main'
+        type: boolean
+        default: false
 permissions:
   contents: read
 concurrency:
@@ -160,9 +165,7 @@ jobs:
       - name: Build installer
         shell: pwsh
         run: |
-          choco install nsis --yes --no-progress
-          if ($LASTEXITCODE) { exit $LASTEXITCODE }
-          $nsis=Join-Path ([Environment]::GetEnvironmentVariable('ProgramFiles(x86)')) 'NSIS\makensis.exe'
+          $nsis=./scripts/install-nsis.ps1
           $version=([xml](Get-Content Directory.Build.props -Raw)).Project.PropertyGroup.Version
           $runtime=([xml](Get-Content Directory.Build.props -Raw)).Project.PropertyGroup.WinFspRuntimeVersion
           & $nsis "/DPRODUCT_VERSION=$version" "/DWINFSP_MIN_VERSION=$runtime.0" installer/WinArchiveFSPro.nsi
@@ -401,7 +404,11 @@ jobs:
           path: release/
           if-no-files-found: error
   release:
-    if: startsWith(github.ref, 'refs/tags/v')
+    if: >-
+      startsWith(github.ref, 'refs/tags/v') ||
+      (github.ref == 'refs/heads/main' &&
+        ((github.event_name == 'push' && contains(github.event.head_commit.message, '[release]')) ||
+         (github.event_name == 'workflow_dispatch' && inputs.publish)))
     needs: [windows, windows-core, installer-runtime, product-upgrade, linux-sanitizers, architecture-compatibility, remote-protocols, alternate-distributions, unc-kernel-live]
     runs-on: ubuntu-latest
     permissions:
@@ -423,4 +430,5 @@ jobs:
       - name: Package and publish
         env:
           GH_TOKEN: ${{ github.token }}
+          PUBLISH_FROM_MAIN: ${{ github.ref == 'refs/heads/main' }}
         run: bash scripts/release.sh
