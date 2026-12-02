@@ -61,6 +61,11 @@ public:
     virtual void remove(std::string_view path,bool directory)=0;
     virtual void rename(std::string_view from,std::string_view to,bool replace)=0;
     virtual bool copy(std::string_view,std::string_view,bool){return false;}
+    // Replace a destination using a stable source version and destination
+    // precondition. False means this transport did not attempt the mutation.
+    virtual bool supports_versioned_copy()const noexcept{return false;}
+    virtual bool copy_versioned(std::string_view,std::string_view,std::uint64_t,
+        std::string_view,std::string_view){return false;}
 };
 std::string_view remote_protocol_name(RemoteProtocol protocol)noexcept;
 RemoteProtocol parse_remote_protocol(std::string_view name);

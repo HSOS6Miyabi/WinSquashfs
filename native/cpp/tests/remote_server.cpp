@@ -287,6 +287,34 @@ int main(int argc,char** argv){
         t->remove("/test-dir/moved",false);t->remove("/test-dir",true);
         check(t->list("/").empty(),"remote deletion");
         if(c.protocol==RemoteProtocol::s3){
+            auto cache=std::filesystem::temp_directory_path()/("archivefs-offload-"+std::to_string(std::random_device{}()));
+            struct RemoveCache{std::filesystem::path path;~RemoveCache(){std::error_code ec;std::filesystem::remove_all(path,ec);}} cleanup{cache};
+            t->replace("/offload-source",10,bytes("0123456789"),{},true);
+            t->replace("/offload-target",0,{}, {},true);
+            auto p=remote_projection(c.protocol,{c},cache,{},[&](RemoteConnection){return t;});
+            auto ns=namespace_projection();ns->replace_routes({{u"s3",p}});
+            auto source=p->open(u"\\test\\offload-source"),target=ns->open(u"\\s3\\test\\offload-target");
+            check(source&&target,"offload file handles");
+            check(!p->prepare_offload(source,1,9),"partial source is unsupported");
+            auto ticket=p->prepare_offload(source,0,10);
+            check(ticket&&ticket->length==10,"versioned offload ticket");
+            check(!ns->write_offload(target,ticket,1,0,9),"partial target is unsupported");
+            check(ns->write_offload(target,ticket,0,0,10),"versioned server-side file copy");
+            check(read(*t,"/offload-target")=="0123456789"&&ns->query_info(target).size==10,"offload bytes and live destination metadata");
+            std::array<std::byte,10> result{};check(ns->read(target,0,result)==10&&!std::memcmp(result.data(),"0123456789",10),"live handle sees offloaded bytes");
+            check(!std::filesystem::exists(cache),"offload avoids local write cache");
+            auto stale=p->prepare_offload(source,0,10);check(static_cast<bool>(stale),"second offload ticket");
+            t->replace("/offload-source",10,bytes("abcdefghij"),t->stat("/offload-source").revision);
+            bool conflict=false;
+            try{(void)ns->write_offload(target,stale,0,0,10);}catch(const RemoteFailure& e){conflict=e.code()==RemoteError::conflict;}
+            check(conflict&&read(*t,"/offload-target")=="0123456789","stale source cannot modify destination");
+            auto fresh=p->prepare_offload(source,0,10);
+            check(fresh&&ns->write_offload(target,fresh,0,0,10),"fresh source version copies");
+            check(read(*t,"/offload-target")=="abcdefghij","fresh version bytes");
+            t->remove("/offload-source",false);t->remove("/offload-target",false);
+            std::cout<<"PASS versioned server-side offload and live handle coherence\n";
+        }
+        if(c.protocol==RemoteProtocol::s3){
             constexpr std::uint64_t length=(64ULL<<20)+913;
             auto input=[](std::uint64_t offset,std::span<std::byte> out){
                 for(std::size_t i=0;i<out.size();++i)out[i]=static_cast<std::byte>((offset+i)%251);
