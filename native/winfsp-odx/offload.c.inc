@@ -1,5 +1,5 @@
 /* SPDX-License-Identifier: GPL-3.0-only */
-/* Whole-file ODX for uncached ArchiveFS network volumes. */
+/* Whole-file ODX for writable ArchiveFS volumes. */
 C_ASSERT(sizeof(FSCTL_OFFLOAD_READ_INPUT) == 32);
 C_ASSERT(sizeof(FSCTL_OFFLOAD_READ_OUTPUT) == 528);
 C_ASSERT(sizeof(FSCTL_OFFLOAD_WRITE_INPUT) == 544);
@@ -98,8 +98,9 @@ static NTSTATUS ArchiveFsOffloadControl(
     UNICODE_STRING Name;
     UNICODE_STRING Expected = RTL_CONSTANT_STRING(L"ArchiveFS");
     RtlInitUnicodeString(&Name, Params->FileSystemName);
-    if (!Params->DeviceControl || Params->ReadOnlyVolume || !Params->Prefix[0] ||
-        Params->FileInfoTimeout != 0 || !RtlEqualUnicodeString(&Name, &Expected, FALSE) ||
+    if (!Params->DeviceControl || Params->ReadOnlyVolume ||
+        (Params->Prefix[0] && Params->FileInfoTimeout != 0) ||
+        !RtlEqualUnicodeString(&Name, &Expected, FALSE) ||
         Irp->RequestorMode != UserMode)
         return STATUS_NOT_SUPPORTED;
 
@@ -147,13 +148,13 @@ static NTSTATUS ArchiveFsOffloadControl(
     FspFileNodeAcquireExclusive(FileNode, Full);
     ODX_TRACE_RANGE(Size, FileNode->Header.FileSize.QuadPart);
     ODX_TRACE_REASON(5);
-    /* Reject ranges, mapped files, cached I/O, byte locks and oplocks rather
-     * than changing data behind the cache manager or another open handle. */
-    if (FileNode->IsDirectory || FileNode->MainFileNode ||
-        FlagOn(FileObject->Flags, FO_CLEANUP_COMPLETE | FO_CACHE_SUPPORTED) ||
-        FileNode->NonPaged->SectionObjectPointers.DataSectionObject ||
+    /* Keep the whole-file operation exclusive. Cached data is made coherent
+     * with the same WinFsp helper used for noncached I/O before user mode can
+     * perform a server-side copy behind the cache manager. */
+    if (KeGetCurrentIrql() != PASSIVE_LEVEL ||
+        FileNode->IsDirectory || FileNode->MainFileNode ||
+        FlagOn(FileObject->Flags, FO_CLEANUP_COMPLETE) ||
         FileNode->NonPaged->SectionObjectPointers.ImageSectionObject ||
-        FileNode->NonPaged->SectionObjectPointers.SharedCacheMap ||
         FsRtlAreThereCurrentFileLocks(&FileNode->FileLock) ||
         *FspFileNodeAddrOfOplock(FileNode) ||
         Length != (UINT64)FileNode->Header.FileSize.QuadPart)
@@ -163,6 +164,22 @@ static NTSTATUS ArchiveFsOffloadControl(
     }
 
     ODX_TRACE_REASON(6);
+    UINT64 CacheOffset = 0;
+    while (CacheOffset < Length)
+    {
+        UINT64 Remaining = Length - CacheOffset;
+        ULONG CacheLength = (ULONG)(Remaining > MAXULONG ? MAXULONG : Remaining);
+        NTSTATUS CacheResult = FspFileNodeFlushAndPurgeCache(
+            FileNode, CacheOffset, CacheLength, Write);
+        if (!NT_SUCCESS(CacheResult))
+        {
+            FspFileNodeRelease(FileNode, Full);
+            return CacheResult;
+        }
+        CacheOffset += CacheLength;
+    }
+
+    ODX_TRACE_REASON(7);
     FSP_FSCTL_TRANSACT_REQ *Request;
     NTSTATUS Result = FspIopCreateRequestEx(Irp, 0, InSize,
         FspFsvolFileSystemControlRequestFini, &Request);

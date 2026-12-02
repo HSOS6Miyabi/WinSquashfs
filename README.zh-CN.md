@@ -32,7 +32,7 @@
 
 支持 Windows 10 1809 及更新版本，提供 x64、x86 和 ARM64 原生版本。请根据操作系统的架构选择安装包。挂载及 UNC 访问需要 WinFsp 2.2.26323 或兼容的更新 2.x 版本。安装程序可安装或升级 WinFsp，便携版的 prerequisites 目录包含驱动安装包。无需安装 .NET。
 
-[版本下载](https://github.com/HSOS6Miyabi/WinSquashfs/releases) · [构建记录](https://github.com/HSOS6Miyabi/WinSquashfs/actions)
+[版本下载](https://github.com/HSOS6Miyabi/WinSquashfs/releases) · [构建记录](https://github.com/HSOS6Miyabi/WinSquashfs/actions) · [项目状态台账](PROJECT_STATUS.md)
 
 ## UNC 访问
 
