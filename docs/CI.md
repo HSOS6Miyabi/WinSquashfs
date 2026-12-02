@@ -17,3 +17,9 @@ Native decoder binaries, the official DwarFS library, vcpkg-installed dependenci
 ## Architecture distribution validation
 
 The x86 and ARM64 application, installer, and shell test executables are compiled once per architecture. The reusable production-decoder workflow passes the resulting distribution to three independent validation jobs: portable application and localized UI, installed application and Explorer shell commands, and the ARM64 signed test Explorer command package. The validation jobs run on separate disposable Windows runners, which isolate desktop state, installed software, and mount/registration state. All jobs must complete successfully before the main release workflow assembles or publishes any distribution.
+
+## Persistent native dependency bundles
+
+The separate `ci-dependencies-v1` prerelease stores tested x64 native tools, x64 EROFS binaries and x86/ARM64 native decoders. CI restores the matching bundle if the exact Actions cache entry is unavailable, verifies the Release asset SHA-256 and archive manifest, then saves the restored dependency to Actions cache. A missing or invalid bundle causes a normal dependency build. Every bundle contains license files and its source commit.
+
+A successful complete main-branch validation publishes missing bundles. Existing assets are retained; the dependency prerelease does not replace the latest product release. DwarFS, vcpkg, NuGet and compiler caches continue to use GitHub Actions caching.

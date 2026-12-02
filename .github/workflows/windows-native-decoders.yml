@@ -25,6 +25,9 @@ jobs:
     steps:
       - run: git config --global core.autocrlf input
       - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
       - name: Restore verified NSIS installer
         uses: actions/cache@v4
         with:
@@ -39,8 +42,15 @@ jobs:
         with:
           path: artifacts/decoder-cache-${{ matrix.arch }}
           key: archivefs-native-decoders-v1-${{ matrix.arch }}-${{ matrix.runner }}-${{ hashFiles('scripts/build-alternate-readers.sh', 'native/cpp/squashfs_parallel.c', 'native/erofs-reader.c', 'native/cpp/erofs_abi.c', 'native/cpp/scripts/erofs_binary.py', 'native/cpp/scripts/squashfs_creator_patch.py', 'native/cpp/tests/getsubopt_compat.c') }}
-      - uses: msys2/setup-msys2@v2
+      - name: Restore persistent decoders-${{ matrix.arch }} dependency bundle
+        id: decoder-bundle
         if: steps.native-decoders.outputs.cache-hit != 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: pwsh
+        run: python scripts/ci-dependency-bundle.py restore decoders-${{ matrix.arch }} "${{ steps.native-decoders.outputs.cache-primary-key }}"
+      - uses: msys2/setup-msys2@v2
+        if: steps.native-decoders.outputs.cache-hit != 'true' && steps.decoder-bundle.outputs.hit != 'true'
         with:
           msystem: ${{ matrix.msystem }}
           release: ${{ matrix.arch != 'x86' }}
@@ -61,7 +71,7 @@ jobs:
             libiconv:p
             libwinpthread:p
       - name: Install signed archived x86 compression libraries
-        if: matrix.arch == 'x86' && steps.native-decoders.outputs.cache-hit != 'true'
+        if: matrix.arch == 'x86' && steps.native-decoders.outputs.cache-hit != 'true' && steps.decoder-bundle.outputs.hit != 'true'
         shell: msys2 {0}
         run: |
           set -euo pipefail
@@ -74,7 +84,7 @@ jobs:
             pacman --config "$PWD/pacman.conf" -U --noconfirm "$package"
           done
       - name: Build native SquashFS and EROFS libraries
-        if: steps.native-decoders.outputs.cache-hit != 'true'
+        if: steps.native-decoders.outputs.cache-hit != 'true' && steps.decoder-bundle.outputs.hit != 'true'
         shell: msys2 {0}
         run: bash scripts/build-alternate-readers.sh ${{ matrix.arch }} "$PWD/artifacts/decoder-cache-${{ matrix.arch }}"
       - name: Stage native decoder distribution
@@ -88,9 +98,6 @@ jobs:
           $out="artifacts/readers-$arch"
           New-Item -ItemType Directory -Force $out | Out-Null
           Copy-Item "$cache/*" $out -Recurse -Force
-      - uses: actions/setup-python@v5
-        with:
-          python-version: '3.12'
       - uses: ./.github/actions/install-winfsp
         with:
           architecture: ${{ matrix.arch }}
@@ -206,6 +213,20 @@ jobs:
         with:
           path: artifacts/decoder-cache-${{ matrix.arch }}
           key: ${{ steps.native-decoders.outputs.cache-primary-key }}
+      - name: Prepare decoders-${{ matrix.arch }} dependency bundle
+        id: prepare-decoder
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: pwsh
+        run: python scripts/ci-dependency-bundle.py prepare decoders-${{ matrix.arch }} "${{ steps.native-decoders.outputs.cache-primary-key }}"
+      - uses: actions/upload-artifact@v4
+        if: steps.prepare-decoder.outputs.bundle != ''
+        with:
+          name: archivefs-dependency-bundle-decoders-${{ matrix.arch }}
+          path: ${{ steps.prepare-decoder.outputs.bundle }}
+          compression-level: 0
+          retention-days: 2
+          if-no-files-found: error
       - uses: actions/upload-artifact@v4
         with:
           name: WinArchiveFSPro-native-readers-${{ matrix.arch }}
@@ -435,6 +456,9 @@ jobs:
       - name: Install and test NSIS toolchain
         shell: pwsh
         run: ./scripts/test-nsis.ps1
+      - uses: ilammy/msvc-dev-cmd@v1
+        with:
+          arch: arm64
       - name: Validate signed Windows 11 Explorer command package
         shell: pwsh
         timeout-minutes: 30
