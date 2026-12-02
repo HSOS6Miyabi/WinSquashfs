@@ -17,7 +17,17 @@ $gui=Join-Path $AppDirectory 'WinArchiveFSPro.exe'
 $alias='ui-'+[guid]::NewGuid().ToString('N').Substring(0,8)
 $p=$null
 function Find-Id($parent,[string]$id){$condition=New-Object System.Windows.Automation.PropertyCondition([System.Windows.Automation.AutomationElement]::AutomationIdProperty,$id);$parent.FindFirst([System.Windows.Automation.TreeScope]::Descendants,$condition)}
-function Wait-Until([scriptblock]$condition,[string]$description,[int]$seconds=40){$until=[DateTime]::UtcNow.AddSeconds($seconds);do{try{$result=&$condition;if($result){return $result}}catch{};Start-Sleep -Milliseconds 200}while([DateTime]::UtcNow -lt $until);throw "Timeout: $description"}
+function Wait-Until([scriptblock]$condition,[string]$description,[int]$seconds=40){
+  $until=[DateTime]::UtcNow.AddSeconds($seconds)
+  $lastError=$null
+  do{
+    try{$result=&$condition;if($result){return $result}}
+    catch{$lastError=$_.Exception.GetType().Name}
+    Start-Sleep -Milliseconds 200
+  }while([DateTime]::UtcNow -lt $until)
+  if($lastError){throw "Timeout: $description (last exception: $lastError)"}
+  throw "Timeout: $description"
+}
 function Control($window,[string]$id,[bool]$enabled=$true){Wait-Until { $c=Find-Id $window $id; if($c -and (!$enabled -or $c.Current.IsEnabled)){return $c} } "control $id"}
 function Window($process,[string]$id){
   $desktop=[System.Windows.Automation.AutomationElement]::RootElement
@@ -207,11 +217,22 @@ function Set-RemotePassword($w,[string]$id,[string]$secret){
   Send-LiteralText $secret
 }
 function Select-RemoteProfile($w,[string]$name){
-  $item=Wait-Until {
-    foreach($entry in (Items $w 'RemoteConnections')){if($entry.Current.Name -like "$name *"){return $entry}}
+  # Navigation and dialog dismissal finish asynchronously on the UI thread.
+  # Resolve the current list rather than retaining elements from an old page.
+  $null=Wait-Until {
+    $list=Find-Id $w 'RemoteConnections'
+    if(!$list -or !$list.Current.IsEnabled){return $false}
+    $condition=New-Object System.Windows.Automation.PropertyCondition([System.Windows.Automation.AutomationElement]::ControlTypeProperty,[System.Windows.Automation.ControlType]::ListItem)
+    foreach($entry in $list.FindAll([System.Windows.Automation.TreeScope]::Descendants,$condition)){
+      if($entry.Current.Name.StartsWith($name+' ',[StringComparison]::Ordinal)){
+        $pattern=$entry.GetCurrentPattern([System.Windows.Automation.SelectionItemPattern]::Pattern)
+        if(!$pattern.Current.IsSelected){$pattern.Select()}
+        $detail=Find-Id $w 'RemoteSelectedName'
+        return ($detail -and $detail.Current.Name -eq $name)
+      }
+    }
+    return $false
   } "select connection $name"
-  $item.GetCurrentPattern([System.Windows.Automation.SelectionItemPattern]::Pattern).Select()
-  $null=Wait-Until {(Control $w 'RemoteSelectedName' $false).Current.Name -eq $name} "selected connection $name"
 }
 function Assert-RemoteEnabled($w,[string]$id,[bool]$expected){
   $null=Wait-Until {(Control $w $id $false).Current.IsEnabled -eq $expected} "$id enabled=$expected"
@@ -219,6 +240,15 @@ function Assert-RemoteEnabled($w,[string]$id,[bool]$expected){
 function Remote-DialogButton($w,[string]$id,[string]$name){
   $primary=($name -in @('Discard changes','放弃修改','Remove','删除'))
   Invoke-DialogAction $w $id $primary
+  $null=Wait-Until {
+    if(Find-Id $w $id){return $false}
+    if($id -eq 'RemoteDiscardDialog' -and !$primary){
+      $action=Find-Id $w 'RemoteCancel'
+    }else{
+      $action=Find-Id $w 'RemoteNew'
+    }
+    return ($action -and $action.Current.IsEnabled)
+  } "completed dialog action $id"
 }
 function Expand-Remote($w,[string]$id){
   $element=Show-Control $w $id

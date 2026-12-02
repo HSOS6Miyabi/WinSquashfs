@@ -15,6 +15,22 @@ public static class WindowCapture {
     [DllImport("user32.dll")] private static extern bool SetCursorPos(int x,int y);
     [DllImport("user32.dll")] private static extern void mouse_event(uint flags,uint dx,uint dy,uint data,UIntPtr info);
     public static uint ForegroundProcessId(){uint pid;GetWindowThreadProcessId(GetForegroundWindow(),out pid);return pid;}
+    [StructLayout(LayoutKind.Sequential)]
+    public struct Point { public int X, Y; }
+    [DllImport("user32.dll")] private static extern IntPtr WindowFromPoint(Point point);
+    public static bool IsWindowUnobscured(IntPtr h,uint expectedPid){
+        Rect r;
+        if(!GetWindowRect(h,out r))return false;
+        foreach(int x in new[]{25,50,75}){
+            foreach(int y in new[]{15,50,85}){
+                var p=new Point{X=r.Left+(r.Right-r.Left)*x/100,Y=r.Top+(r.Bottom-r.Top)*y/100};
+                uint pid;
+                var w=WindowFromPoint(p);
+                if(w==IntPtr.Zero||GetWindowThreadProcessId(w,out pid)==0||pid!=expectedPid)return false;
+            }
+        }
+        return true;
+    }
     public static void Click(int x,int y){
         if(!SetCursorPos(x,y))throw new InvalidOperationException("Cannot position mouse");
         mouse_event(0x0002,0,0,0,UIntPtr.Zero);
@@ -50,9 +66,21 @@ function Save-WindowScreenshot($process,[string]$name,[int]$width=1200,[int]$hei
     $area=$screen.WorkingArea
     $width=[Math]::Min($width,$area.Width)
     $height=[Math]::Min($height,$area.Height)
-    [WindowCapture]::SetWindowPos($h,[IntPtr](-1),$area.Left,$area.Top,$width,$height,0x0040) | Out-Null
-    [WindowCapture]::SetForegroundWindow($h) | Out-Null
-    Start-Sleep -Milliseconds 600
+    $deadline=[DateTime]::UtcNow.AddSeconds(8)
+    do{
+        if(![WindowCapture]::SetWindowPos($h,[IntPtr](-1),$area.Left,$area.Top,$width,$height,0x0040)){
+            throw "Cannot position application window: $name"
+        }
+        [WindowCapture]::SetForegroundWindow($h) | Out-Null
+        Start-Sleep -Milliseconds 600
+        if([WindowCapture]::IsWindowUnobscured($h,[uint32]$process.Id)){break}
+    }while([DateTime]::UtcNow -lt $deadline)
+    if(![WindowCapture]::IsWindowUnobscured($h,[uint32]$process.Id)){
+        [WindowCapture]::SetWindowPos($h,[IntPtr](-2),0,0,0,0,0x0013)|Out-Null
+        $foreground=[WindowCapture]::ForegroundProcessId()
+        $owner=Get-Process -Id $foreground -ErrorAction SilentlyContinue
+        throw "Cannot capture unobscured application window: $name; foreground process=$($owner.ProcessName)"
+    }
     $r=New-Object WindowCapture+Rect
     if(![WindowCapture]::GetWindowRect($h,[ref]$r)){throw "Cannot get window bounds: $name"}
     $w=$r.Right-$r.Left
