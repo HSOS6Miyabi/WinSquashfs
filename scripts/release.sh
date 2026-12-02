@@ -26,28 +26,20 @@ assets_to_publish+=("SHA256SUMS.txt")
 
 verify_asset_names(){
   local json="$1"
-  local actual expected count state size digest
-  for expected in "${assets_to_publish[@]}"; do
-    count="$(jq --arg name "$expected" '[.[] | select(.name == $name)] | length' <<< "$json")"
-    [[ "$count" -eq 1 ]] || {
-      echo "Product release is missing required asset: $expected" >&2
-      return 1
-    }
-  done
+  local actual_count actual allowed expected
+  actual_count="$(jq 'length' <<< "$json")"
+  [[ "$actual_count" -eq "${#assets_to_publish[@]}" ]] || {
+    echo "Product release contains $actual_count assets; expected ${#assets_to_publish[@]}" >&2
+    jq -r '.[].name' <<< "$json" >&2
+    return 1
+  }
   while IFS= read -r actual; do
-    if [[ "$actual" =~ ^archivefs-dependency-[a-z0-9-]+-[0-9a-f]{64}\.zip$ ]]; then
-      state="$(jq -r --arg name "$actual" '.[] | select(.name == $name) | .state' <<< "$json")"
-      size="$(jq -r --arg name "$actual" '.[] | select(.name == $name) | .size' <<< "$json")"
-      digest="$(jq -r --arg name "$actual" '.[] | select(.name == $name) | (.digest // "")' <<< "$json")"
-      [[ "$state" == uploaded && "$size" -gt 0 && "$digest" =~ ^sha256:[0-9a-f]{64}$ ]] || {
-        echo "Invalid dependency cache asset metadata: $actual" >&2
-        return 1
-      }
-      continue
-    fi
-    local allowed=false
+    allowed=false
     for expected in "${assets_to_publish[@]}"; do
-      if [[ "$actual" == "$expected" ]]; then allowed=true; break; fi
+      if [[ "$actual" == "$expected" ]]; then
+        allowed=true
+        break
+      fi
     done
     [[ "$allowed" == true ]] || {
       echo "Unexpected product release asset: $actual" >&2
