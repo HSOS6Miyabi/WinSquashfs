@@ -18,6 +18,8 @@ if [[ -n "$tag_refs" ]]; then
   [[ "$tag_commit" == "$commit" ]] || { echo "Existing tag targets a different commit"; exit 1; }
 fi
 
+# Product Releases require the seven user-facing assets below and may additionally
+# contain only the verified dependency-cache families accepted by verify_asset_names.
 assets_to_publish=()
 for arch in x64 x86 arm64; do
   assets_to_publish+=("WinArchiveFSPro-Setup-$arch.exe" "WinArchiveFSPro-portable-$arch.zip")
