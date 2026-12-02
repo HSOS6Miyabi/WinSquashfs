@@ -13,6 +13,7 @@ private:
     int page_=-1,remote_selection_=-1;
     bool remote_confirmation_open_=false;
     std::function<bool()> remote_dirty_;
+    std::function<void()> pack_sources_changed_;
     std::uint64_t preview_revision_=0;
     std::stop_source preview_stop_,device_stop_;
     std::stop_source stop_;
