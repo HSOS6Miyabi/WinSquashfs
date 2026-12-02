@@ -91,7 +91,30 @@ void migrate_settings(){
        (fs::exists(legacy/L"unc.json")||fs::exists(legacy/L"language.txt")))Settings::load().save();
     if(!fs::exists(current/L"recent.json")&&fs::exists(legacy/L"recent.json"))save_recent(recent_images());
 }
-std::vector<Share> Settings::shares()const{validate(*this);std::vector<Share> result;for(auto server:{u"sfs$",u"$sfs",u"sfs.localhost"}){result.push_back({alias,root,false,server});for(auto const& extra:extra_shares)result.push_back({extra.name,extra.root,false,server});if(include_drives){auto mask=GetLogicalDrives();for(unsigned i=0;i<26;++i){if(!(mask&(1u<<i)))continue;std::u16string name(1,static_cast<char16_t>(u'A'+i));if(std::any_of(result.begin(),result.end(),[&](auto const& share){WindowsNameLess less;return share.server==server&&!less(share.name,name)&&!less(name,share.name);}))continue;auto drive=fs::path(name+u":\\");wchar_t format[64]{};if(GetVolumeInformationW(drive.c_str(),nullptr,0,nullptr,nullptr,nullptr,format,64)&&(!_wcsicmp(format,L"ArchiveFS")||!_wcsicmp(format,L"SquashFS")))continue;result.push_back({name,drive,false,server});}}result.push_back({u"UNC",{},true,server});}return result;}
+std::vector<Share> Settings::shares()const{
+    validate(*this);
+    std::vector<Share> result;
+    const auto server=std::u16string(archive_read_host);
+    result.push_back({alias,root,false,server});
+    for(auto const& extra:extra_shares)result.push_back({extra.name,extra.root,false,server});
+    if(include_drives){
+        auto mask=GetLogicalDrives();
+        for(unsigned i=0;i<26;++i){
+            if(!(mask&(1u<<i)))continue;
+            std::u16string name(1,static_cast<char16_t>(u'A'+i));
+            if(std::any_of(result.begin(),result.end(),[&](auto const& share){
+                WindowsNameLess less;return !less(share.name,name)&&!less(name,share.name);
+            }))continue;
+            auto drive=fs::path(name+u":\\");
+            wchar_t format[64]{};
+            if(GetVolumeInformationW(drive.c_str(),nullptr,0,nullptr,nullptr,nullptr,format,64)&&
+               (!_wcsicmp(format,L"ArchiveFS")||!_wcsicmp(format,L"SquashFS")))continue;
+            result.push_back({name,drive,false,server});
+        }
+    }
+    result.push_back({u"UNC",{},true,server});
+    return result;
+}
 std::u16string Settings::unc_path(const fs::path& source)const{auto p=fs::absolute(source).lexically_normal();if(p.u16string().starts_with(u"\\\\?\\UNC\\"))p=fs::path(u"\\\\"+p.u16string().substr(8));bool remote=p.u16string().starts_with(u"\\\\");
     if(remote){
         auto value=p.u16string();auto end=value.find(u'\\',2);
@@ -102,7 +125,7 @@ std::u16string Settings::unc_path(const fs::path& source)const{auto p=fs::absolu
                 return value;
             }
         }
-    }for(auto& s:shares())if(s.server==u"sfs$"&&s.network==remote)if(auto path=image_unc_path(s,p))return *path;throw std::invalid_argument("image is outside the configured UNC shares");}
+    }for(auto& s:shares())if(s.network==remote)if(auto path=image_unc_path(s,p))return *path;throw std::invalid_argument("image is outside the configured UNC shares");}
 std::vector<std::u16string> enabled_device_shares(const Settings& settings){
     std::vector<std::u16string> result;
     if(settings.enable_mtp)result.push_back(u"mtp");
@@ -124,10 +147,10 @@ namespace {
 struct RemoteAlias {
     std::u16string host,share;
     std::u16string server(bool qualified=true)const{
-        return u"sfs."+host+(qualified?u".localhost":u"");
+        return u"afr."+host+(qualified?u".localhost":u"");
     }
     std::u16string prefix(bool qualified=true)const{
-        return u"\\"+server(qualified)+u"\\"+share;
+        return u"\\\\"+server(qualified)+u"\\"+share;
     }
     Share projection(bool qualified=true)const{
         return {share,fs::path(u"\\\\"+host+u"\\"+share+u"\\"),false,server(qualified)};
@@ -204,8 +227,8 @@ bool alias_active(std::u16string_view prefix){
 class RemoteAliasMounts {
 public:
     explicit RemoteAliasMounts(std::shared_ptr<ImagePool> pool,const std::vector<Share>& builtin,bool reserve_drives):pool_(std::move(pool)){
-        for(auto& share:builtin)reserved_.insert(u"\\"+share.server+u"\\"+share.name);
-        if(reserve_drives)for(auto server:{u"sfs$",u"$sfs",u"sfs.localhost"})
+        for(auto& share:builtin)reserved_.insert(u"\\\\"+share.server+u"\\"+share.name);
+        if(reserve_drives)for(auto server:{u"afr$",u"afw$"})
             for(char16_t letter=u'A';letter<=u'Z';++letter)
                 reserved_.insert(std::u16string(u"\\")+server+u"\\"+letter);
     }
@@ -350,38 +373,52 @@ int run_agent(){
         ImagePool::Settings{std::chrono::seconds(settings.idle_seconds),settings.max_idle_images},open_source,std::move(progress),
         [prompts](const fs::path& path){prompts->request(path);});
     auto shares=settings.shares();
-    auto namespace_root=namespace_projection();
-    std::map<std::u16string,std::shared_ptr<Projection>,WindowsNameLess> local_routes,device_routes;
+    auto read_root=namespace_projection();
+    auto write_root=namespace_projection();
+    std::map<std::u16string,std::shared_ptr<Projection>,WindowsNameLess> local_routes,read_routes,write_routes;
     std::map<std::u16string,std::unique_ptr<NativeMount>,WindowsNameLess> mounts;
+    auto rebuild_roots=[&]{
+        std::vector<std::pair<std::u16string,std::shared_ptr<Projection>>> read(read_routes.begin(),read_routes.end());
+        std::vector<std::pair<std::u16string,std::shared_ptr<Projection>>> write(write_routes.begin(),write_routes.end());
+        for(auto const& [name,projection]:local_routes)
+            (projection->writable_volume()?write:read).emplace_back(name,projection);
+        read_root->replace_routes(std::move(read));
+        write_root->replace_routes(std::move(write));
+    };
     auto update_mounts=[&](const std::vector<Share>& current,bool initial){
         std::set<std::u16string,WindowsNameLess> wanted;
+        std::set<std::u16string,WindowsNameLess> names;
         bool complete=true;
         for(auto& share:current){
-            auto prefix=u"\\"+share.server+u"\\"+share.name;
-            wanted.insert(prefix);
-            if(mounts.contains(prefix))continue;
+            names.insert(share.name);
             try{
                 auto projection=unc_projection(share,pool);
-                mounts.emplace(prefix,std::make_unique<NativeMount>(projection,u"",prefix));
-                if(share.server==u"$sfs")local_routes.insert_or_assign(share.name,std::move(projection));
+                auto server=std::u16string(archive_namespace_host(projection->writable_volume()));
+                auto prefix=u"\\\\"+server+u"\\"+share.name;
+                wanted.insert(prefix);
+                if(!mounts.contains(prefix))
+                    mounts.emplace(prefix,std::make_unique<NativeMount>(projection,u"",prefix));
+                local_routes.insert_or_assign(share.name,std::move(projection));
             }
             catch(...){if(initial)throw;complete=false;}
         }
         std::erase_if(mounts,[&](const auto& entry){return !wanted.contains(entry.first);});
-        std::erase_if(local_routes,[&](const auto& entry){return !wanted.contains(u"\\$sfs\\"+entry.first);});
-        std::vector<std::pair<std::u16string,std::shared_ptr<Projection>>> routes(local_routes.begin(),local_routes.end());
-        routes.insert(routes.end(),device_routes.begin(),device_routes.end());
-        namespace_root->replace_routes(std::move(routes));
+        std::erase_if(local_routes,[&](const auto& entry){return !names.contains(entry.first);});
+        rebuild_roots();
         return complete;
     };
     update_mounts(shares,true);
     DWORD drive_mask=GetLogicalDrives();
     std::vector<std::unique_ptr<NativeMount>> device_mounts;
     std::vector<std::shared_ptr<DeviceProvider>> providers;
-    // Cancel active device I/O before destroying the WinFsp dispatchers.
     struct CancelProviders{std::vector<std::shared_ptr<DeviceProvider>>& providers;~CancelProviders(){for(auto& p:providers)p->cancel();}} cancel_providers{providers};
     auto reserved=shares;
-    for(auto server:{u"sfs$",u"$sfs",u"sfs.localhost"})for(auto kind:{u"mtp",u"adb",u"adb.r"})reserved.push_back({kind,{},false,server});
+    auto add_route=[&](std::u16string name,const std::shared_ptr<Projection>& projection){
+        auto server=std::u16string(archive_namespace_host(projection->writable_volume()));
+        (projection->writable_volume()?write_routes:read_routes).insert_or_assign(name,projection);
+        reserved.push_back({name,{},false,server});
+        device_mounts.push_back(std::make_unique<NativeMount>(projection,u"",u"\\\\"+server+u"\\"+name));
+    };
     for(auto const& kind:enabled_device_shares(settings)){
         auto provider=make_device_provider(kind,settings);providers.push_back(provider);
         auto projection=device_projection(std::move(provider),pool,kind,[notifications,kind,chinese,port=settings.adb_port](const DeviceFailure& e){
@@ -393,36 +430,36 @@ int run_agent(){
             else message=to_utf16(e.what());
             notifications->error(std::move(title),std::move(message));
         });
-        device_routes.insert_or_assign(kind,projection);
-        for(auto server:{u"sfs$",u"$sfs",u"sfs.localhost"})
-            device_mounts.push_back(std::make_unique<NativeMount>(projection,u"",std::u16string(u"\\")+server+u"\\"+kind));
+        add_route(kind,projection);
     }
     std::vector<RemoteConnection> remote_connections;
     try{remote_connections=load_remote_connections();}catch(const std::exception& e){notifications->error(u"Remote connections",to_utf16(e.what()));}
     std::vector<std::pair<std::u16string,std::shared_ptr<Projection>>> archive_routes;
     for(auto protocol:{RemoteProtocol::dav,RemoteProtocol::s3,RemoteProtocol::ftp,RemoteProtocol::ftps,RemoteProtocol::sftp,RemoteProtocol::scp}){
         auto kind=to_utf16(std::string(remote_protocol_name(protocol)));
-        auto projection=remote_projection(protocol,remote_connections,settings_directory()/L"remote-cache",
-            [notifications,kind](std::string_view error){notifications->error(kind+u" remote filesystem",to_utf16(error));});
-        device_routes.insert_or_assign(kind,projection);
-        archive_routes.emplace_back(kind,projection);
-        for(auto server:{u"sfs$",u"$sfs",u"sfs.localhost"}){
-            reserved.push_back({kind,{},false,server});
-            device_mounts.push_back(std::make_unique<NativeMount>(projection,u"",std::u16string(u"\\")+server+u"\\"+kind));
+        auto report=[notifications,kind](std::string_view error){notifications->error(kind+u" remote filesystem",to_utf16(error));};
+        auto archive_projection=remote_projection(protocol,remote_connections,settings_directory()/L"remote-archive-cache",report);
+        archive_routes.emplace_back(kind,std::move(archive_projection));
+        for(bool read_only:{true,false}){
+            std::vector<RemoteConnection> selected;
+            for(auto const& connection:remote_connections)
+                if(connection.protocol==protocol&&connection.read_only==read_only)selected.push_back(connection);
+            if(selected.empty())continue;
+            auto cache=read_only?settings_directory()/L"remote-read-cache":settings_directory()/L"remote-cache";
+            auto projection=remote_projection(protocol,std::move(selected),cache,report);
+            add_route(kind,projection);
         }
     }
     auto archive_namespace=namespace_projection();
     archive_namespace->replace_routes(std::move(archive_routes));
     auto archives=remote_archive_projection(archive_namespace,pool);
-    device_routes.insert_or_assign(u"archives",archives);
-    for(auto server:{u"sfs$",u"$sfs",u"sfs.localhost"}){
-        reserved.push_back({u"archives",{},false,server});
-        device_mounts.push_back(std::make_unique<NativeMount>(archives,u"",std::u16string(u"\\")+server+u"\\archives"));
-    }
-    if(!update_mounts(shares,true))throw std::runtime_error("Cannot update namespace root");
-    for(auto server:{u"sfs$",u"$sfs",u"sfs.localhost"}){
-        reserved.push_back({u"root",{},false,server});
-        device_mounts.push_back(std::make_unique<NativeMount>(namespace_root,u"",std::u16string(u"\\")+server+u"\\root"));
+    add_route(u"archives",archives);
+    rebuild_roots();
+    reserved.push_back({u"root",{},false,std::u16string(archive_read_host)});
+    device_mounts.push_back(std::make_unique<NativeMount>(read_root,u"",u"\\\\afr$\\root"));
+    if(write_root->writable_volume()){
+        reserved.push_back({u"root",{},false,std::u16string(archive_write_host)});
+        device_mounts.push_back(std::make_unique<NativeMount>(write_root,u"",u"\\\\afw$\\root"));
     }
     RemoteAliasMounts remote(pool,reserved,settings.include_drives);
     try{remote.refresh();}catch(const std::exception&){}
@@ -497,5 +534,5 @@ bool MountedVolume::mounted()const noexcept{return WaitForSingleObject(impl_->do
 void MountedVolume::wait(std::stop_token token){std::stop_callback callback(token,[this]{SetEvent(impl_->stop.value);});if(WaitForSingleObject(impl_->done.value,INFINITE)!=WAIT_OBJECT_0)fail("wait for unmount");}
 void MountedVolume::unmount(){SetEvent(impl_->stop.value);wait();}
 void eject_volume(std::u16string_view drive){Handle done(OpenEventW(SYNCHRONIZE,FALSE,eject_name(drive,L"Done").c_str()));if(!done)fail("find mounted image");Handle stop(OpenEventW(EVENT_MODIFY_STATE,FALSE,eject_name(drive,L"Stop").c_str()));if(!stop)fail("find mounted image");if(!SetEvent(stop.value))fail("request eject");if(WaitForSingleObject(done.value,20000)!=WAIT_OBJECT_0)throw std::runtime_error("eject did not finish");}
-void serve_share(Share share,const fs::path& decoders,unsigned idle_seconds,std::stop_token stop){if(idle_seconds>86400)throw std::invalid_argument("invalid idle timeout");winfsp_runtime_info();auto open_source=make_archive_source_opener(decoders);auto pool=std::make_shared<ImagePool>([open_source](const fs::path& path,SourcePolicy policy){return open_source(open_archive_file_source(path,policy));},ImagePool::Settings{std::chrono::seconds(idle_seconds),8},open_source);NativeMount mount(unc_projection(share,pool),u"",u"\\"+share.server+u"\\"+share.name);std::mutex mutex;std::condition_variable_any cv;std::unique_lock lock(mutex);cv.wait(lock,stop,[]{return false;});}
+void serve_share(Share share,const fs::path& decoders,unsigned idle_seconds,std::stop_token stop){if(idle_seconds>86400)throw std::invalid_argument("invalid idle timeout");winfsp_runtime_info();auto open_source=make_archive_source_opener(decoders);auto pool=std::make_shared<ImagePool>([open_source](const fs::path& path,SourcePolicy policy){return open_source(open_archive_file_source(path,policy));},ImagePool::Settings{std::chrono::seconds(idle_seconds),8},open_source);NativeMount mount(unc_projection(share,pool),u"",u"\\\\"+share.server+u"\\"+share.name);std::mutex mutex;std::condition_variable_any cv;std::unique_lock lock(mutex);cv.wait(lock,stop,[]{return false;});}
 }

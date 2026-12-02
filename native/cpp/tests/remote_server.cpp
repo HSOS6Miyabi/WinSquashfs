@@ -171,11 +171,16 @@ void test_s3_mount(RemoteConnection c){
     auto remote=make_remote_transport(c);
     auto counted=std::make_shared<CountingRemote>(make_remote_transport(c));
     auto read_only=c;read_only.name="readonly";read_only.read_only=true;
-    auto p=remote_projection(RemoteProtocol::s3,{c,read_only},cache,{},[&](RemoteConnection){return counted;});
+    auto p=remote_projection(RemoteProtocol::s3,{c},cache/"write",{},[&](RemoteConnection){return counted;});
+    auto read_projection=remote_projection(RemoteProtocol::s3,{read_only},cache/"read",{},[&](RemoteConnection){return counted;});
+    check(p->writable_volume()&&!read_projection->writable_volume(),"remote volume writability classification");
     auto ns=namespace_projection();ns->replace_routes({{u"s3",p}});
-    NativeMount share(p,u"",u"\\$sfs\\s3");
-    NativeMount root(ns,u"",u"\\$sfs\\root");
-    fs::path dir(L"\\\\$sfs\\s3\\test"),alias(L"\\\\$sfs\\root\\s3\\test");
+    auto read_ns=namespace_projection();read_ns->replace_routes({{u"s3",read_projection}});
+    NativeMount share(p,u"",u"\\\\afw$\\s3");
+    NativeMount root(ns,u"",u"\\\\afw$\\root");
+    NativeMount read_share(read_projection,u"",u"\\\\afr$\\s3");
+    NativeMount read_root(read_ns,u"",u"\\\\afr$\\root");
+    fs::path dir(L"\\\\afw$\\s3\\test"),alias(L"\\\\afw$\\root\\s3\\test");
     check(fs::is_directory(dir)&&fs::is_directory(alias),"S3 connection and namespace mounted");
     check(fs::create_directory(dir/L"empty"),"create empty S3 directory through WinFsp");
     check(remote->stat("/empty").directory&&remote->list("/empty").empty(),"empty S3 directory stored");
@@ -198,7 +203,7 @@ void test_s3_mount(RemoteConnection c){
     check(FlushFileBuffers(file.value)!=0,"S3 mounted flush");
     check(read(*remote,"/empty/file +.txt")=="0123456789","S3 uploaded bytes");
     {
-        const fs::path ro(L"\\\\$sfs\\root\\s3\\readonly\\empty");
+        const fs::path ro(L"\\\\afr$\\root\\s3\\readonly\\empty");
         const auto existing=ro/L"file +.txt";
         constexpr DWORD sharing=FILE_SHARE_READ|FILE_SHARE_WRITE|FILE_SHARE_DELETE;
         auto attr=GetFileAttributesW(existing.c_str());

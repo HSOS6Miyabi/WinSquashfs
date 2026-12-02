@@ -178,7 +178,7 @@ def main():
             and all(c in "0123456789abcdefABCDEF" for c in args.sha256) and args.timeout > 0):
         parser.error("Specify application, both paths, fixture size, SHA-256 and output")
     parts = relative_parts(args.shell_path)
-    projected = str(PureWindowsPath(r"\\sfs$\mtp").joinpath(*relative_parts(args.projected_path)))
+    projected = str(PureWindowsPath(r"\\afr$\mtp").joinpath(*relative_parts(args.projected_path)))
     cli = args.app_directory.resolve() / "archivefs.exe"
     def invoke(*command):
         return subprocess.run([str(cli), "--lang", "en-US", *command], check=True,

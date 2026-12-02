@@ -387,7 +387,7 @@ function Choose-Remote($w,[string]$id,[string]$name){
         $emptyPreview=if($Language -eq 'zh-CN'){'将在此处显示 UNC 路径。'}else{'The UNC path will appear here.'}
         return $preview -and $preview.Current.Name -eq $emptyPreview
       }
-      $preview -and $preview.Current.Name.Contains(('\\$sfs\'+$prefix+'\'))
+      $preview -and $preview.Current.Name.Contains(('\\afw$\'+$prefix+'\'))
     } "UNC preview for $name" 10
     Confirm-ComboSelection $w $id $name
   }
@@ -443,7 +443,7 @@ try{
   if($LASTEXITCODE){throw 'Cannot remove session password'}
   & $cli unc-start
   if($LASTEXITCODE){throw 'Cannot start UNC agent for password test'}
-  $unc='\\$sfs\'+$alias+'\encrypted.zip'
+  $unc='\\afr$\'+$alias+'\encrypted.zip'
   $existing=@(Get-Process WinArchiveFSPro -ErrorAction SilentlyContinue|ForEach-Object Id)
   $verify=Start-Process $cli -ArgumentList @('verify',('"'+$encrypted+'"')) -Wait -PassThru -NoNewWindow
   if($verify.ExitCode -eq 0){throw 'Forgotten archive password is still usable'}
@@ -649,10 +649,10 @@ try{
   $null=Control $w 'PageScroll'
   if($scroll.Current.VerticallyScrollable){$scroll.SetScrollPercent(-1,0)}
   Invoke-Control $w 'StartUnc'
-  $unc='\\sfs$\'+$alias+'\'+[IO.Path]::GetFileName($image)
+  $unc='\\afr$\'+$alias+'\'+[IO.Path]::GetFileName($image)
   $null=Wait-Until {[IO.File]::Exists($unc+'\extra.txt')} 'UNC start'
   if([IO.File]::ReadAllText($unc+'\extra.txt') -ne 'second selected file'){throw 'Wrong UNC file data'}
-  $extraUnc='\\sfs$\ui-extra\'+[IO.Path]::GetFileName($image)+'\extra.txt'
+  $extraUnc='\\afr$\ui-extra\'+[IO.Path]::GetFileName($image)+'\extra.txt'
   if([IO.File]::ReadAllText($extraUnc) -ne 'second selected file'){throw 'Wrong additional alias data'}
   Save-WindowScreenshot $p 'unc-dark'
   foreach($id in @('UncImagePath','OpenUnc','CopyUnc','ApplyUnc','StartUnc','StopUnc')){
@@ -763,11 +763,11 @@ try{
   Select-RemoteProfile $w $remoteName
   $stored=Get-Content $remoteSettings -Raw
   if($stored.Contains($remotePassword)){throw 'Remote password persisted in plaintext'}
-  $remotePath='\\$sfs\dav\'+$remoteName
+  $remotePath='\\afw$\dav\'+$remoteName
   if((Value $w 'RemoteUncPath') -ne $remotePath){throw 'Incorrect saved UNC path'}
   $null=Wait-Until {[IO.File]::Exists($remotePath+'\a.txt')} 'saved connection mounted'
   if([IO.File]::ReadAllText($remotePath+'\a.txt') -ne '0123456789'){throw 'Saved credential or mounted remote data incorrect'}
-  if(![IO.Directory]::Exists('\\$sfs\root\dav\'+$remoteName)){throw 'Missing remote connection in unified namespace'}
+  if(![IO.Directory]::Exists('\\afw$\root\dav\'+$remoteName)){throw 'Missing remote connection in unified namespace'}
   & $cli remote-copy dav $remoteName /a.txt /copied.txt
   if($LASTEXITCODE -or [IO.File]::ReadAllText($remotePath+'\copied.txt') -ne '0123456789'){throw 'Mounted server-side copy failed'}
   Invoke-Control $w 'RemoteNew'
@@ -801,8 +801,10 @@ try{
   Assert-RemoteEnabled $w 'RemoteCacheMode' $false
   Assert-RemoteEnabled $w 'RemoteCacheMiB' $false
   Assert-RemoteEnabled $w 'RemoteReadCacheMiB' $true
+  if((Control $w 'RemoteUncPreview').Current.Name -notmatch [regex]::Escape('\\afr$\\s3\\')){throw 'Read-only connection did not use afr$'}
   $toggle.Toggle()
   Assert-RemoteEnabled $w 'RemoteCacheMode' $true
+  if((Control $w 'RemoteUncPreview').Current.Name -notmatch [regex]::Escape('\\afw$\\s3\\')){throw 'Writable connection did not use afw$'}
   Set-RemoteNumber $w 'RemoteCacheMiB' 43
   Set-RemoteNumber $w 'RemoteReadCacheMiB' 8
   Set-RemoteNumber $w 'RemoteMetadataSeconds' 23
@@ -847,8 +849,8 @@ try{
   $stored=Get-Content $remoteSettings -Raw
   if($stored.Contains($s3Secret) -or $stored.Contains($s3Token)){throw 'S3 credentials persisted in plaintext'}
   Select-RemoteProfile $w $s3Name
-  if((Value $w 'RemoteUncPath') -ne ('\\$sfs\s3\'+$s3Name)){throw 'Incorrect saved S3 UNC path'}
-  $s3Path='\\$sfs\s3\'+$s3Name
+  if((Value $w 'RemoteUncPath') -ne ('\\afw$\s3\'+$s3Name)){throw 'Incorrect saved S3 UNC path'}
+  $s3Path='\\afw$\s3\'+$s3Name
   $null=Wait-Until {[IO.File]::Exists($s3Path+'\sample.txt')} 'S3 profile mounted from GUI'
   if([IO.File]::ReadAllText($s3Path+'\sample.txt') -ne 'S3 remote UI test'){throw 'Incorrect S3 mounted content'}
   [IO.File]::WriteAllText($s3Path+'\ui-write.txt','written through GUI profile')

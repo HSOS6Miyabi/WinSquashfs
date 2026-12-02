@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-only
 #include "projection.hpp"
 #include "remote_transport.hpp"
+#include <algorithm>
+#include <atomic>
 #include <map>
 #include <shared_mutex>
 namespace archivefs {
@@ -11,7 +13,8 @@ public:
     void replace_routes(std::vector<std::pair<std::u16string,std::shared_ptr<Projection>>> routes)override{
         RouteMap next;
         for(auto& [name,p]:routes){if(!p||name.empty()||name.find_first_of(u"\\/")!=name.npos||!next.emplace(std::move(name),std::move(p)).second)throw std::invalid_argument("Invalid namespace route");}
-        std::unique_lock lock(mutex_);routes_.swap(next);
+        const bool writable=std::any_of(next.begin(),next.end(),[](auto const& route){return route.second->writable_volume();});
+        std::unique_lock lock(mutex_);routes_.swap(next);writable_.store(writable,std::memory_order_release);
     }
     ProjectedNodePtr open(std::u16string_view path)const override{
         if(path.empty()||path==u"\\"){auto n=std::make_shared<ProjectedNode>();n->path=u"\\";n->info={true,0,0,1,false};n->synthetic=true;return n;}
@@ -31,7 +34,7 @@ public:
         return result;
     }
     std::uint64_t capacity()const override{return 1ULL<<40;}
-    bool writable_volume()const noexcept override{return true;}
+    bool writable_volume()const noexcept override{return writable_.load(std::memory_order_acquire);}
     bool writable(const ProjectedNodePtr& n)const noexcept override{return n&&n->route&&n->route->writable(n->routed);}
     void validate(const ProjectedNodePtr& n)const override{if(!n)throw std::invalid_argument("Missing namespace node");if(n->route)n->route->validate(n->routed);}
     ProjectionInfo query_info(const ProjectedNodePtr& n)const override{
@@ -70,7 +73,7 @@ public:
         return p==n->route&&rest!=u"\\"&&p->server_copy(n->routed,rest,replace);
     }
 private:
-    mutable std::shared_mutex mutex_;RouteMap routes_;
+    mutable std::shared_mutex mutex_;RouteMap routes_;std::atomic_bool writable_{false};
     struct Resolved{std::u16string name;std::shared_ptr<Projection> projection;std::u16string rest;};
     static std::u16string route_name(std::u16string_view path){if(path.starts_with(u"\\"))path.remove_prefix(1);return std::u16string(path.substr(0,path.find(u'\\')));}
     Resolved resolve(std::u16string_view path)const{

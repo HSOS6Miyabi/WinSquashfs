@@ -89,6 +89,7 @@ jobs:
         id: prepare-erofs
         env:
           GH_TOKEN: ${{ github.token }}
+          ARCHIVEFS_FORCE_DEPENDENCY_BUNDLE: ${{ startsWith(github.ref, 'refs/tags/v') || (github.ref == 'refs/heads/main' && ((github.event_name == 'push' && contains(github.event.head_commit.message, '[release]')) || (github.event_name == 'workflow_dispatch' && inputs.publish))) }}
         run: python3 scripts/ci-dependency-bundle.py prepare erofs-x64 "${{ steps.erofs.outputs.cache-primary-key }}"
       - uses: actions/upload-artifact@v4
         if: steps.prepare-erofs.outputs.bundle != ''
@@ -171,6 +172,7 @@ jobs:
         id: prepare-native-x64
         env:
           GH_TOKEN: ${{ github.token }}
+          ARCHIVEFS_FORCE_DEPENDENCY_BUNDLE: ${{ startsWith(github.ref, 'refs/tags/v') || (github.ref == 'refs/heads/main' && ((github.event_name == 'push' && contains(github.event.head_commit.message, '[release]')) || (github.event_name == 'workflow_dispatch' && inputs.publish))) }}
         shell: pwsh
         run: python scripts/ci-dependency-bundle.py prepare native-x64 "${{ steps.native-x64.outputs.cache-primary-key }}"
       - uses: actions/upload-artifact@v4
@@ -211,29 +213,34 @@ jobs:
             .deps/dwarfs-install
             .deps/vcpkg-installed
           key: archivefs-dwarfs-complete-v3-x64-${{ hashFiles('native/cpp/scripts/build.ps1') }}
-          restore-keys: |
-            archivefs-dwarfs-v0.15.10-static-md-v2-${{ runner.os }}
+      - name: Restore persistent dwarfs-x64 dependency bundle
+        id: dwarfs-bundle
+        if: steps.dwarfs-cache.outputs.cache-hit != 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: pwsh
+        run: python scripts/ci-dependency-bundle.py restore dwarfs-x64 "${{ steps.dwarfs-cache.outputs.cache-primary-key }}" --root .deps
       - uses: actions/cache/restore@v4
         id: dwarfs-ports
-        if: steps.dwarfs-cache.outputs.cache-hit != 'true' && steps.dwarfs-cache.outputs.cache-matched-key == ''
+        if: steps.dwarfs-cache.outputs.cache-hit != 'true' && steps.dwarfs-bundle.outputs.hit != 'true'
         with:
           path: .deps/vcpkg-installed
           key: archivefs-dwarfs-ports-v0.15.10-static-md-v1-${{ runner.os }}
       - name: Configure official DwarFS dependencies
-        if: steps.dwarfs-cache.outputs.cache-hit != 'true'
+        if: steps.dwarfs-cache.outputs.cache-hit != 'true' && steps.dwarfs-bundle.outputs.hit != 'true'
         shell: pwsh
         run: ./native/cpp/scripts/build.ps1 -Stage ConfigureDependencies
       - uses: actions/cache/save@v4
-        if: steps.dwarfs-cache.outputs.cache-hit != 'true' && steps.dwarfs-cache.outputs.cache-matched-key == '' && steps.dwarfs-ports.outputs.cache-hit != 'true'
+        if: steps.dwarfs-cache.outputs.cache-hit != 'true' && steps.dwarfs-bundle.outputs.hit != 'true' && steps.dwarfs-ports.outputs.cache-hit != 'true'
         with:
           path: .deps/vcpkg-installed
           key: ${{ steps.dwarfs-ports.outputs.cache-primary-key }}
       - name: Build official DwarFS reader and tools
-        if: steps.dwarfs-cache.outputs.cache-hit != 'true'
+        if: steps.dwarfs-cache.outputs.cache-hit != 'true' && steps.dwarfs-bundle.outputs.hit != 'true'
         shell: pwsh
         run: ./native/cpp/scripts/build.ps1 -Stage Dependencies
       - name: Install production core dependencies
-        if: steps.dwarfs-cache.outputs.cache-hit != 'true'
+        if: steps.dwarfs-cache.outputs.cache-hit != 'true' && steps.dwarfs-bundle.outputs.hit != 'true'
         shell: pwsh
         run: ./native/cpp/scripts/build.ps1 -Stage CoreDependencies
       - uses: actions/cache/save@v4
@@ -243,6 +250,20 @@ jobs:
             .deps/dwarfs-install
             .deps/vcpkg-installed
           key: ${{ steps.dwarfs-cache.outputs.cache-primary-key }}
+      - name: Prepare dwarfs-x64 dependency bundle
+        id: prepare-dwarfs-x64
+        env:
+          GH_TOKEN: ${{ github.token }}
+          ARCHIVEFS_FORCE_DEPENDENCY_BUNDLE: ${{ startsWith(github.ref, 'refs/tags/v') || (github.ref == 'refs/heads/main' && ((github.event_name == 'push' && contains(github.event.head_commit.message, '[release]')) || (github.event_name == 'workflow_dispatch' && inputs.publish))) }}
+        shell: pwsh
+        run: python scripts/ci-dependency-bundle.py prepare dwarfs-x64 "${{ steps.dwarfs-cache.outputs.cache-primary-key }}" --root .deps
+      - uses: actions/upload-artifact@v4
+        if: steps.prepare-dwarfs-x64.outputs.bundle != ''
+        with:
+          name: archivefs-dependency-bundle-dwarfs-x64
+          path: ${{ steps.prepare-dwarfs-x64.outputs.bundle }}
+          compression-level: 0
+          retention-days: 2
       - name: Build and test native applications
         shell: pwsh
         run: ./native/cpp/scripts/build.ps1 -Stage CoreDistribution -SkipCoreTests
@@ -526,6 +547,8 @@ jobs:
     needs: mode
     if: needs.mode.outputs.full == 'true'
     uses: ./.github/workflows/windows-native-decoders.yml
+    with:
+      force_dependency_bundle: ${{ startsWith(github.ref, 'refs/tags/v') || (github.ref == 'refs/heads/main' && ((github.event_name == 'push' && contains(github.event.head_commit.message, '[release]')) || (github.event_name == 'workflow_dispatch' && inputs.publish))) }}
   unc-kernel-live:
     needs: mode
     if: needs.mode.outputs.full == 'true'
@@ -534,8 +557,20 @@ jobs:
     concurrency:
       group: dependency-release
       cancel-in-progress: false
-    if: needs.mode.outputs.full == 'true' && github.ref == 'refs/heads/main'
-    needs: [mode, windows, windows-core, installer-runtime, product-upgrade, linux-sanitizers, architecture-compatibility, remote-protocols, alternate-distributions, unc-kernel-live]
+    if: ${{ always() &&
+      needs.mode.outputs.full == 'true' &&
+      (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/v')) &&
+      needs.windows.result == 'success' &&
+      needs.windows-core.result == 'success' &&
+      needs.installer-runtime.result == 'success' &&
+      needs.product-upgrade.result == 'success' &&
+      needs.linux-sanitizers.result == 'success' &&
+      needs.architecture-compatibility.result == 'success' &&
+      needs.remote-protocols.result == 'success' &&
+      needs.alternate-distributions.result == 'success' &&
+      needs.unc-kernel-live.result == 'success' &&
+      (needs.release.result == 'success' || needs.release.result == 'skipped') }}
+    needs: [mode, windows, windows-core, installer-runtime, product-upgrade, linux-sanitizers, architecture-compatibility, remote-protocols, alternate-distributions, unc-kernel-live, release]
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -560,6 +595,87 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: python3 scripts/ci-dependency-bundle.py publish
+  verify-published-dependency-bundles:
+    needs: [publish-dependency-bundles]
+    if: needs.publish-dependency-bundles.result == 'success'
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runner: windows-2025
+            arch: x64
+            distribution: dist
+          - runner: windows-2025
+            arch: x86
+            distribution: dist-x86
+          - runner: windows-11-arm
+            arch: arm64
+            distribution: dist-arm64
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 35
+    permissions:
+      contents: read
+    steps:
+      - run: git config --global core.autocrlf input
+        if: matrix.arch != 'x64'
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Restore x64 native tools and EROFS from latest Release
+        if: matrix.arch == 'x64'
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+          NATIVE_KEY: archivefs-native-x64-v2-${{ hashFiles('scripts/build-native.sh', 'native/cpp/squashfs_parallel.c', 'native/cpp/shell.cpp', 'native/tests/pack-shell.cpp') }}
+          EROFS_KEY: archivefs-erofs-${{ hashFiles('native/erofs-reader.c', 'scripts/build-erofs.sh', 'native/cpp/scripts/erofs_binary.py', 'native/cpp/erofs_abi.c') }}
+        run: |
+          python scripts/ci-dependency-bundle.py restore native-x64 $env:NATIVE_KEY --root artifacts/cache-check
+          if($LASTEXITCODE -or !(Test-Path artifacts/cache-check/native/winsqfs-native.dll)){throw 'x64 native Release cache restore failed'}
+          python scripts/ci-dependency-bundle.py restore erofs-x64 $env:EROFS_KEY --root artifacts/cache-check
+          if($LASTEXITCODE -or !(Test-Path artifacts/cache-check/erofs/winsqfs-erofs.dll)){throw 'EROFS Release cache restore failed'}
+      - name: Restore architecture-native decoders from latest Release
+        if: matrix.arch != 'x64'
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+          CACHE_KEY: archivefs-native-decoders-v1-${{ matrix.arch }}-${{ matrix.runner }}-${{ hashFiles('scripts/build-alternate-readers.sh', 'native/cpp/squashfs_parallel.c', 'native/erofs-reader.c', 'native/cpp/erofs_abi.c', 'native/cpp/scripts/erofs_binary.py', 'native/cpp/scripts/squashfs_creator_patch.py', 'native/cpp/tests/getsubopt_compat.c') }}
+        run: |
+          python scripts/ci-dependency-bundle.py restore decoders-${{ matrix.arch }} $env:CACHE_KEY --root artifacts/cache-check
+          if($LASTEXITCODE -or !(Test-Path artifacts/cache-check/decoder-cache-${{ matrix.arch }}/winsqfs-erofs.dll)){throw 'Native decoder Release cache restore failed'}
+      - name: Restore DwarFS and vcpkg build cache from latest Release
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+          DWARFS_KEY: archivefs-dwarfs-complete-v3-${{ matrix.arch }}-${{ hashFiles('native/cpp/scripts/build.ps1') }}
+        run: |
+          python scripts/ci-dependency-bundle.py restore dwarfs-${{ matrix.arch }} $env:DWARFS_KEY --root artifacts/dwarfs-cache-check
+          if($LASTEXITCODE -or !(Test-Path artifacts/dwarfs-cache-check/dwarfs-install/bin/mkdwarfs.exe)){throw 'DwarFS Release cache restore failed'}
+          if(!(Get-ChildItem artifacts/dwarfs-cache-check/vcpkg-installed -File -Recurse | Select-Object -First 1)){throw 'vcpkg Release cache restore is empty'}
+          & artifacts/dwarfs-cache-check/dwarfs-install/bin/mkdwarfs.exe --version
+          if($LASTEXITCODE){throw 'Restored mkdwarfs executable failed'}
+      - uses: actions/download-artifact@v4
+        with:
+          name: WinArchiveFSPro-windows-${{ matrix.arch }}
+          path: artifacts
+      - name: Use restored runtime dependencies
+        shell: pwsh
+        run: |
+          $out="artifacts/${{ matrix.distribution }}"
+          if('${{ matrix.arch }}' -eq 'x64'){
+            Copy-Item artifacts/cache-check/native/* $out -Recurse -Force
+            Copy-Item artifacts/cache-check/erofs/* $out -Recurse -Force
+          }else{
+            Copy-Item artifacts/cache-check/decoder-cache-${{ matrix.arch }}/* $out -Recurse -Force
+          }
+      - uses: ./.github/actions/install-winfsp
+        with:
+          architecture: ${{ matrix.arch }}
+      - name: Verify latest Release cache with real archives and mounted filesystems
+        shell: pwsh
+        run: |
+          python -u native/cpp/scripts/windows_integration.py "artifacts/${{ matrix.distribution }}"
+          if($LASTEXITCODE){exit $LASTEXITCODE}
   release-candidate:
     if: ${{ needs.mode.outputs.full == 'true' && !startsWith(github.ref, 'refs/tags/v') }}
     needs: [mode, windows, windows-core, installer-runtime, product-upgrade, linux-sanitizers, architecture-compatibility, remote-protocols, alternate-distributions, unc-kernel-live]

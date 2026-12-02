@@ -228,7 +228,7 @@ std::wstring credential_target(const fs::path& path){
         auto end=full.find(L'\\',2);
         if(end!=full.npos){
             auto host=std::u16string_view(reinterpret_cast<const char16_t*>(full.data()+2),end-2);
-            if(same_name(host,u"$sfs")||same_name(host,u"sfs$")||same_name(host,u"sfs.localhost")){
+            if(same_name(host,u"afr$")||same_name(host,u"afw$")){
                 auto rest=full.substr(end+1);
                 auto slash=rest.find(L'\\');
                 auto first=std::u16string_view(reinterpret_cast<const char16_t*>(rest.data()),std::min(slash,rest.size()));
@@ -236,7 +236,7 @@ std::wstring credential_target(const fs::path& path){
                 auto protocol_end=rest.find(L'\\');
                 auto protocol=std::u16string_view(reinterpret_cast<const char16_t*>(rest.data()),std::min(protocol_end,rest.size()));
                 for(auto name:{u"dav",u"s3",u"ftp",u"ftps",u"sftp",u"scp"})
-                    if(same_name(protocol,name)){full=L"\\\\$sfs\\"+rest;break;}
+                    if(same_name(protocol,name)){full=L"\\\\afw$\\"+rest;break;}
             }
         }
     }

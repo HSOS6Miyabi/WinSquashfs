@@ -7,6 +7,11 @@
 #endif
 
 namespace archivefs {
+inline constexpr std::u16string_view archive_read_host=u"afr$";
+inline constexpr std::u16string_view archive_write_host=u"afw$";
+inline constexpr std::u16string_view archive_namespace_host(bool writable)noexcept{
+    return writable?archive_write_host:archive_read_host;
+}
 inline bool ascii_host_equal(std::u16string_view a,std::u16string_view b)noexcept{
     if(a.size()!=b.size())return false;
     auto lower=[](char16_t c){return c>=u'A'&&c<=u'Z'?static_cast<char16_t>(c+32):c;};
@@ -23,13 +28,14 @@ inline bool unc_filter_unqualified_policy()noexcept{
 #endif
 }
 inline bool reserved_archive_host(std::u16string_view host,bool unqualified)noexcept{
-    if(ascii_host_equal(host,u"sfs$")||ascii_host_equal(host,u"$sfs")||ascii_host_equal(host,u"sfs.localhost"))return true;
-    return host.size()>4&&ascii_host_equal(host.substr(0,4),u"sfs.")&&
-        (unqualified||(host.size()>14&&ascii_host_equal(host.substr(host.size()-10),u".localhost")));
+    if(ascii_host_equal(host,archive_read_host)||ascii_host_equal(host,archive_write_host))return true;
+    const bool alias=host.size()>4&&ascii_host_equal(host.substr(0,4),u"afr.");
+    return alias&&(unqualified||(host.size()>14&&ascii_host_equal(host.substr(host.size()-10),u".localhost")));
 }
 inline bool reserved_archive_host(std::u16string_view host)noexcept{
     if(reserved_archive_host(host,false))return true;
-    return host.size()>4&&ascii_host_equal(host.substr(0,4),u"sfs.")&&unc_filter_unqualified_policy();
+    const bool alias=host.size()>4&&ascii_host_equal(host.substr(0,4),u"afr.");
+    return alias&&unc_filter_unqualified_policy();
 }
 #ifdef _WIN32
 inline bool unc_filter_running()noexcept{

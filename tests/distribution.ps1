@@ -147,7 +147,7 @@ try {
     $alias='dist-'+[guid]::NewGuid().ToString('N').Substring(0,8)
     $settings=@{Root=$root;Alias=$alias;IncludeDrives=$false;IdleSeconds=0;MaxIdleImages=0;StartAtLogin=$false}
     [IO.File]::WriteAllText($settingsFile,($settings|ConvertTo-Json -Compress))
-    $unc='\\sfs$\'+$alias+'\测试镜像.squashfs\测试.txt'
+    $unc='\\afr$\'+$alias+'\测试镜像.squashfs\测试.txt'
     foreach($language in @('zh-CN','en-US')){
         $other=if($language -eq 'zh-CN'){'en-US'}else{'zh-CN'}
         [IO.File]::WriteAllText($languageFile,$language)
@@ -175,7 +175,7 @@ try {
     $agentStarted=$true
     Invoke-Cli unc-start|Out-Null
     if([ArchiveFSTray]::FindWindow('WinArchiveFSPro.Unc.Tray','WinArchiveFSPro UNC') -ne [IntPtr]::Zero){throw 'Disabled notification area window exists'}
-    if([Convert]::ToHexString([IO.File]::ReadAllBytes('\\sfs$\extra-dist\测试镜像.squashfs\测试.txt')) -ne '0001027FFF'){throw 'Additional directory alias read mismatch'}
+    if([Convert]::ToHexString([IO.File]::ReadAllBytes('\\afr$\extra-dist\测试镜像.squashfs\测试.txt')) -ne '0001027FFF'){throw 'Additional directory alias read mismatch'}
     $letter=$null
     foreach($c in [char[]]'ZYXWVUTSRQPONMLKJIHGFED'){if(![IO.Directory]::Exists(([string]$c+':\'))){$letter=[string]$c;break}}
     if(!$letter){throw 'No free letter for drive mapping test'}
@@ -183,7 +183,32 @@ try {
     try{
         & subst.exe $mapping $root
         if($LASTEXITCODE){throw 'Cannot create drive mapping'}
-        foreach($server in @('sfs$','sfs.localhost')){
+        foreach($server in @('afr{
+            $mapped='\\'+$server+'\'+$letter+'\测试镜像.squashfs\测试.txt'
+            $deadline=[DateTime]::UtcNow.AddSeconds(25)
+            while(![IO.File]::Exists($mapped) -and [DateTime]::UtcNow -lt $deadline){Start-Sleep -Milliseconds 300}
+            if([Convert]::ToHexString([IO.File]::ReadAllBytes($mapped)) -ne '0001027FFF'){throw 'Dynamically registered drive read mismatch'}
+        }
+    }finally{
+        & subst.exe $mapping /D
+    }
+    $deadline=[DateTime]::UtcNow.AddSeconds(25)
+    while([IO.File]::Exists($mapped) -and [DateTime]::UtcNow -lt $deadline){Start-Sleep -Milliseconds 300}
+    if([IO.File]::Exists($mapped)){throw 'Removed drive remains accessible'}
+    if([Convert]::ToHexString([IO.File]::ReadAllBytes($unc)) -ne '0001027FFF'){throw 'Existing alias stopped after drive removal'}
+    Invoke-Cli unc-stop|Out-Null
+    $agentStarted=$false
+    Write-Host "PASS packaged applications $Version, Unicode paths, CLI validation, multiple aliases, dynamic drive mapping and cross-language UNC lifecycle"
+}
+finally {
+    if($agentStarted){try {Invoke-Cli --lang en-US unc-stop|Out-Null}catch{Write-Warning $_.Exception.Message}}
+    foreach($file in @($settingsFile,$languageFile)){
+        if($backup.ContainsKey($file)){[IO.File]::WriteAllBytes($file,$backup[$file])}
+        elseif(Test-Path $file){Remove-Item -LiteralPath $file -Force}
+    }
+    if(Test-Path $root){Remove-Item -LiteralPath $root -Recurse -Force}
+}
+)){
             $mapped='\\'+$server+'\'+$letter+'\测试镜像.squashfs\测试.txt'
             $deadline=[DateTime]::UtcNow.AddSeconds(25)
             while(![IO.File]::Exists($mapped) -and [DateTime]::UtcNow -lt $deadline){Start-Sleep -Milliseconds 300}

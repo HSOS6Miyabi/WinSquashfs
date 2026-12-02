@@ -93,7 +93,7 @@ void control_remote(RemoteCommand command,std::string_view protocol,std::string_
     auto destination=command==RemoteCommand::copy?projected_path(profile->name,to):std::u16string{};
     auto request=encode_remote_control(command,destination,replace);
     start_agent();
-    auto path=u"\\\\$sfs\\"+to_utf16(protocol)+source;
+    auto path=u"\\\\afw$\\"+to_utf16(protocol)+source;
     detail::FileHandle handle(CreateFileW(std::filesystem::path(path).c_str(),GENERIC_READ,
         FILE_SHARE_READ|FILE_SHARE_WRITE|FILE_SHARE_DELETE,nullptr,OPEN_EXISTING,FILE_FLAG_BACKUP_SEMANTICS,nullptr));
     if(handle.value==INVALID_HANDLE_VALUE)detail::file_error(GetLastError(),"Open remote source");

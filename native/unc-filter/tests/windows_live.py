@@ -101,9 +101,9 @@ def main():
             tar.add(root / filename, arcname=filename)
         host = os.environ["COMPUTERNAME"]
         remote = Path(f"\\\\{host}\\{share}")
-        generic = Path(f"\\\\sfs$\\UNC\\{host}\\{share}\\{archive.name}")
-        qualified = Path(f"\\\\sfs.{host}.localhost\\{share}\\{archive.name}")
-        bare = Path(f"\\\\sfs.{host}\\{share}\\{archive.name}")
+        generic = Path(f"\\\\afr$\\UNC\\{host}\\{share}\\{archive.name}")
+        qualified = Path(f"\\\\afr.{host}.localhost\\{share}\\{archive.name}")
+        bare = Path(f"\\\\afr.{host}\\{share}\\{archive.name}")
         try:
             ps("New-SmbShare -Name $env:TEST_SHARE -Path $env:TEST_ROOT -FullAccess ([Security.Principal.WindowsIdentity]::GetCurrent().Name) -CachingMode None | Out-Null",
                TEST_SHARE=share, TEST_ROOT=str(root))
@@ -154,8 +154,8 @@ def main():
             try:
                 # Server-only UNC names use network resource enumeration.
                 # File APIs continue to enumerate the root share directly.
-                expected = {"test", "unc", "dav", "s3", "ftp", "ftps", "sftp", "scp", "archives"}
-                for host in ("$sfs", "sfs$", "sfs.localhost"):
+                expected = {"test", "unc", "archives"}
+                for host in ("afr$",):
                     share_path = "\\\\" + host + "\\root"
                     names = {entry.name.casefold() for entry in os.scandir(share_path)}
                     assert expected.issubset(names), (share_path, names)
@@ -165,7 +165,7 @@ def main():
                 print("PASS UNC root share enumeration", flush=True)
                 if args.network_provider:
                     # Native file API behavior is reported independently of MPR.
-                    for host in ("$sfs", "sfs$", "sfs.localhost"):
+                    for host in ("afr$",):
                         server_path = "\\\\" + host + "\\"
                         try:
                             entries = list(os.scandir(server_path))

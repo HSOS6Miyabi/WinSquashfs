@@ -50,7 +50,7 @@ try {
     if($LASTEXITCODE){throw 'Cannot create image after upgrade'}
     & "$app\archivefs.exe" unc-start
     if($LASTEXITCODE){throw 'Cannot start upgraded service'}
-    if([IO.File]::ReadAllText('\\sfs$\upgrade-test\migrated.squashfs\hello.txt') -ne 'legacy product upgrade'){throw 'Migrated UNC share did not work'}
+    if([IO.File]::ReadAllText('\\afr$\upgrade-test\migrated.squashfs\hello.txt') -ne 'legacy product upgrade'){throw 'Migrated UNC share did not work'}
     & "$app\archivefs.exe" unc-stop
     if($LASTEXITCODE){throw 'Cannot stop upgraded service'}
     $p=Start-Process "$new\Uninstall.exe" -ArgumentList '/S' -Wait -PassThru

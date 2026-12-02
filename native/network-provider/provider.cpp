@@ -24,7 +24,7 @@ extern "C" {
 
 namespace {
 constexpr wchar_t provider_name[]=L"WinArchiveFSPro Namespace";
-constexpr wchar_t canonical_host[]=L"\\\\$sfs";
+constexpr std::wstring_view canonical_hosts[]={L"\\\\afr$",L"\\\\afw$"};
 constexpr std::size_t maximum_names=4096;
 struct Resource {
     std::wstring remote;
@@ -49,7 +49,7 @@ bool parse(LPCWSTR input,Parsed& out) {
     if(path.size()>32767||!path.starts_with(L"\\\\"))return false;
     auto end=path.find(L'\\',2);
     auto host=path.substr(0,end);
-    for(auto candidate:{L"\\\\$sfs",L"\\\\sfs$",L"\\\\sfs.localhost"})
+    for(auto candidate:canonical_hosts)
         if(equal(host,candidate)){out.host=candidate;break;}
     if(out.host.empty())return false;
     if(end==path.npos||end+1==path.size())return true;
@@ -154,17 +154,23 @@ extern "C" DWORD APIENTRY ArchiveFsNPOpenEnum(DWORD scope,DWORD type,DWORD usage
         if(!type_valid(type))return WN_BAD_DEV_TYPE;
         if(usage&~(RESOURCEUSAGE_CONNECTABLE|RESOURCEUSAGE_CONTAINER|RESOURCEUSAGE_ATTACHED))
             return WN_BAD_VALUE;
-        Parsed parsed;
         const bool top=!resource||!resource->lpRemoteName;
-        if(top)parsed.host=canonical_host;
-        else if(!parse(resource->lpRemoteName,parsed))return WN_BAD_NETNAME;
-        if(!parsed.share.empty())return WN_NOT_CONTAINER;
-        std::vector<std::wstring> shares;
-        auto status=names(parsed.host,shares);if(status!=WN_SUCCESS)return status;
         Enumeration e;
-        if(top){if(accepted_usage(usage,RESOURCEUSAGE_CONTAINER))e.resources.push_back(server(parsed.host));}
-        else if(accepted_usage(usage,RESOURCEUSAGE_CONNECTABLE)){
-            for(auto& share:shares)e.resources.push_back({parsed.host+L"\\"+share});
+        if(top){
+            if(accepted_usage(usage,RESOURCEUSAGE_CONTAINER)){
+                for(auto host:canonical_hosts){
+                    std::vector<std::wstring> shares;
+                    if(names(std::wstring(host),shares)==WN_SUCCESS)e.resources.push_back(server(std::wstring(host)));
+                }
+            }
+        }else{
+            Parsed parsed;
+            if(!parse(resource->lpRemoteName,parsed))return WN_BAD_NETNAME;
+            if(!parsed.share.empty())return WN_NOT_CONTAINER;
+            std::vector<std::wstring> shares;
+            auto status=names(parsed.host,shares);if(status!=WN_SUCCESS)return status;
+            if(accepted_usage(usage,RESOURCEUSAGE_CONNECTABLE))
+                for(auto& share:shares)e.resources.push_back({parsed.host+L"\\"+share});
         }
         std::lock_guard lock(enum_mutex);
         if(enumerations.size()>=maximum_names)return ERROR_NOT_ENOUGH_MEMORY;

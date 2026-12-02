@@ -18,12 +18,12 @@ namespace {
 void check(bool b,const char* message){if(!b)throw std::runtime_error(message);}
 #ifdef ARCHIVEFS_WITH_WINFSP
 void mounted_test(const std::shared_ptr<Projection>& p,const std::shared_ptr<Projection>& n){
-    NativeMount dav(p,u"",u"\\$sfs\\dav");
-    NativeMount root(n,u"",u"\\$sfs\\root");
+    NativeMount dav(p,u"",u"\\\\afw$\\dav");
+    NativeMount root(n,u"",u"\\\\afw$\\root");
     namespace fs=std::filesystem;
-    fs::path dir(L"\\\\$sfs\\dav\\test");
+    fs::path dir(L"\\\\afw$\\dav\\test");
     check(fs::is_directory(dir),"mounted connection directory");
-    check(fs::is_directory(L"\\\\$sfs\\root\\dav\\test"),"mounted namespace directory");
+    check(fs::is_directory(L"\\\\afw$\\root\\dav\\test"),"mounted namespace directory");
     check(fs::exists(dir/L"a.txt"),"mounted file exists");
     struct Handle{
         HANDLE value;
@@ -67,13 +67,13 @@ int main(int argc,char** argv){
             auto formatted=format_ftp_timestamp(time);
             if(parse_ftp_timestamp(formatted)!=time)throw std::runtime_error("FTP UTC timestamp round trip: "+std::to_string(time)+" -> "+formatted);
         }
-        auto source_path=parse_remote_unc(L"\\\\$sfs\\sftp\\NAS\\源\\a.bin");
-        auto destination_path=parse_remote_unc(L"\\\\sfs$\\root\\SFTP\\nas\\target");
+        auto source_path=parse_remote_unc(L"\\\\afw$\\sftp\\NAS\\源\\a.bin");
+        auto destination_path=parse_remote_unc(L"\\\\afw$\\root\\SFTP\\nas\\target");
         check(source_path&&destination_path&&server_paste_target(*destination_path,*source_path)==L"/target/a.bin","server paste path aliases");
-        check(!parse_remote_unc(L"\\\\$sfs\\ftp\\nas\\a.bin")&&!parse_remote_unc(L"\\\\$sfs\\sftp\\nas\\..\\file"),"server paste path rejection");
+        check(!parse_remote_unc(L"\\\\afw$\\ftp\\nas\\a.bin")&&!parse_remote_unc(L"\\\\afw$\\sftp\\nas\\..\\file"),"server paste path rejection");
         check(server_paste_target(*source_path,*destination_path).size()>0,"same connection path mapping");
-        auto folder_path=parse_remote_unc(L"\\\\$sfs\\sftp\\NAS\\folder");
-        auto child_path=parse_remote_unc(L"\\\\$sfs\\sftp\\NAS\\folder\\nested");
+        auto folder_path=parse_remote_unc(L"\\\\afw$\\sftp\\NAS\\folder");
+        auto child_path=parse_remote_unc(L"\\\\afw$\\sftp\\NAS\\folder\\nested");
         check(folder_path&&child_path&&server_paste_target(*child_path,*folder_path).empty(),"reject paste into descendant");
         auto control=encode_remote_control(RemoteCommand::copy,u"\\test\\destination");
         check(decode_remote_control(control).destination==u"\\test\\destination","remote control encoding");
@@ -123,8 +123,8 @@ int main(int argc,char** argv){
             auto pool=std::make_shared<ImagePool>([opener](const std::filesystem::path& path,SourcePolicy policy){return opener(open_archive_file_source(path,policy));},ImagePool::Settings{},opener);
             auto view=remote_archive_projection(n,pool);
             auto name=u"\\dav\\test\\encrypted.zip\\foo.txt";
-            auto credential=std::filesystem::path(u"\\\\sfs$\\root\\dav\\test\\encrypted.zip");
-            auto alias=std::filesystem::path(u"\\\\$sfs\\archives\\dav\\test\\encrypted.zip");
+            auto credential=std::filesystem::path(u"\\\\afw$\\root\\dav\\test\\encrypted.zip");
+            auto alias=std::filesystem::path(u"\\\\afr$\\archives\\dav\\test\\encrypted.zip");
             forget_archive_password(credential);
             struct Cleanup{std::filesystem::path path;~Cleanup(){try{forget_archive_password(path);}catch(...){}}} cleanup{credential};
             std::array<std::byte,32> bytes{};
@@ -147,8 +147,8 @@ int main(int argc,char** argv){
             auto reopened=view->open(name);
             check(view->read(reopened,0,bytes)==bytes.size()&&bytes==expected,"password aliases share a credential");
 #ifdef ARCHIVEFS_WITH_WINFSP
-            NativeMount mount(view,u"",u"\\$sfs\\archives");
-            HANDLE handle=CreateFileW(L"\\\\$sfs\\archives\\dav\\test\\encrypted.zip\\foo.txt",GENERIC_READ,FILE_SHARE_READ,nullptr,OPEN_EXISTING,FILE_ATTRIBUTE_NORMAL,nullptr);
+            NativeMount mount(view,u"",u"\\\\afr$\\archives");
+            HANDLE handle=CreateFileW(L"\\\\afr$\\archives\\dav\\test\\encrypted.zip\\foo.txt",GENERIC_READ,FILE_SHARE_READ,nullptr,OPEN_EXISTING,FILE_ATTRIBUTE_NORMAL,nullptr);
             check(handle!=INVALID_HANDLE_VALUE,"mounted encrypted archive");
             DWORD got=0;std::array<std::byte,32> actual{};
             bool ok=ReadFile(handle,actual.data(),static_cast<DWORD>(actual.size()),&got,nullptr)!=0;
@@ -171,8 +171,8 @@ int main(int argc,char** argv){
             }
 #ifdef ARCHIVEFS_WITH_WINFSP
             if(mode=="copy-tree-winfsp"){
-                NativeMount mount(p,u"",u"\\$sfs\\dav");
-                HANDLE h=CreateFileW(L"\\\\$sfs\\dav\\test\\source",GENERIC_READ,FILE_SHARE_READ|FILE_SHARE_WRITE|FILE_SHARE_DELETE,nullptr,OPEN_EXISTING,FILE_FLAG_BACKUP_SEMANTICS,nullptr);
+                NativeMount mount(p,u"",u"\\\\afw$\\dav");
+                HANDLE h=CreateFileW(L"\\\\afw$\\dav\\test\\source",GENERIC_READ,FILE_SHARE_READ|FILE_SHARE_WRITE|FILE_SHARE_DELETE,nullptr,OPEN_EXISTING,FILE_FLAG_BACKUP_SEMANTICS,nullptr);
                 check(h!=INVALID_HANDLE_VALUE,"mounted source directory");
                 auto command=encode_remote_control(RemoteCommand::copy,u"\\test\\copy-tree");
                 DWORD transferred=0;
@@ -203,9 +203,9 @@ int main(int argc,char** argv){
             auto pool=std::make_shared<ImagePool>([opener](const std::filesystem::path& path,SourcePolicy policy){return opener(open_file_source(path,policy));},ImagePool::Settings{},opener);
             auto view=remote_archive_projection(n,pool);
             check(!view->writable_volume(),"archive view is read-only");
-            check(remote_archive_unc_path(u"\\\\sfs$\\root\\DAV\\test\\outer.zip")==u"\\\\$sfs\\archives\\dav\\test\\outer.zip","remote archive path aliases");
-            check(remote_archive_unc_path(u"\\\\$sfs\\ftp\\test\\image.tar")==u"\\\\$sfs\\archives\\ftp\\test\\image.tar","FTP archive path");
-            check(!remote_archive_unc_path(u"\\\\sfs$\\adb\\test\\outer.zip"),"device archive path unchanged");
+            check(remote_archive_unc_path(u"\\\\afw$\\root\\DAV\\test\\outer.zip")==u"\\\\afr$\\archives\\dav\\test\\outer.zip","remote archive path aliases");
+            check(remote_archive_unc_path(u"\\\\afw$\\ftp\\test\\image.tar")==u"\\\\afr$\\archives\\ftp\\test\\image.tar","FTP archive path");
+            check(!remote_archive_unc_path(u"\\\\afr$\\adb\\test\\outer.zip"),"device archive path unchanged");
             auto raw=n->open(u"\\dav\\test\\outer.zip");
             check(raw&&!raw->info.directory&&n->writable(raw),"raw remote archive remains writable");
             auto directory=view->open(u"\\dav\\test");
@@ -237,8 +237,8 @@ int main(int argc,char** argv){
             check(!std::filesystem::exists(argv[2])||std::filesystem::is_empty(argv[2]),"no remote archive staging files");
 #ifdef ARCHIVEFS_WITH_WINFSP
             if(mode=="archives-winfsp"){
-                NativeMount archive_mount(view,u"",u"\\$sfs\\archives");
-                auto path=L"\\\\$sfs\\archives\\dav\\test\\outer.zip\\inner.tar.gz\\中文.txt";
+                NativeMount archive_mount(view,u"",u"\\\\afr$\\archives");
+                auto path=L"\\\\afr$\\archives\\dav\\test\\outer.zip\\inner.tar.gz\\中文.txt";
                 HANDLE file=CreateFileW(path,GENERIC_READ,FILE_SHARE_READ,nullptr,OPEN_EXISTING,FILE_ATTRIBUTE_NORMAL,nullptr);
                 check(file!=INVALID_HANDLE_VALUE,"mounted remote archive member");
                 LARGE_INTEGER pos{};pos.QuadPart=7011;DWORD done=0;std::array<std::byte,123> actual{};
@@ -246,7 +246,7 @@ int main(int argc,char** argv){
                 CloseHandle(file);
                 check(view->read(member,7011,bytes)==bytes.size(),"nested comparison read");
                 check(ok&&done==actual.size()&&actual==bytes,"mounted nested random read");
-                auto split_path=L"\\\\$sfs\\archives\\dav\\test\\split.zip.002\\member.bin";
+                auto split_path=L"\\\\afr$\\archives\\dav\\test\\split.zip.002\\member.bin";
                 file=CreateFileW(split_path,GENERIC_READ,FILE_SHARE_READ,nullptr,OPEN_EXISTING,FILE_ATTRIBUTE_NORMAL,nullptr);
                 check(file!=INVALID_HANDLE_VALUE,"mounted remote numbered volume");
                 pos.QuadPart=4030;done=0;

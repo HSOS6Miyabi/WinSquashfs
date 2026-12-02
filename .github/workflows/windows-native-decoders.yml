@@ -2,6 +2,10 @@ name: Native Windows production decoders
 on:
   workflow_dispatch:
   workflow_call:
+    inputs:
+      force_dependency_bundle:
+        type: boolean
+        default: false
 permissions:
   contents: read
 jobs:
@@ -128,29 +132,34 @@ jobs:
             .deps/${{ matrix.arch }}/dwarfs-install
             .deps/${{ matrix.arch }}/vcpkg-installed
           key: archivefs-dwarfs-complete-v3-${{ matrix.arch }}-${{ hashFiles('native/cpp/scripts/build.ps1') }}
-          restore-keys: |
-            archivefs-native-dwarfs-v0.15.10-${{ matrix.arch }}-v2
+      - name: Restore persistent dwarfs-${{ matrix.arch }} dependency bundle
+        id: dwarfs-bundle
+        if: steps.dwarfs-cache.outputs.cache-hit != 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: pwsh
+        run: python scripts/ci-dependency-bundle.py restore dwarfs-${{ matrix.arch }} "${{ steps.dwarfs-cache.outputs.cache-primary-key }}" --root ".deps/${{ matrix.arch }}"
       - uses: actions/cache/restore@v4
         id: dwarfs-ports
-        if: steps.dwarfs-cache.outputs.cache-hit != 'true' && steps.dwarfs-cache.outputs.cache-matched-key == ''
+        if: steps.dwarfs-cache.outputs.cache-hit != 'true' && steps.dwarfs-bundle.outputs.hit != 'true'
         with:
           path: .deps/${{ matrix.arch }}/vcpkg-installed
           key: archivefs-native-dwarfs-ports-v0.15.10-${{ matrix.arch }}-v1
       - name: Configure official DwarFS dependencies
-        if: steps.dwarfs-cache.outputs.cache-hit != 'true'
+        if: steps.dwarfs-cache.outputs.cache-hit != 'true' && steps.dwarfs-bundle.outputs.hit != 'true'
         shell: pwsh
         run: ./native/cpp/scripts/build.ps1 -Stage ConfigureDependencies -Architecture ${{ matrix.arch }}
       - uses: actions/cache/save@v4
-        if: steps.dwarfs-cache.outputs.cache-hit != 'true' && steps.dwarfs-cache.outputs.cache-matched-key == '' && steps.dwarfs-ports.outputs.cache-hit != 'true'
+        if: steps.dwarfs-cache.outputs.cache-hit != 'true' && steps.dwarfs-bundle.outputs.hit != 'true' && steps.dwarfs-ports.outputs.cache-hit != 'true'
         with:
           path: .deps/${{ matrix.arch }}/vcpkg-installed
           key: ${{ steps.dwarfs-ports.outputs.cache-primary-key }}
       - name: Build official DwarFS library and tools
-        if: steps.dwarfs-cache.outputs.cache-hit != 'true'
+        if: steps.dwarfs-cache.outputs.cache-hit != 'true' && steps.dwarfs-bundle.outputs.hit != 'true'
         shell: pwsh
         run: ./native/cpp/scripts/build.ps1 -Stage Dependencies -Architecture ${{ matrix.arch }}
       - name: Install production core dependencies
-        if: steps.dwarfs-cache.outputs.cache-hit != 'true'
+        if: steps.dwarfs-cache.outputs.cache-hit != 'true' && steps.dwarfs-bundle.outputs.hit != 'true'
         shell: pwsh
         run: ./native/cpp/scripts/build.ps1 -Stage CoreDependencies -Architecture ${{ matrix.arch }}
       - uses: actions/cache/save@v4
@@ -160,6 +169,20 @@ jobs:
             .deps/${{ matrix.arch }}/dwarfs-install
             .deps/${{ matrix.arch }}/vcpkg-installed
           key: ${{ steps.dwarfs-cache.outputs.cache-primary-key }}
+      - name: Prepare dwarfs-${{ matrix.arch }} dependency bundle
+        id: prepare-dwarfs
+        env:
+          GH_TOKEN: ${{ github.token }}
+          ARCHIVEFS_FORCE_DEPENDENCY_BUNDLE: ${{ inputs.force_dependency_bundle || false }}
+        shell: pwsh
+        run: python scripts/ci-dependency-bundle.py prepare dwarfs-${{ matrix.arch }} "${{ steps.dwarfs-cache.outputs.cache-primary-key }}" --root ".deps/${{ matrix.arch }}"
+      - uses: actions/upload-artifact@v4
+        if: steps.prepare-dwarfs.outputs.bundle != ''
+        with:
+          name: archivefs-dependency-bundle-dwarfs-${{ matrix.arch }}
+          path: ${{ steps.prepare-dwarfs.outputs.bundle }}
+          compression-level: 0
+          retention-days: 2
       - name: Build production core with official DwarFS
         shell: pwsh
         run: |
@@ -217,6 +240,7 @@ jobs:
         id: prepare-decoder
         env:
           GH_TOKEN: ${{ github.token }}
+          ARCHIVEFS_FORCE_DEPENDENCY_BUNDLE: ${{ inputs.force_dependency_bundle || false }}
         shell: pwsh
         run: python scripts/ci-dependency-bundle.py prepare decoders-${{ matrix.arch }} "${{ steps.native-decoders.outputs.cache-primary-key }}"
       - uses: actions/upload-artifact@v4

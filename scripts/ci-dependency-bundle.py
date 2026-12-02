@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: GPL-3.0-only
-"""Verified native dependency bundles backed by a separate GitHub prerelease."""
+"""Verified native dependency bundles stored on the latest product release."""
 import argparse
 import hashlib
 import json
@@ -16,11 +16,10 @@ from urllib.request import Request, urlopen
 import uuid
 import zipfile
 
-TAG = "ci-dependencies-v1"
 MANIFEST = "bundle-info/manifest.json"
 META = ("bundle-info/LICENSE", "bundle-info/THIRD-PARTY.md")
-LIMIT = 1024 ** 3
-MAX_FILES = 5000
+LIMIT = 2 * 1024 ** 3
+MAX_FILES = 100000
 SPECS = {
     "erofs-x64": ("archivefs-erofs-", {
         "erofs": ("winsqfs-erofs.dll", "tools/mkfs.erofs.exe",
@@ -42,6 +41,13 @@ for arch in ("x86", "arm64"):
                 "tools/sqfsdiff.exe", "tools/mkfs.erofs.exe",
                 "tools/fsck.erofs.exe", "licenses/erofs-utils.txt",
                 "licenses/erofs-utils-commit.txt")})
+for arch in ("x64", "x86", "arm64"):
+    SPECS["dwarfs-" + arch] = (
+        "archivefs-dwarfs-complete-v3-" + arch + "-", {
+            "dwarfs-install": (
+                "bin/mkdwarfs.exe", "lib/cmake/dwarfs/dwarfs-config.cmake",
+                "licenses/dwarfs.txt"),
+            "vcpkg-installed": ()})
 
 def asset_name(kind, key):
     prefix, _ = SPECS[kind]
@@ -66,6 +72,8 @@ def required_files(kind, files):
     required = set(META)
     for folder, names in SPECS[kind][1].items():
         required.update(folder + "/" + name for name in names)
+        if not any(name.startswith(folder + "/") for name in files):
+            raise ValueError("Missing dependency component: " + folder)
     if not required.issubset(files) or any(
             files[name]["size"] <= 0 for name in required):
         raise ValueError("Missing or empty dependency component")
@@ -176,13 +184,14 @@ def get_release(repo):
     if not re.fullmatch(r"[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+", repo):
         raise ValueError("Invalid repository name")
     try:
-        release = api_json("repos/" + repo + "/releases/tags/" + TAG)
+        release = api_json("repos/" + repo + "/releases/latest")
     except HTTPError as exc:
         if exc.code == 404:
             return None
         raise
-    if release["draft"] or not release["prerelease"] or release["tag_name"] != TAG:
-        raise ValueError("Dependency release must be a published prerelease")
+    if (release["draft"] or release["prerelease"] or
+            not re.fullmatch(r"v[0-9]+\.[0-9]+\.[0-9]+", release["tag_name"])):
+        raise ValueError("Latest dependency source must be a published product release")
     return release
 
 def find_asset(repo, name):
@@ -206,8 +215,10 @@ def find_asset(repo, name):
         page += 1
 
 def download(repo, name, asset, path):
-    url = "https://github.com/" + repo + "/releases/download/" + TAG + "/" + name
-    if asset["browser_download_url"] != url:
+    url = asset["browser_download_url"]
+    prefix = "https://github.com/" + repo + "/releases/download/"
+    if (not url.startswith(prefix) or not url.endswith("/" + name) or
+            "/" not in url[len(prefix):]):
         raise ValueError("Unexpected dependency asset URL")
     size = 0
     digest = hashlib.sha256()
@@ -241,27 +252,25 @@ def verify(path):
         unpack(path, Path(tmp), kind, key)
     return kind, key
 
-def publish(directory, repo, commit):
-    if os.environ.get("GITHUB_REF") != "refs/heads/main":
-        raise ValueError("Only main-branch validation can publish bundles")
+def publish(directory, repo):
+    ref = os.environ.get("GITHUB_REF", "")
+    if ref != "refs/heads/main" and not ref.startswith("refs/tags/v"):
+        raise ValueError("Only main-branch or release-tag validation can publish bundles")
     paths = sorted(directory.glob("archivefs-dependency-*.zip"))
     if not paths:
         print("No new dependency bundles")
         return
     verified = {path: verify(path) for path in paths}
+    release = get_release(repo)
+    if release is None:
+        raise ValueError("A published product release is required before publishing dependency bundles")
+    tag = release["tag_name"]
     def gh(*args):
         subprocess.run(["gh", *args, "--repo", repo], check=True)
-    if get_release(repo) is None:
-        gh("release", "create", TAG, "--target", commit, "--prerelease",
-           "--latest=false", "--title", "CI dependency bundles", "--notes",
-           "Content-addressed native libraries and tools from successful full CI runs. "
-           "Each archive includes its source commit, license files and SHA-256 manifest.")
-    if get_release(repo) is None:
-        raise ValueError("Dependency prerelease was not created")
     for path, (kind, key) in verified.items():
         asset = find_asset(repo, path.name)
         if asset is None:
-            gh("release", "upload", TAG, str(path))
+            gh("release", "upload", tag, str(path))
             asset = find_asset(repo, path.name)
             if (asset is None or asset["size"] != path.stat().st_size or
                     asset["digest"] != "sha256:" + digest_file(path)):
@@ -283,7 +292,7 @@ def main():
     args = parser.parse_args()
     repo = os.environ["GITHUB_REPOSITORY"]
     if args.command == "publish":
-        publish(args.root / "dependency-bundles", repo, os.environ["GITHUB_SHA"])
+        publish(args.root / "dependency-bundles", repo)
         return
     if args.kind is None or args.key is None:
         parser.error("restore and prepare require kind and key")
@@ -308,8 +317,9 @@ def main():
         except (OSError, ValueError, KeyError, TypeError) as exc:
             print("Dependency release lookup unavailable:", exc)
             asset = None
-        if asset:
-            print("Dependency release already contains", name)
+        force = os.environ.get("ARCHIVEFS_FORCE_DEPENDENCY_BUNDLE", "").lower() == "true"
+        if asset and not force:
+            print("Latest release already contains", name)
             output("bundle", "")
         else:
             path = args.root / "dependency-bundles" / name
