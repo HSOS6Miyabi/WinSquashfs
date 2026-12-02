@@ -176,10 +176,10 @@ void test_s3_mount(RemoteConnection c){
     check(p->writable_volume()&&!read_projection->writable_volume(),"remote volume writability classification");
     auto ns=namespace_projection();ns->replace_routes({{u"s3",p}});
     auto read_ns=namespace_projection();read_ns->replace_routes({{u"s3",read_projection}});
-    NativeMount share(p,u"",u"\\afw$\\s3");
-    NativeMount root(ns,u"",u"\\afw$\\root");
-    NativeMount read_share(read_projection,u"",u"\\afr$\\s3");
-    NativeMount read_root(read_ns,u"",u"\\afr$\\root");
+    NativeMount share(p,u"",u"\\\\afw$\\s3");
+    NativeMount root(ns,u"",u"\\\\afw$\\root");
+    NativeMount read_share(read_projection,u"",u"\\\\afr$\\s3");
+    NativeMount read_root(read_ns,u"",u"\\\\afr$\\root");
     fs::path dir(L"\\\\afw$\\s3\\test"),alias(L"\\\\afw$\\root\\s3\\test");
     check(fs::is_directory(dir)&&fs::is_directory(alias),"S3 connection and namespace mounted");
     check(fs::create_directory(dir/L"empty"),"create empty S3 directory through WinFsp");
