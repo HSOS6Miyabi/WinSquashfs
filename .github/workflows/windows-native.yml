@@ -32,7 +32,7 @@ jobs:
     outputs:
       full: ${{ steps.select.outputs.full }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - name: Test dependency bundle integrity
         run: python3 scripts/test-ci-dependency-bundle.py
       - name: Test product release publication policy
@@ -69,8 +69,8 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 45
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/cache/restore@v4
+      - uses: actions/checkout@v7
+      - uses: actions/cache/restore@v6
         id: erofs
         with:
           path: artifacts/erofs
@@ -83,7 +83,7 @@ jobs:
         run: python3 scripts/ci-dependency-bundle.py restore erofs-x64 "${{ steps.erofs.outputs.cache-primary-key }}"
       - if: steps.erofs.outputs.cache-hit != 'true' && steps.erofs-bundle.outputs.hit != 'true'
         run: bash scripts/build-erofs.sh
-      - uses: actions/cache/save@v4
+      - uses: actions/cache/save@v6
         if: steps.erofs.outputs.cache-hit != 'true'
         with:
           path: artifacts/erofs
@@ -94,7 +94,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           ARCHIVEFS_FORCE_DEPENDENCY_BUNDLE: ${{ startsWith(github.ref, 'refs/tags/v') || (github.ref == 'refs/heads/main' && ((github.event_name == 'push' && contains(github.event.head_commit.message, '[release]')) || (github.event_name == 'workflow_dispatch' && inputs.publish))) }}
         run: python3 scripts/ci-dependency-bundle.py prepare erofs-x64 "${{ steps.erofs.outputs.cache-primary-key }}"
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         if: steps.prepare-erofs.outputs.bundle != ''
         with:
           name: archivefs-dependency-bundle-erofs-x64
@@ -102,7 +102,7 @@ jobs:
           compression-level: 0
           retention-days: 2
           if-no-files-found: error
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: erofs-native
           path: artifacts/erofs/
@@ -113,21 +113,21 @@ jobs:
     runs-on: windows-2025
     timeout-minutes: 180
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - name: Restore verified NSIS installer
-        uses: actions/cache@v4
+        uses: actions/cache@v6
         with:
           path: artifacts/nsis/nsis-3.13-setup.exe
           key: archivefs-nsis-3.13-DB9A1038BBC0E53FEF24F423FD609979BD578E942F1BE1198DB186D1C42652A3
       - name: Install and test NSIS toolchain
         shell: pwsh
         run: ./scripts/test-nsis.ps1
-      - uses: actions/setup-python@v5
+      - uses: actions/setup-python@v7
         with:
           python-version: '3.12'
       - name: Restore x64 native tools
         id: native-x64
-        uses: actions/cache/restore@v4
+        uses: actions/cache/restore@v6
         with:
           path: |
             artifacts/native
@@ -165,7 +165,7 @@ jobs:
           }
       - name: Save tested x64 native tools
         if: steps.native-x64.outputs.cache-hit != 'true'
-        uses: actions/cache/save@v4
+        uses: actions/cache/save@v6
         with:
           path: |
             artifacts/native
@@ -178,7 +178,7 @@ jobs:
           ARCHIVEFS_FORCE_DEPENDENCY_BUNDLE: ${{ startsWith(github.ref, 'refs/tags/v') || (github.ref == 'refs/heads/main' && ((github.event_name == 'push' && contains(github.event.head_commit.message, '[release]')) || (github.event_name == 'workflow_dispatch' && inputs.publish))) }}
         shell: pwsh
         run: python scripts/ci-dependency-bundle.py prepare native-x64 "${{ steps.native-x64.outputs.cache-primary-key }}"
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         if: steps.prepare-native-x64.outputs.bundle != ''
         with:
           name: archivefs-dependency-bundle-native-x64
@@ -186,7 +186,7 @@ jobs:
           compression-level: 0
           retention-days: 2
           if-no-files-found: error
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v8
         with:
           name: erofs-native
           path: artifacts/native
@@ -209,7 +209,7 @@ jobs:
             'CMAKE_C_COMPILER_LAUNCHER=sccache' >> $env:GITHUB_ENV
             'CMAKE_CXX_COMPILER_LAUNCHER=sccache' >> $env:GITHUB_ENV
           }
-      - uses: actions/cache/restore@v4
+      - uses: actions/cache/restore@v6
         id: dwarfs-cache
         with:
           path: |
@@ -223,7 +223,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         shell: pwsh
         run: python scripts/ci-dependency-bundle.py restore dwarfs-x64 "${{ steps.dwarfs-cache.outputs.cache-primary-key }}" --root .deps
-      - uses: actions/cache/restore@v4
+      - uses: actions/cache/restore@v6
         id: dwarfs-ports
         if: steps.dwarfs-cache.outputs.cache-hit != 'true' && steps.dwarfs-bundle.outputs.hit != 'true'
         with:
@@ -233,7 +233,7 @@ jobs:
         if: steps.dwarfs-cache.outputs.cache-hit != 'true' && steps.dwarfs-bundle.outputs.hit != 'true'
         shell: pwsh
         run: ./native/cpp/scripts/build.ps1 -Stage ConfigureDependencies
-      - uses: actions/cache/save@v4
+      - uses: actions/cache/save@v6
         if: steps.dwarfs-cache.outputs.cache-hit != 'true' && steps.dwarfs-bundle.outputs.hit != 'true' && steps.dwarfs-ports.outputs.cache-hit != 'true'
         with:
           path: .deps/vcpkg-installed
@@ -246,7 +246,7 @@ jobs:
         if: steps.dwarfs-cache.outputs.cache-hit != 'true' && steps.dwarfs-bundle.outputs.hit != 'true'
         shell: pwsh
         run: ./native/cpp/scripts/build.ps1 -Stage CoreDependencies
-      - uses: actions/cache/save@v4
+      - uses: actions/cache/save@v6
         if: steps.dwarfs-cache.outputs.cache-hit != 'true'
         with:
           path: |
@@ -260,7 +260,7 @@ jobs:
           ARCHIVEFS_FORCE_DEPENDENCY_BUNDLE: ${{ startsWith(github.ref, 'refs/tags/v') || (github.ref == 'refs/heads/main' && ((github.event_name == 'push' && contains(github.event.head_commit.message, '[release]')) || (github.event_name == 'workflow_dispatch' && inputs.publish))) }}
         shell: pwsh
         run: python scripts/ci-dependency-bundle.py prepare dwarfs-x64 "${{ steps.dwarfs-cache.outputs.cache-primary-key }}" --root .deps
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         if: steps.prepare-dwarfs-x64.outputs.bundle != ''
         with:
           name: archivefs-dependency-bundle-dwarfs-x64
@@ -275,14 +275,14 @@ jobs:
         run: python -u native/cpp/scripts/windows_integration.py artifacts/dist
       - name: Benchmark real compressed images
         run: python native/cpp/scripts/windows_benchmark.py artifacts/dist .deps/archivefs-build/archivefs-benchmark.exe artifacts/benchmarks/results.json
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         if: always()
         with:
           name: WinArchiveFSPro-benchmarks
           path: artifacts/benchmarks/
           if-no-files-found: ignore
       - name: Cache WinUI NuGet packages
-        uses: actions/cache@v4
+        uses: actions/cache@v6
         with:
           path: ~/.nuget/packages
           key: archivefs-winui-v1-x64-${{ hashFiles('native/cpp/gui/WinArchiveFSPro.vcxproj') }}
@@ -290,7 +290,7 @@ jobs:
         id: winui-build
         shell: pwsh
         run: ./native/cpp/scripts/build.ps1 -Stage Gui
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         if: github.ref == 'refs/heads/main'
         with:
           name: WinArchiveFSPro-test-build-x64
@@ -363,13 +363,13 @@ jobs:
           $p=Start-Process (Join-Path $env:ProgramFiles 'WinArchiveFSPro/Uninstall.exe') -ArgumentList '/S' -Wait -PassThru
           if ($p.ExitCode) { throw "Uninstaller exit $($p.ExitCode)" }
           & ./tests/mount-menu.ps1 -State Removed
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         if: always()
         with:
           name: WinArchiveFSPro-UI-screenshots
           path: artifacts/screenshots/
           if-no-files-found: ignore
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: WinArchiveFSPro-windows-x64
           path: |
@@ -381,8 +381,8 @@ jobs:
     runs-on: windows-2025
     timeout-minutes: 45
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
         with:
           python-version: '3.12'
       - uses: ./.github/actions/install-winfsp
@@ -404,7 +404,7 @@ jobs:
             'CMAKE_C_COMPILER_LAUNCHER=sccache' >> $env:GITHUB_ENV
             'CMAKE_CXX_COMPILER_LAUNCHER=sccache' >> $env:GITHUB_ENV
           }
-      - uses: actions/cache/restore@v4
+      - uses: actions/cache/restore@v6
         id: core-cache
         with:
           path: .deps/vcpkg-installed
@@ -418,7 +418,7 @@ jobs:
           $ports=Join-Path $PWD '.deps/vcpkg-installed'
           & "$vcpkg/vcpkg.exe" install 'libarchive[core,bzip2,lz4,lzma,zstd]' nlohmann-json xxhash 'curl[core,ssl]' 'libxml2[core]' 'libssh2[core,zlib]' --classic --recurse --triplet=x64-windows-static-md "--x-install-root=$ports"
           if($LASTEXITCODE){exit $LASTEXITCODE}
-      - uses: actions/cache/save@v4
+      - uses: actions/cache/save@v6
         if: steps.core-cache.outputs.cache-hit != 'true'
         with:
           path: .deps/vcpkg-installed
@@ -430,7 +430,7 @@ jobs:
         run: ./native/cpp/scripts/build.ps1 -Stage Tests
       - name: Cache WinUI NuGet packages
         if: needs.mode.outputs.full != 'true'
-        uses: actions/cache@v4
+        uses: actions/cache@v6
         with:
           path: ~/.nuget/packages
           key: archivefs-winui-v1-x64-${{ hashFiles('native/cpp/gui/WinArchiveFSPro.vcxproj') }}
@@ -453,7 +453,7 @@ jobs:
           if($LASTEXITCODE){exit $LASTEXITCODE}
       - name: Restore verified 7-Zip test installer
         if: needs.mode.outputs.full == 'true'
-        uses: actions/cache@v4
+        uses: actions/cache@v6
         with:
           path: artifacts/7zip-test/x64
           key: archivefs-7zip-26.00-x64-v1
@@ -468,10 +468,10 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - name: Archive tested source
         run: git archive --format=zip --output="$RUNNER_TEMP/WinArchiveFSPro-source.zip" HEAD
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: WinArchiveFSPro-source
           path: ${{ runner.temp }}/WinArchiveFSPro-source.zip
@@ -506,8 +506,8 @@ jobs:
       matrix:
         scenario: [clean, upgrade]
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/download-artifact@v4
+      - uses: actions/checkout@v7
+      - uses: actions/download-artifact@v8
         with:
           name: WinArchiveFSPro-windows-x64
           path: output
@@ -520,12 +520,12 @@ jobs:
     runs-on: windows-2025
     timeout-minutes: 30
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/download-artifact@v4
+      - uses: actions/checkout@v7
+      - uses: actions/download-artifact@v8
         with:
           name: WinArchiveFSPro-windows-x64
           path: output
-      - uses: actions/setup-python@v5
+      - uses: actions/setup-python@v7
         with:
           python-version: '3.12'
       - name: Test benchmark implementation
@@ -536,7 +536,7 @@ jobs:
       - name: Upgrade previous WinArchiveFSPro release
         shell: pwsh
         run: ./tests/current-product-upgrade.ps1 -Setup output/WinArchiveFSPro-Setup-x64.exe
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         if: always()
         with:
           name: WinArchiveFSPro-mount-comparison
@@ -582,7 +582,7 @@ jobs:
       contents: write
       actions: read
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - name: Check dependency bundle artifacts
         id: inspect
         env:
@@ -590,7 +590,7 @@ jobs:
         run: |
           count=$(gh api --paginate "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/artifacts?per_page=100" --jq '.artifacts[] | select(.name|startswith("archivefs-dependency-bundle-")) | .name' | wc -l)
           echo "count=$count" >> "$GITHUB_OUTPUT"
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v8
         if: steps.inspect.outputs.count != '0'
         with:
           pattern: archivefs-dependency-bundle-*
@@ -624,8 +624,8 @@ jobs:
     steps:
       - run: git config --global core.autocrlf input
         if: matrix.arch != 'x64'
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
         with:
           python-version: '3.12'
       - name: Restore x64 native tools and EROFS from CI dependency prerelease
@@ -660,7 +660,7 @@ jobs:
           if(!(Get-ChildItem artifacts/dwarfs-cache-check/vcpkg-installed -File -Recurse | Select-Object -First 1)){throw 'vcpkg CI cache restore is empty'}
           & artifacts/dwarfs-cache-check/dwarfs-install/bin/mkdwarfs.exe --version
           if($LASTEXITCODE){throw 'Restored mkdwarfs executable failed'}
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v8
         with:
           name: WinArchiveFSPro-windows-${{ matrix.arch }}
           path: artifacts
@@ -687,16 +687,16 @@ jobs:
     needs: [mode, windows, windows-core, installer-runtime, product-upgrade, linux-sanitizers, architecture-compatibility, remote-protocols, alternate-distributions, unc-kernel-live]
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/download-artifact@v4
+      - uses: actions/checkout@v7
+      - uses: actions/download-artifact@v8
         with:
           name: WinArchiveFSPro-windows-x64
           path: output
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v8
         with:
           name: WinArchiveFSPro-windows-x86
           path: output
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v8
         with:
           name: WinArchiveFSPro-windows-arm64
           path: output
@@ -705,7 +705,7 @@ jobs:
           version="$(python3 -c 'import xml.etree.ElementTree as E; print(E.parse("Directory.Build.props").findtext("./PropertyGroup/Version"))')"
           bash scripts/package-release.sh output release "$version"
           printf '%s\n' "$GITHUB_SHA" > release/SOURCE_COMMIT.txt
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: WinArchiveFSPro-release-candidate
           path: release/
@@ -721,16 +721,16 @@ jobs:
     permissions:
       contents: write
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/download-artifact@v4
+      - uses: actions/checkout@v7
+      - uses: actions/download-artifact@v8
         with:
           name: WinArchiveFSPro-windows-x64
           path: output
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v8
         with:
           name: WinArchiveFSPro-windows-x86
           path: output
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v8
         with:
           name: WinArchiveFSPro-windows-arm64
           path: output
