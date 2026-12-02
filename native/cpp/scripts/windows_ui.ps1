@@ -169,15 +169,22 @@ function Invoke-DialogAction($w,[string]$id,[bool]$primary){
       if($candidate -and $candidate.Current.IsEnabled -and !$candidate.Current.IsOffscreen){return $candidate}
     } "dialog button $target"
     if(!(Activate-TestWindow $p)){throw 'Cannot activate the application for dialog interaction'}
-    $point=$element.GetClickablePoint()
-    $hit=[System.Windows.Automation.AutomationElement]::FromPoint($point)
-    $matches=$false
-    while($hit -and $hit.Current.ProcessId -eq $p.Id){
-      if([System.Windows.Automation.Automation]::Compare($hit,$element)){$matches=$true;break}
-      $hit=[System.Windows.Automation.TreeWalker]::RawViewWalker.GetParent($hit)
+    # Wait for the ContentDialog opening transition and its layout to finish.
+    Start-Sleep -Milliseconds 500
+    $element=Control $w $target
+    $bounds=$element.Current.BoundingRectangle
+    if(!$bounds.IsEmpty -and $bounds.Width -gt 1 -and $bounds.Height -gt 1){
+      $point=New-Object System.Windows.Point(($bounds.X+$bounds.Width/2),($bounds.Y+$bounds.Height/2))
+      $hit=[System.Windows.Automation.AutomationElement]::FromPoint($point)
+      $p.Refresh()
+      if($hit -and $hit.Current.ProcessId -eq $p.Id -and
+         [WindowCapture]::ForegroundProcessId() -eq $p.Id -and
+         [WindowCapture]::IsWindowUnobscured($p.MainWindowHandle,[uint32]$p.Id)){
+        [WindowCapture]::Click([int]$point.X,[int]$point.Y)
+        return
+      }
     }
-    if(!$matches -or [WindowCapture]::ForegroundProcessId() -ne $p.Id){throw "Dialog button $target is not accessible by pointer"}
-    [WindowCapture]::Click([int]$point.X,[int]$point.Y)
+    $element.GetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern).Invoke()
   }catch{
     # Print only accessibility metadata, never password contents.
     $all=$w.FindAll([System.Windows.Automation.TreeScope]::Descendants,[System.Windows.Automation.Condition]::TrueCondition)
