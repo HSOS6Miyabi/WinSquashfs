@@ -41,50 +41,7 @@ Start the independent UNC agent in the application. It stays running when the GU
     \\afr$\path\archive.dwarfs
     \\afr$\UNC\NAS\backup\archive.erofs
 
-The read-only namespace exposes enabled drive mappings, configured directory aliases, and network shares under `\\afr# WinArchiveFSPro
-
-[简体中文](README.zh-CN.md)
-
-A native Windows application for browsing, creating, extracting, verifying and mounting SquashFS, DwarFS and EROFS images.
-
-## Features
-
-- WinUI 3 interface in English and Simplified Chinese, previews, recursive file search, recent images, appearance settings and drag and drop.
-- Multi-file and directory selection, eight compression presets, format-specific advanced settings, and batch creation and extraction.
-- Native WinFsp read-only drive mounts and UNC access, with parallel random reads and no temporary extracted file tree.
-- Shared image caching, configurable per-image and aggregate decoded-data cache capacities and idle expiration.
-- Explorer Open/Edit, multi-selection archive creation and eject commands.
-
-| Format | Reader | Creator |
-| --- | --- | --- |
-| SquashFS | libsquashfs, parallel read contexts | mksquashfs (x64), tar2sqfs (x86/ARM64) |
-| DwarFS | official C++ DwarFS 0.15.10 | mkdwarfs |
-| EROFS | liberofs, single-device raw images | mkfs.erofs |
-
-Regular files and directories are projected into Windows. Symbolic links and special files are displayed as metadata. Incompatible Windows names are encoded deterministically. Extreme compression uses format-specific high-ratio settings.
-
-### Additional archive formats
-
-ZIP (including ZIP64), 7z, RAR, TAR, CPIO, CAB, ISO9660, AR and LHA are available through the same read-only browser, CLI, drive mounts and UNC namespace. TAR supports gzip, bzip2, xz, Zstandard, LZ4, LZMA, lzip and Unix compress filters; standalone compressed streams appear as a single file. Ordinary TAR entries use indexed physical offsets, including sparse extent maps. GZIP-compressed TAR uses an in-memory index of bounded decompressor snapshots to restart near the requested uncompressed offset, including concatenated GZIP members. The snapshot reservation shares the configured image cache budget with decoded pages. XZ-compressed TAR uses the XZ block index to locate independently compressed blocks without decompressing earlier blocks. Small blocks are cached within the configured budget, and large blocks are streamed. Seekable Zstandard TAR uses its final seek table to jump to independent frames, verifying frame checksums when present. Other compressed TAR and solid archives reuse decoder cursors and decoded-page caches; a backward cache miss can require replaying a stream. No extracted files or intermediate TAR files are written for reads.
-
-Archive creation remains available for SquashFS, DwarFS and EROFS. The reader supports ZIP passwords (including AES), numbered byte-stream volumes such as `.7z.001` and `.zip.001`, and UDF optical images with 2048-byte logical blocks. Opening an encrypted archive in the GUI, mounting it, or accessing it through the UNC agent requests its password automatically. An incorrect password can be retried in the same dialog. Passwords are kept in Windows Credential Manager for the current sign-in session by default; select the remember option for persistence across sign-outs. The Passwords menu can remove a stored password. CLI passwords can be supplied through `--password-stdin`; `password-session` stores a session credential, `password-save` stores a persistent credential, and `password-forget` removes it. Password checking validates encrypted headers or the smallest encrypted member, while Verify checks every member. Batch extraction pauses for each locked archive and resumes from that archive after unlocking. Use `WinArchiveFSPro.exe --batch-extract OUTPUT_DIRECTORY IMAGE...` to start a batch from the command line. A direct CLI mount using `--password-stdin mount IMAGE` keeps the supplied password in memory for that mount only. Numbered parts must be in the same directory, contiguous and complete. Encrypted 7z/RAR and format-specific spanning ZIP/RAR volumes are available on Windows using an independently installed, matching-architecture 7-Zip (26.00 recommended). The application automatically locates its standard installation or uses an absolute DLL path supplied in `ARCHIVEFS_7ZIP_DLL`. Decompression uses the native in-memory stream interfaces; large solid members can require repeated decoding for random reads. UDF partition maps outside the embedded libudfread reader's supported subset are not supported. The installer offers archive-specific Explorer commands without changing existing default archive applications.
-
-## Installation
-
-Windows 10 1809 or newer, with native x64, x86 and ARM64 packages. Choose the installer for the operating system's architecture. Mounting and UNC access require WinFsp 2.2.26323 or a compatible newer 2.x version. The installer installs or upgrades WinFsp; the portable distribution includes its MSI in prerequisites. No .NET runtime is required.
-
-[Releases](https://github.com/HSOS6Miyabi/WinSquashfs/releases) · [Builds](https://github.com/HSOS6Miyabi/WinSquashfs/actions) · [Project validation status](PROJECT_STATUS.md)
-
-## UNC access
-
-Start the independent UNC agent in the application. It stays running when the GUI closes, can start at login, and can be managed from its notification area icon.
-
-    \\afr$\C\images\linux.squashfs\etc\os-release
-    \\afr$\C\images\linux.squashfs
-    \\afr$\path\archive.dwarfs
-    \\afr$\UNC\NAS\backup\archive.erofs
-
-. New local or mapped drive letters are detected automatically. Double-click a remote image or run `archivefs unc-alias IMAGE` to use an exact host/share alias such as `\\afr.NAS.localhost\backup`; `\\afr$\UNC` is the direct entry point for a host or share. Explicit image paths are recognized by content. Source reads use the hosting process's Windows credentials. Transient local sources use opportunistic locks where available, with short-lived reads and identity checks otherwise. Changed sources invalidate their cached generations. Explicit drive mounts protect the source until ejected.
+The read-only \`\\afr$\` namespace exposes enabled drive mappings, configured directory aliases, and network shares. New local or mapped drive letters are detected automatically. Double-click a remote image or run `archivefs unc-alias IMAGE` to use an exact host/share alias such as `\\afr.NAS.localhost\backup`; `\\afr$\UNC` is the direct entry point for a host or share. Explicit image paths are recognized by content. Source reads use the hosting process's Windows credentials. Transient local sources use opportunistic locks where available, with short-lived reads and identity checks otherwise. Changed sources invalidate their cached generations. Explicit drive mounts protect the source until ejected.
 
 ## Command line and development
 
