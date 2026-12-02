@@ -36,7 +36,10 @@ verify_asset_names(){
   while IFS= read -r actual; do
     allowed=false
     for expected in "${assets_to_publish[@]}"; do
-      if [[ "$actual" == "$expected" ]]; then allowed=true; break; fi
+      if [[ "$actual" == "$expected" ]]; then
+        allowed=true
+        break
+      fi
     done
     [[ "$allowed" == true ]] || {
       echo "Unexpected product release asset: $actual" >&2
@@ -47,15 +50,31 @@ verify_asset_names(){
 
 release_info="$(gh api --paginate "repos/$GITHUB_REPOSITORY/releases?per_page=100" --jq ".[] | select(.tag_name == \"$tag\") | [.id, .draft, .prerelease, .target_commitish] | @tsv")"
 if [[ -n "$release_info" ]]; then
-  IFS=upload_paths=()
-for name in "${assets_to_publish[@]}"; do upload_paths+=("release/$name"); done
+  IFS=$'\t' read -r release_id draft prerelease target <<< "$release_info"
+  [[ "$target" == "$commit" ]] || { echo "Existing release targets a different commit"; exit 1; }
+  [[ "$prerelease" == false ]] || { echo "Existing product release is marked as a prerelease"; exit 1; }
+  if [[ "$draft" == false ]]; then
+    assets="$(gh api "repos/$GITHUB_REPOSITORY/releases/$release_id/assets")"
+    verify_asset_names "$assets"
+    echo "$tag is already published and its asset set is valid."
+    exit 0
+  fi
+fi
+
+bash scripts/package-release.sh output release "$version"
+upload_paths=()
+for name in "${assets_to_publish[@]}"; do
+  upload_paths+=("release/$name")
+done
 
 if [[ -z "$release_info" ]]; then
   gh release create "$tag" --repo "$GITHUB_REPOSITORY" --target "$commit" --draft \
     --title "WinArchiveFSPro $tag" --notes-file RELEASE_NOTES.md
 fi
+
 gh release upload "$tag" --repo "$GITHUB_REPOSITORY" --clobber \
   "${upload_paths[@]}"
+
 release_id="$(gh release view "$tag" --repo "$GITHUB_REPOSITORY" --json databaseId --jq .databaseId)"
 assets="$(gh api "repos/$GITHUB_REPOSITORY/releases/$release_id/assets")"
 for name in "${assets_to_publish[@]}"; do
@@ -66,53 +85,7 @@ for name in "${assets_to_publish[@]}"; do
     <<< "$assets" >/dev/null
 done
 verify_asset_names "$assets"
-gh release edit "$tag" --repo "$GITHUB_REPOSITORY" --draft=false --latest
-gh release view "$tag" --repo "$GITHUB_REPOSITORY" --json isDraft,isPrerelease,tagName,url,assets --jq '{tagName,isDraft,isPrerelease,url,assets:[.assets[].name]}'
-\t' read -r release_id draft prerelease target <<< "$release_info"
-  [[ "$target" == "$commit" ]] || { echo "Existing release targets a different commit"; exit 1; }
-  if [[ "$draft" == false ]]; then
-    [[ "$prerelease" == false ]] || { echo "Existing product release is marked as a prerelease"; exit 1; }
-    assets="$(gh api "repos/$GITHUB_REPOSITORY/releases/$release_id/assets")"
-    verify_asset_names "$assets"
-    echo "$tag is already published and its asset set is valid."
-    exit 0
-  fi
-fi
 
-bash scripts/package-release.sh output release "$version"
-upload_paths=()
-for name in "${assets_to_publish[@]}"; do upload_paths+=("release/$name"); done
-
-if [[ -z "$release_info" ]]; then
-  gh release create "$tag" --repo "$GITHUB_REPOSITORY" --target "$commit" --draft \
-    --title "WinArchiveFSPro $tag" --notes-file RELEASE_NOTES.md
-fi
-gh release upload "$tag" --repo "$GITHUB_REPOSITORY" --clobber \
-  "${upload_paths[@]}"
-release_id="$(gh release view "$tag" --repo "$GITHUB_REPOSITORY" --json databaseId --jq .databaseId)"
-assets="$(gh api "repos/$GITHUB_REPOSITORY/releases/$release_id/assets")"
-for name in "${assets_to_publish[@]}"; do
-  size="$(stat -c %s "release/$name")"
-  digest="sha256:$(sha256sum "release/$name" | cut -d' ' -f1)"
-  jq -e --arg name "$name" --arg digest "$digest" --argjson size "$size" \
-    'any(.[]; .name == $name and .state == "uploaded" and .size == $size and ((.digest // "") == "" or .digest == $digest))' \
-    <<< "$assets" >/dev/null
-done
-actual_count="$(jq 'length' <<< "$assets")"
-[[ "$actual_count" -eq "${#assets_to_publish[@]}" ]] || {
-  echo "Product release contains $actual_count assets; expected ${#assets_to_publish[@]}" >&2
-  jq -r '.[].name' <<< "$assets" >&2
-  exit 1
-}
-while IFS= read -r actual; do
-  allowed=false
-  for expected in "${assets_to_publish[@]}"; do
-    if [[ "$actual" == "$expected" ]]; then allowed=true; break; fi
-  done
-  [[ "$allowed" == true ]] || {
-    echo "Unexpected product release asset: $actual" >&2
-    exit 1
-  }
-done < <(jq -r '.[].name' <<< "$assets")
 gh release edit "$tag" --repo "$GITHUB_REPOSITORY" --draft=false --latest
-gh release view "$tag" --repo "$GITHUB_REPOSITORY" --json isDraft,isPrerelease,tagName,url,assets --jq '{tagName,isDraft,isPrerelease,url,assets:[.assets[].name]}'
+gh release view "$tag" --repo "$GITHUB_REPOSITORY" --json isDraft,isPrerelease,tagName,url,assets \
+  --jq '{tagName,isDraft,isPrerelease,url,assets:[.assets[].name]}'
