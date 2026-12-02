@@ -577,8 +577,13 @@ try{
   $portFile=Join-Path $root 'dav-port.txt'
   $serverScript=(Resolve-Path (Join-Path $PSScriptRoot '../tests/remote_webdav.py')).Path
   $remoteServer=Start-Process python -ArgumentList @(('"' + $serverScript + '"'),'--serve',('"' + $portFile + '"'),$remotePassword) -WindowStyle Hidden -PassThru
-  $null=Wait-Until {Test-Path $portFile} 'WebDAV test server'
-  $remoteEndpoint='http://127.0.0.1:'+(Get-Content $portFile -Raw)
+  $remotePort=Wait-Until {
+    if(Test-Path -LiteralPath $portFile){
+      $port=0
+      if([int]::TryParse((Get-Content -LiteralPath $portFile -Raw),[ref]$port) -and $port -ge 1 -and $port -le 65535){return $port}
+    }
+  } 'WebDAV test server port'
+  $remoteEndpoint='http://127.0.0.1:'+$remotePort
   $writeback=if($Language -eq 'zh-CN'){'写回'}else{'Write back'}
   $automatic=if($Language -eq 'zh-CN'){'自动'}else{'Automatic'}
   $direct=if($Language -eq 'zh-CN'){'直接'}else{'Direct'}

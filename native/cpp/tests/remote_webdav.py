@@ -224,7 +224,10 @@ if len(sys.argv) == 4 and sys.argv[1] == "--serve":
     server.expected_auth = "Basic " + base64.b64encode(("ui:" + sys.argv[3]).encode()).decode()
     server.dirs.update({"/dav/destination", "/dav/destination2", "/dav/source", "/dav/source/nested", "/dav/source/nested/empty"})
     server.files["/dav/source/nested/file.txt"]=b"tree"
-    Path(sys.argv[2]).write_text(str(server.server_port), encoding="ascii")
+    ready = Path(sys.argv[2])
+    temporary = ready.with_suffix(".tmp")
+    temporary.write_text(str(server.server_port), encoding="ascii")
+    temporary.replace(ready)
     server.serve_forever()
     sys.exit(0)
 
