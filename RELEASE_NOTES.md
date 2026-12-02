@@ -1,6 +1,7 @@
-# WinArchiveFSPro 0.2.2
+# WinArchiveFSPro 0.2.3
 
-- Adds the tested optional WinFsp 2.2 source extension for standard `FSCTL_OFFLOAD_READ` and `FSCTL_OFFLOAD_WRITE` on writable ArchiveFS disk mounts.
-- Preserves cache coherency before offloaded transfers and declines unsafe partial-range, locked, oplocked, image-mapped and read-only requests.
-- Validates Windows `CopyFileW` offload on ARM64 with S3 conditional server-side copy while retaining the ordinary copy path for the custom UNC namespace.
-- Keeps the production packages on the signed WinFsp 2.2 runtime. The optional ODX kernel extension remains a separately tested source integration until a production driver completes Microsoft signing.
+- Splits UNC access into the read-only `\\afr$` namespace and the writable `\\afw$` namespace. Local archives, portable devices and read-only remote connections use `\\afr$`; writable remote connections use `\\afw$`.
+- Retires the former `\\$sfs`, `\\sfs$` and `\\sfs.localhost` entry points. Shortcuts, scripts and mapped locations using those names should be updated to the corresponding `\\afr$` or `\\afw$` path.
+- Normalizes WinFsp network prefixes at the native mount boundary so the split namespaces work consistently across x64, x86 and ARM64, including the tested ODX and S3 server-side copy paths.
+- Preserves existing WinArchiveFSPro settings during upgrade from v0.2.2 while switching UNC access to the new namespace names.
+- Improves release validation with parallel architecture tests, replaceable development full-validation runs, early PowerShell syntax checks and verified dependency bundles restored from the latest product Release.
