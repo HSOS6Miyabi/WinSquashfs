@@ -60,22 +60,36 @@ function Set-ArchivePassword($w,[string]$secret){
   [System.Windows.Forms.SendKeys]::SendWait('^a')
   [System.Windows.Forms.SendKeys]::SendWait($secret)
 }
-function Password-Button($w,[string]$name){
-  $condition=New-Object System.Windows.Automation.AndCondition(
-    (New-Object System.Windows.Automation.PropertyCondition([System.Windows.Automation.AutomationElement]::NameProperty,$name)),
-    (New-Object System.Windows.Automation.PropertyCondition([System.Windows.Automation.AutomationElement]::ControlTypeProperty,[System.Windows.Automation.ControlType]::Button)))
-  Wait-Until {
-    foreach($button in $w.FindAll([System.Windows.Automation.TreeScope]::Descendants,$condition)){
-      if($button.Current.IsEnabled -and !$button.Current.IsOffscreen){return $button}
-    }
-    $desktop=[System.Windows.Automation.AutomationElement]::RootElement
-    $processCondition=New-Object System.Windows.Automation.PropertyCondition([System.Windows.Automation.AutomationElement]::ProcessIdProperty,$p.Id)
-    foreach($window in $desktop.FindAll([System.Windows.Automation.TreeScope]::Children,$processCondition)){
-      foreach($button in $window.FindAll([System.Windows.Automation.TreeScope]::Descendants,$condition)){
-        if($button.Current.IsEnabled -and !$button.Current.IsOffscreen){return $button}
+function Invoke-DialogAction($w,[string]$id,[bool]$primary){
+  $part=if($primary){'PrimaryButton'}else{'CloseButton'}
+  $target=$id+$part
+  try {
+    $element=Wait-Until {
+      $candidate=Find-Id $w $target
+      if(!$candidate){
+        $dialog=Find-Id $w $id
+        if($dialog){$candidate=Find-Id $dialog $part}
       }
+      if($candidate -and $candidate.Current.IsEnabled){return $candidate}
+    } "dialog button $target"
+    $element.GetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern).Invoke()
+  }catch{
+    # Print only accessibility metadata, never password contents.
+    $all=$w.FindAll([System.Windows.Automation.TreeScope]::Descendants,[System.Windows.Automation.Condition]::TrueCondition)
+    foreach($element in $all){
+      try{
+        $c=$element.Current
+        if($c.ControlType -eq [System.Windows.Automation.ControlType]::Button -or $c.AutomationId -like '*Dialog*'){
+          Write-Host ("UIA button/dialog: id={0}; name={1}; enabled={2}; offscreen={3}" -f $c.AutomationId,$c.Name,$c.IsEnabled,$c.IsOffscreen)
+        }
+      }catch{}
     }
-  } "password dialog button $name"
+    if($p -and !$p.HasExited){Save-WindowScreenshot $p "dialog-$target-failure"}
+    throw
+  }
+}
+function Submit-ArchivePasswordDialog($dialog,[bool]$cancel=$false){
+  Invoke-DialogAction $dialog 'ArchivePasswordDialog' (!$cancel)
 }
 function Show-Control($w,[string]$id,[bool]$enabled=$true){
   $element=Control $w $id $enabled
@@ -131,9 +145,10 @@ function Assert-RemoteEnabled($w,[string]$id,[bool]$expected){
   $null=Wait-Until {(Control $w $id $false).Current.IsEnabled -eq $expected} "$id enabled=$expected"
 }
 function Remote-DialogButton($w,[string]$id,[string]$name){
-  $dialog=Control $w $id $false
-  (Password-Button $dialog $name).GetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern).Invoke()
+  $primary=($name -in @('Discard changes','放弃修改','Remove','删除'))
+  Invoke-DialogAction $w $id $primary
 }
+
 function Expand-Remote($w,[string]$id){
   $element=Show-Control $w $id
   $pattern=$element.GetCurrentPattern([System.Windows.Automation.ExpandCollapsePattern]::Pattern)
@@ -172,7 +187,7 @@ try{
   $remember=(Control $w 'ArchiveRememberPassword').GetCurrentPattern([System.Windows.Automation.TogglePattern]::Pattern)
   if($remember.Current.ToggleState -ne [System.Windows.Automation.ToggleState]::Off){throw 'Archive password must not persist by default'}
   Save-WindowScreenshot $p 'password-required'
-  (Password-Button $dialog $cancelLabel).GetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern).Invoke()
+  Submit-ArchivePasswordDialog $dialog $true
   $null=Wait-Until {!(Find-Id $w 'ArchivePassword')} 'password dialog cancelled'
   $verify=Start-Process $cli -ArgumentList @('verify',('"'+$encrypted+'"')) -Wait -PassThru -NoNewWindow
   if($verify.ExitCode -eq 0){throw 'Cancelled dialog saved a password'}
@@ -182,11 +197,11 @@ try{
   $dialog=Find-Id $w 'ArchivePasswordDialog'
   if(!$dialog -or !(Find-Id $dialog 'ArchivePassword')){$dialog=$w}
   Set-ArchivePassword $dialog 'incorrect'
-  (Password-Button $dialog $unlockLabel).GetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern).Invoke()
+  Submit-ArchivePasswordDialog $dialog
   $null=Wait-Until {$errorText=Find-Id $w 'ArchivePasswordError';$errorText -and ($errorText.Current.Name -match 'Incorrect password|密码错误')} 'incorrect password retry'
   Save-WindowScreenshot $p 'password-retry'
   Set-ArchivePassword $dialog '12345678'
-  (Password-Button $dialog $unlockLabel).GetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern).Invoke()
+  Submit-ArchivePasswordDialog $dialog
   $null=Wait-Until {foreach($item in (Items $w 'FileList')){if($item.Current.Name -like 'foo.txt*'){return $item}}} 'unlocked archive entries'
   $null=Control $w 'MountImage'
   Close-Gui
@@ -204,7 +219,7 @@ try{
   $dialog=Find-Id $w 'ArchivePasswordDialog'
   if(!$dialog -or !(Find-Id $dialog 'ArchivePassword')){$dialog=$w}
   Set-ArchivePassword $dialog '12345678'
-  (Password-Button $dialog $unlockLabel).GetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern).Invoke()
+  Submit-ArchivePasswordDialog $dialog
   $null=Wait-Until {[IO.File]::Exists($unc+'\foo.txt')} 'unlocked UNC archive'
   if(!([IO.File]::ReadAllBytes($unc+'\foo.txt').Length)){throw 'Unlocked UNC archive has no data'}
   $null=Wait-Until {$p.HasExited} 'UNC password window closed'
@@ -228,7 +243,7 @@ try{
   $dialog=Find-Id $w 'ArchivePasswordDialog'
   if(!$dialog -or !(Find-Id $dialog 'ArchivePassword')){$dialog=$w}
   Set-ArchivePassword $dialog '12345678'
-  (Password-Button $dialog $unlockLabel).GetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern).Invoke()
+  Submit-ArchivePasswordDialog $dialog
   $null=Wait-Until {Test-Path (Join-Path $batchOut 'encrypted.zip.extracted\foo.txt')} 'batch extraction resumed'
   $null=Wait-Until {!(Find-Id $w 'ArchivePassword')} 'batch password dialog dismissed'
   Close-Gui
@@ -515,9 +530,22 @@ try{
     $s3Script=(Resolve-Path (Join-Path $PSScriptRoot '../tests/remote_servers.py')).Path
     $s3Server=Start-Process python -ArgumentList @(('"'+$s3Script+'"'),'--serve-s3',('"'+$s3PortFile+'"')) -WindowStyle Hidden -PassThru
     $null=Wait-Until {Test-Path $s3PortFile} 'S3 test server' 60
-    Set-Value $w 'RemoteEndpoint' ('http://127.0.0.1:'+(Get-Content $s3PortFile -Raw))
+    $temporary=Get-Content $s3PortFile -Raw|ConvertFrom-Json
+    $s3Secret=$temporary.secret
+    $s3Token=$temporary.token
+    Set-Value $w 'RemoteEndpoint' ('http://127.0.0.1:'+$temporary.port)
+    Set-Value $w 'RemoteUser' $temporary.access
+    Set-RemotePassword $w 'RemoteSecret' $s3Secret
+    Set-RemotePassword $w 'RemoteSessionToken' $s3Token
     Invoke-Control $w 'RemoteTest'
-    $null=Wait-Until {(Control $w 'RemoteTest' $false).Current.IsEnabled -and (Control $w 'RemoteTestStatus' $false).Current.Name -match 'Connection successful|连接成功'} 'S3 connection test'
+    $null=Wait-Until {(Control $w 'RemoteTest' $false).Current.IsEnabled -and
+      (Control $w 'RemoteTestStatus' $false).Current.Name -ne '' -and
+      (Control $w 'RemoteTestStatus' $false).Current.Name -notmatch '^Testing directory access|^正在测试目录访问'} 'S3 connection test result'
+    $result=(Control $w 'RemoteTestStatus' $false).Current.Name
+    if($result -notmatch 'Connection successful|连接成功'){
+      Save-WindowScreenshot $p 'remote-s3-test-failure'
+      throw "S3 connection test failed: $result"
+    }
   }
   Invoke-Control $w 'RemoteSave'
   $null=Wait-Until {

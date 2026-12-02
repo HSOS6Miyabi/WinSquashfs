@@ -32,6 +32,39 @@ Button button(hstring const& title,std::function<void()> action,std::wstring_vie
 TextBox box(hstring const& header,hstring const& value=L""){TextBox b;b.Header(box_value(header));b.Text(value);return b;}
 CheckBox check(hstring const& title,bool enabled=false){CheckBox c;c.Content(box_value(title));c.IsChecked(enabled);return c;}
 template<class T>T identify(T const& element,std::wstring_view id){AutomationProperties::SetAutomationId(element,hstring(id));return element;}
+// Template buttons need explicit accessibility names and stable identifiers
+// just like the other controls created by this window.
+void identify_dialog_buttons(DependencyObject const& node,ContentDialog const& dialog,hstring const& id){
+    if(auto control=node.try_as<Button>()){
+        auto name=control.Name();
+        hstring caption;
+        if(name==L"PrimaryButton")caption=dialog.PrimaryButtonText();
+        else if(name==L"SecondaryButton")caption=dialog.SecondaryButtonText();
+        else if(name==L"CloseButton")caption=dialog.CloseButtonText();
+        if(!caption.empty()){
+            AutomationProperties::SetAutomationId(control,hstring(std::wstring(id)+std::wstring(name)));
+            AutomationProperties::SetName(control,caption);
+        }
+    }
+    auto count=Media::VisualTreeHelper::GetChildrenCount(node);
+    for(int i=0;i<count;++i)identify_dialog_buttons(Media::VisualTreeHelper::GetChild(node,i),dialog,id);
+}
+Windows::Foundation::IAsyncOperation<ContentDialogResult> show_window_dialog(Grid root,ContentDialog dialog,hstring id){
+    identify(dialog,id);
+    dialog.Opened([id](ContentDialog const& sender,ContentDialogOpenedEventArgs const&){
+        identify_dialog_buttons(sender,sender,id);
+    });
+    // The modal remains part of this window's visual and automation tree.
+    // This also avoids separate popup roots on compact and mixed-DPI windows.
+    Grid::SetRowSpan(dialog,static_cast<int>(root.RowDefinitions().Size()));
+    root.Children().Append(dialog);
+    struct RemoveDialog{
+        Grid root;ContentDialog dialog;
+        ~RemoveDialog(){try{uint32_t index=0;if(root.Children().IndexOf(dialog,index))root.Children().RemoveAt(index);}catch(...){}}
+    } cleanup{root,dialog};
+    dialog.XamlRoot(root.XamlRoot());
+    co_return co_await dialog.ShowAsync(ContentDialogPlacement::InPlace);
+}
 void accent(Button const& control){auto resources=Application::Current().Resources();auto key=box_value(L"AccentButtonStyle");try{control.Style(resources.Lookup(key).as<Style>());}catch(const hresult_error&){}}
 bool checked(CheckBox const& c){auto value=c.IsChecked();return value&&value.Value();}
 ComboBox combo(hstring const& header,std::initializer_list<hstring> values,int selected=0){ComboBox c;c.Header(box_value(header));for(auto& v:values)c.Items().Append(box_value(v));c.SelectedIndex(selected);c.HorizontalAlignment(HorizontalAlignment::Stretch);return c;}
@@ -394,8 +427,7 @@ fire_and_forget MainWindow::unlock_archive_path(fs::path path,int mode,std::u16s
             if(state->checking){state->stop.request_stop();args.Cancel(true);}
         });
         dialog.Opened([input](auto const&,auto const&){try{input.Focus(FocusState::Programmatic);}catch(const hresult_error&){} });
-        dialog.XamlRoot(root.XamlRoot());
-        auto result=co_await dialog.ShowAsync();
+        auto result=co_await show_window_dialog(root,dialog,L"ArchivePasswordDialog");
         input.Password(L"");busy_=false;cancel_password_dialog_={};
         if(closing_)co_return;
         if(result==ContentDialogResult::Primary){
@@ -598,8 +630,8 @@ fire_and_forget MainWindow::confirm_remote_leave(int page){
         dialog.Content(box_value(tr(L"Your edits to this connection have not been saved.",L"当前连接的修改尚未保存。")));
         dialog.PrimaryButtonText(tr(L"Discard changes",L"放弃修改"));
         dialog.CloseButtonText(tr(L"Keep editing",L"继续编辑"));
-        dialog.DefaultButton(ContentDialogButton::Close);dialog.XamlRoot(LayoutRoot().XamlRoot());
-        auto result=co_await dialog.ShowAsync();
+        dialog.DefaultButton(ContentDialogButton::Close);
+        auto result=co_await show_window_dialog(LayoutRoot(),dialog,L"RemoteDiscardDialog");
         remote_confirmation_open_=false;
         if(result==ContentDialogResult::Primary&&!closing_){
             remote_dirty_={};
@@ -649,8 +681,8 @@ fire_and_forget MainWindow::confirm_remote_remove(std::vector<RemoteConnection> 
         auto details=panel();details.Children().Append(label(text(profiles.at(index).name),18));
         details.Children().Append(label(tr(L"Files on the server will remain unchanged. Resolve pending uploads before removing this connection.",L"服务器上的文件不会被删除。请先处理此连接中尚未上传的文件。")));
         dialog.Content(details);dialog.PrimaryButtonText(tr(L"Remove",L"删除"));dialog.CloseButtonText(tr(L"Cancel",L"取消"));
-        dialog.DefaultButton(ContentDialogButton::Close);dialog.XamlRoot(LayoutRoot().XamlRoot());
-        auto result=co_await dialog.ShowAsync();
+        dialog.DefaultButton(ContentDialogButton::Close);
+        auto result=co_await show_window_dialog(LayoutRoot(),dialog,L"RemoteRemoveDialog");
         remote_confirmation_open_=false;
         if(result==ContentDialogResult::Primary&&!closing_){
             auto replacement=profiles;replacement.erase(replacement.begin()+index);

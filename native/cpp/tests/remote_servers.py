@@ -183,7 +183,18 @@ def serve_s3(port_file):
                               aws_access_key_id="ui-access-key", aws_secret_access_key="test")
         client.create_bucket(Bucket="ui-test-bucket")
         client.put_object(Bucket="ui-test-bucket", Key="documents/projects/sample.txt", Body=b"S3 remote UI test")
-        Path(port_file).write_text(str(p), encoding="ascii")
+        # A session token belongs to a specific temporary access key. Exercise
+        # the same credential relationship that the production S3 API requires.
+        sts = boto3.client("sts", endpoint_url=f"http://127.0.0.1:{p}", region_name="us-east-1",
+                           aws_access_key_id="ui-access-key", aws_secret_access_key="test")
+        credentials = sts.get_session_token(DurationSeconds=3600)["Credentials"]
+        import json
+        config = {"port": p, "access": credentials["AccessKeyId"],
+                  "secret": credentials["SecretAccessKey"], "token": credentials["SessionToken"]}
+        target = Path(port_file)
+        temporary = target.with_suffix(".tmp")
+        temporary.write_text(json.dumps(config), encoding="utf-8")
+        temporary.replace(target)
         threading.Event().wait()
     finally:
         server.stop()

@@ -6,7 +6,7 @@ on:
 permissions:
   contents: read
 concurrency:
-  group: focused-remote-ui-${ github.ref }
+  group: focused-remote-ui-${{ github.ref }}
   cancel-in-progress: true
 jobs:
   remote-ui:
@@ -21,7 +21,7 @@ jobs:
         uses: actions/cache@v4
         with:
           path: artifacts/winfsp.msi
-          key: archivefs-winfsp-msi-v1-${ hashFiles('Directory.Build.props') }
+          key: archivefs-winfsp-msi-v1-${{ hashFiles('Directory.Build.props') }}
       - name: Install WinFsp SDK and driver
         shell: pwsh
         run: ./scripts/install-winfsp.ps1
@@ -29,11 +29,15 @@ jobs:
       - uses: actions/cache@v4
         with:
           path: .deps/vcpkg-installed
-          key: archivefs-core-static-md-v2-${ runner.os }
+          key: archivefs-core-static-md-v2-${{ runner.os }}
       - uses: actions/cache@v4
         with:
           path: ~/.nuget/packages
-          key: archivefs-winui-v1-x64-${ hashFiles('native/cpp/gui/WinArchiveFSPro.vcxproj') }
+          key: archivefs-winui-v1-x64-${{ hashFiles('native/cpp/gui/WinArchiveFSPro.vcxproj') }}
+      - uses: mozilla-actions/sccache-action@v0.0.11
+        continue-on-error: true
+        with:
+          version: v0.18.0
       - name: Build native core, UNC service and WinUI
         shell: pwsh
         run: |
@@ -42,6 +46,12 @@ jobs:
           $ports=Join-Path $PWD '.deps/vcpkg-installed'
           & "$vcpkg/vcpkg.exe" install 'libarchive[core,bzip2,lz4,lzma,zstd]' nlohmann-json xxhash 'curl[core,ssl]' 'libxml2[core]' 'libssh2[core,zlib]' --classic --recurse --triplet=x64-windows-static-md "--x-install-root=$ports"
           if($LASTEXITCODE){exit $LASTEXITCODE}
+          if(Get-Command sccache -ErrorAction SilentlyContinue){
+            $env:CMAKE_C_COMPILER_LAUNCHER='sccache'
+            $env:CMAKE_CXX_COMPILER_LAUNCHER='sccache'
+            $env:SCCACHE_GHA_ENABLED='true'
+            $env:SCCACHE_IGNORE_SERVER_IO_ERROR='1'
+          }
           cmake -S native/cpp -B build/remote-ui -G Ninja -DCMAKE_BUILD_TYPE=Release "-DCMAKE_TOOLCHAIN_FILE=$vcpkg/scripts/buildsystems/vcpkg.cmake" -DVCPKG_TARGET_TRIPLET=x64-windows-static-md "-DVCPKG_INSTALLED_DIR=$ports" -DCMAKE_MSVC_RUNTIME_LIBRARY=MultiThreadedDLL -DARCHIVEFS_WITH_DWARFS=OFF -DBUILD_TESTING=OFF -DVCPKG_MANIFEST_MODE=OFF
           if($LASTEXITCODE){exit $LASTEXITCODE}
           cmake --build build/remote-ui --target archivefs-read WinArchiveFSPro.Unc --parallel 4
