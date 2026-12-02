@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: GPL-3.0-only
-"""Verified native dependency bundles stored on the latest published product Release."""
+"""Verified native dependency bundles stored on a dedicated CI prerelease."""
 import argparse
 import hashlib
 import json
@@ -19,6 +19,10 @@ import zipfile
 MANIFEST = "bundle-info/manifest.json"
 META = ("bundle-info/LICENSE", "bundle-info/THIRD-PARTY.md")
 LIMIT = 2 * 1024 ** 3
+CACHE_TAG = "ci-dependencies-v1"
+CACHE_TITLE = "CI dependency bundles"
+CACHE_NOTES = ("Content-addressed native libraries and tools from successful full CI runs. "
+               "Each archive includes its source commit, license files and SHA-256 manifest.")
 MAX_FILES = 100000
 SPECS = {
     "erofs-x64": ("archivefs-erofs-", {
@@ -184,14 +188,14 @@ def get_release(repo):
     if not re.fullmatch(r"[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+", repo):
         raise ValueError("Invalid repository name")
     try:
-        release = api_json("repos/" + repo + "/releases/latest")
+        release = api_json("repos/" + repo + "/releases/tags/" + CACHE_TAG)
     except HTTPError as exc:
         if exc.code == 404:
             return None
         raise
-    if (release["draft"] or release["prerelease"] or
-            not re.fullmatch(r"v[0-9]+\.[0-9]+\.[0-9]+", release["tag_name"])):
-        raise ValueError("Dependency cache source must be the latest published product Release")
+    if (release["draft"] or not release["prerelease"] or
+            release["tag_name"] != CACHE_TAG):
+        raise ValueError("Dependency cache release must be the dedicated prerelease")
     return release
 
 def find_asset(repo, name):
@@ -262,10 +266,17 @@ def publish(directory, repo):
         return
     verified = {path: verify(path) for path in paths}
     release = get_release(repo)
-    if release is None:
-        raise ValueError("A published product Release is required before dependency bundles can be published")
     def gh(*args):
         subprocess.run(["gh", *args, "--repo", repo], check=True)
+    if release is None:
+        target = os.environ.get("GITHUB_SHA", "")
+        if not re.fullmatch(r"[0-9a-f]{40}", target):
+            raise ValueError("A full source commit is required to create the dependency cache release")
+        gh("release", "create", CACHE_TAG, "--target", target, "--title", CACHE_TITLE,
+           "--notes", CACHE_NOTES, "--prerelease")
+        release = get_release(repo)
+        if release is None:
+            raise ValueError("Dependency cache release was not created")
     tag = release["tag_name"]
     for path, (kind, key) in verified.items():
         asset = find_asset(repo, path.name)
@@ -309,17 +320,17 @@ def main():
                 hit = True
             output("hit", str(hit).lower())
         except (OSError, ValueError, KeyError, TypeError, RuntimeError, zipfile.BadZipFile) as exc:
-            print("Latest product Release cache unavailable:", exc)
+            print("Dependency prerelease cache unavailable:", exc)
             output("hit", "false")
     else:
         try:
             asset = find_asset(repo, name)
         except (OSError, ValueError, KeyError, TypeError) as exc:
-            print("Latest product Release lookup unavailable:", exc)
+            print("Dependency prerelease lookup unavailable:", exc)
             asset = None
         force = os.environ.get("ARCHIVEFS_FORCE_DEPENDENCY_BUNDLE", "").lower() == "true"
         if asset and not force:
-            print("Latest product Release already contains", name)
+            print("Dependency cache release already contains", name)
             output("bundle", "")
         else:
             path = args.root / "dependency-bundles" / name
