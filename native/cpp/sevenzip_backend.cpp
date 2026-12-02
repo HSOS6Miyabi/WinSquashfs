@@ -250,7 +250,7 @@ public:
             std::filesystem::path path(p);if(!path.is_absolute())throw std::runtime_error("7-Zip DLL path must be absolute");
             candidates.push_back(std::move(path));
         }else for(auto variable:{L"ProgramFiles",L"ProgramFiles(x86)",L"ProgramW6432"}){
-            if(auto p=env(variable);!p.empty())candidates.push_back(std::filesystem::path(p)/L"7-Zip"/L"7z.dll");
+            if(auto base=env(variable);!base.empty())candidates.push_back(std::filesystem::path(base)/L"7-Zip"/L"7z.dll");
         }
         for(const auto& p:candidates){
             if(!p.is_absolute())continue;
