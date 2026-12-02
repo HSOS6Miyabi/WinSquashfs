@@ -509,6 +509,9 @@ jobs:
     if: needs.mode.outputs.full == 'true'
     uses: ./.github/workflows/unc-filter-hosted.yml
   publish-dependency-bundles:
+    concurrency:
+      group: dependency-release
+      cancel-in-progress: false
     if: needs.mode.outputs.full == 'true' && github.ref == 'refs/heads/main'
     needs: [mode, windows, windows-core, installer-runtime, product-upgrade, linux-sanitizers, architecture-compatibility, remote-protocols, alternate-distributions, unc-kernel-live]
     runs-on: ubuntu-latest
