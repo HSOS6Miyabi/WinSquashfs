@@ -29,15 +29,15 @@
 
 ## 当前主分支验证
 
-- 当前完整验证候选提交：`97d6e1ff156a279e11c26078dcfd1152c9780575`。
-- 当前完整回归：GitHub Actions [46941255623](https://github.com/HSOS6Miyabi/WinSquashfs/actions/runs/46941255623)，正在运行。其 `mode` 已通过依赖缓存完整性、产品 Release 资产策略、CI 调度/缓存策略和 PowerShell 语法检查。
-- CI 调度策略已经加入自动回归测试：快速 `windows-core` 只替换快速任务；完整验证按运行编号隔离；x86/ARM64 架构兼容和托管 UNC 子工作流也按运行编号隔离；正式发布等待产品 Release 后再发布构建缓存。
-- 上一轮完整验证 [46936667170](https://github.com/HSOS6Miyabi/WinSquashfs/actions/runs/46936667170) 已通过 Windows 核心、Linux Sanitizer、六种远程协议、x86/ARM64 架构兼容、托管 ARM64 UNC、x86/ARM64 原生发行构建等流程；x64 安装后验证在资源管理器“在服务器上粘贴副本”上下文菜单初始化阶段失败。
-- Shell 路径问题已经修复：WinFsp 网络目录背景菜单在常规路径解析失败时继续读取 `PKEY_ParsingPath` / `PKEY_ItemPathDisplay` 获取真实 UNC。修复版 `winsqfs-shell.dll` 已在 [46940326892](https://github.com/HSOS6Miyabi/WinSquashfs/actions/runs/46940326892) 中完成编译并生成新的 x64 原生依赖缓存包；最终运行结果以 `46941255623` 为准。
+- 当前 v0.2.3 完整验证候选提交：`97d6e1ff156a279e11c26078dcfd1152c9780575`。
+- 当前完整验证：GitHub Actions [46941255623](https://github.com/HSOS6Miyabi/WinSquashfs/actions/runs/46941255623)，正在运行；预检已经通过依赖缓存完整性、产品 Release 资产策略、CI 调度与缓存策略以及 PowerShell 语法检查。
+- WinFsp 网络目录背景菜单已经补充 Shell Item 属性路径解析，在常规路径解析不可用时继续读取 `PKEY_ParsingPath` / `PKEY_ItemPathDisplay` 获取真实 UNC。
+- 完整验证、x86/ARM64 架构兼容和托管 UNC 子工作流均按运行编号隔离；普通快速验证仍可替换较早的快速任务。
+- 从 `main` 发布时会确认远端主分支仍指向本次运行提交；主分支已经更新的旧运行无法创建或修改正式 Release。
+- DwarFS v0.15.10 和 squashfs-tools-ng v1.3.2 构建会校验固定的上游源代码提交，依赖缓存键随相关构建脚本变化。
 - UNC 过滤器专项复测：[46935392351](https://github.com/HSOS6Miyabi/WinSquashfs/actions/runs/46935392351) 已通过，覆盖别名解析以及 x64、x86、ARM64 三架构驱动构建。
 - ARM64 WinFsp ODX 专项复测：[46935392352](https://github.com/HSOS6Miyabi/WinSquashfs/actions/runs/46935392352) 已通过。
-- 正式发布运行 [46940328007](https://github.com/HSOS6Miyabi/WinSquashfs/actions/runs/46940328007) 基于 Shell 修复前提交，且其架构兼容子工作流受到旧并发策略影响，因此不得作为最终 v0.2.3 发行结果。
-- 本项目的持久构建缓存从 GitHub 最新正式产品 Release 恢复；正式发布先创建新 Release，再附加七类经校验的 `archivefs-dependency-*.zip` 缓存，并在 x64、x86、ARM64 上重新下载执行实际存档和 WinFsp 文件系统测试。
+- 持久构建缓存从 GitHub 最新正式产品 Release 恢复；正式发布先创建新 Release，再附加七类经校验的 `archivefs-dependency-*.zip` 缓存，并在 x64、x86、ARM64 上重新下载，执行实际存档和 WinFsp 文件系统测试。
 - 正式产品 Release 必须包含三架构安装版、三架构便携版和 `SHA256SUMS.txt` 共 7 个用户文件；只允许七类已定义构建缓存作为附加资产。
 - 当前完整验证全部通过前，涉及 `afr$` / `afw$`、WinUI、Explorer、NSIS、远程文件系统、三架构发行测试和最新 Release 构建缓存的项目均保持“待测试”。
 
