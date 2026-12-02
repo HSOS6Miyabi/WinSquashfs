@@ -50,6 +50,9 @@ cat > "$root/bin/gh" <<'EOF'
 set -euo pipefail
 printf '%s\n' "$*" >> "$MOCK_GH_LOG"
 if [[ "$1" == api && "$2" == --paginate ]]; then
+  if [[ "${MOCK_PUBLISHED:-0}" == 1 ]]; then
+    printf '123\tfalse\t%s\t%s\n' "${MOCK_PRERELEASE:-false}" "${MOCK_TARGET:-1111111111111111111111111111111111111111}"
+  fi
   exit 0
 fi
 if [[ "$1" == release && "$2" == create ]]; then
@@ -74,7 +77,10 @@ names=[
 assets=[]
 for name in names:
     path=os.path.join("release",name)
-    data=open(path,"rb").read()
+    if os.environ.get("MOCK_PUBLISHED")=="1":
+        data=name.encode()
+    else:
+        data=open(path,"rb").read()
     assets.append({"name":name,"state":"uploaded","size":len(data),
                    "digest":"sha256:"+hashlib.sha256(data).hexdigest()})
 if os.environ.get("MOCK_EXTRA_ASSET")=="1":
@@ -98,6 +104,9 @@ chmod +x "$root/bin/gh"
 
 run_case(){
   local extra="$1"
+  local published="${2:-0}"
+  local prerelease="${3:-false}"
+  local target="${4:-1111111111111111111111111111111111111111}"
   rm -rf "$root/release"
   : > "$root/gh.log"
   (
@@ -108,6 +117,9 @@ run_case(){
     PUBLISH_FROM_MAIN=true \
     MOCK_GH_LOG="$root/gh.log" \
     MOCK_EXTRA_ASSET="$extra" \
+    MOCK_PUBLISHED="$published" \
+    MOCK_PRERELEASE="$prerelease" \
+    MOCK_TARGET="$target" \
     bash scripts/release.sh
   )
 }
@@ -125,4 +137,23 @@ if grep -q 'release edit v0.2.3' "$root/gh.log"; then
   exit 1
 fi
 
-echo "PASS product release accepts exactly seven user-facing assets and rejects internal cache assets"
+run_case 0 1 false
+if grep -q 'release upload v0.2.3' "$root/gh.log" || grep -q 'release edit v0.2.3' "$root/gh.log"; then
+  echo "Already-published valid release was modified" >&2
+  exit 1
+fi
+
+if run_case 1 1 false; then
+  echo "Already-published release accepted an unexpected asset" >&2
+  exit 1
+fi
+if run_case 0 1 true; then
+  echo "Product release accepted prerelease state" >&2
+  exit 1
+fi
+if run_case 0 1 false 2222222222222222222222222222222222222222; then
+  echo "Product release accepted a different target commit" >&2
+  exit 1
+fi
+
+echo "PASS first publication and repeated publication enforce the exact seven-file product release policy"
