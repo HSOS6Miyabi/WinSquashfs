@@ -29,17 +29,16 @@
 
 ## 当前主分支验证
 
-- 当前 v0.2.3 正式发布候选提交：`a23199e0aa63071c340246598cfc4b6d50a9116d`。
-- 当前正式发布验证：GitHub Actions [46955487108](https://github.com/HSOS6Miyabi/WinSquashfs/actions/runs/46955487108)，正在运行。依赖缓存完整性测试、产品 Release 资产策略、CI 调度与缓存策略及 PowerShell 语法检查已经通过。
-- DwarFS/vcpkg 依赖包允许受限的多 MB 清单，生成、恢复和发布验证统一使用 64 MiB 上限；x64、x86、ARM64 三份实际 DwarFS 清单约 2.0 MiB，均符合当前格式和文件集合检查。
-- x86 远程连接界面自动化在协议切换后使用 S3 专属字段确认编辑器已完成刷新，避免继续等待已经重建的旧下拉框；本次正式发布流程将重新验证三架构中英文远程连接交互。
-- 从 `main` 发布时会确认远端主分支仍指向本次运行提交；主分支已经更新的旧运行无法创建或修改正式 Release。
-- DwarFS v0.15.10 和 squashfs-tools-ng v1.3.2 构建校验固定的上游源代码提交，依赖缓存键随相关构建脚本变化。
+- 当前 v0.2.3 完整回归候选提交：`9c476e54df436a9f51da35666b20bdc5d6ab82ed`。
+- 当前完整回归：GitHub Actions [46955852194](https://github.com/HSOS6Miyabi/WinSquashfs/actions/runs/46955852194)，正在运行。预检已通过依赖缓存完整性、64 MiB 清单上限回归、产品 Release 资产策略、CI 调度与缓存策略以及 PowerShell 语法检查。
+- x86 远程连接 UI 自动化已修正协议切换后的 UI Automation 控件重建处理：S3 专属字段稳定可见时即可确认协议切换完成，同时要求字段处于可见状态，避免误判。
+- DwarFS/vcpkg 依赖包使用统一的 64 MiB 清单上限；生成、恢复和发布验证使用同一限制，并保留文件数量、总大小、路径和 SHA-256 校验。
+- 从 `main` 正式发布时会确认远端主分支仍指向本次发布运行提交；较早的发布运行在主分支前进后不得创建或修改正式 Release。
 - UNC 过滤器专项复测：[46935392351](https://github.com/HSOS6Miyabi/WinSquashfs/actions/runs/46935392351) 已通过，覆盖别名解析以及 x64、x86、ARM64 三架构驱动构建。
 - ARM64 WinFsp ODX 专项复测：[46935392352](https://github.com/HSOS6Miyabi/WinSquashfs/actions/runs/46935392352) 已通过。
 - 持久构建缓存从 GitHub 最新正式产品 Release 恢复；正式发布先创建新 Release，再附加七类经校验的 `archivefs-dependency-*.zip` 缓存，并在 x64、x86、ARM64 上重新下载，执行实际存档和 WinFsp 文件系统测试。
 - 正式产品 Release 必须包含三架构安装版、三架构便携版和 `SHA256SUMS.txt` 共 7 个用户文件；只允许七类已定义构建缓存作为附加资产。
-- 当前正式发布验证全部通过前，涉及 `afr$` / `afw$`、WinUI、Explorer、NSIS、远程文件系统、三架构发行测试和最新 Release 构建缓存的项目均保持“待测试”。
+- 当前完整回归全部通过前，涉及 `afr$` / `afw$`、WinUI、Explorer、NSIS、远程文件系统、三架构发行测试和最新 Release 构建缓存的项目均保持“待测试”。
 
 ## 最近一次正式发行验证
 
