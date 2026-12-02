@@ -42,7 +42,7 @@ jobs:
       - uses: ./.github/actions/install-winfsp
         with:
           architecture: ${{ matrix.arch }}
-      - uses: ilammy/msvc-dev-cmd@v1
+      - uses: ./.github/actions/msvc-dev-cmd
         with:
           arch: ${{ matrix.compiler }}
       - name: Restore compiler cache
