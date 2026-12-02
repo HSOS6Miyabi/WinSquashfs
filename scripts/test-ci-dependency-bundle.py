@@ -102,7 +102,7 @@ class BundleTests(unittest.TestCase):
         data = b"dependency data"
         name = "cache.zip"
         repo = "owner/repo"
-        asset = {"browser_download_url": "https://github.com/owner/repo/releases/download/"
+        asset = {"browser_download_url": "https://github.com/owner/repo/releases/download/" +
                  bundle.CACHE_TAG + "/" + name, "size": len(data),
                  "digest": "sha256:" + hashlib.sha256(data).hexdigest()}
         target = self.root / name
