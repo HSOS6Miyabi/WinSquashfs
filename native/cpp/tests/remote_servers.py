@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: GPL-3.0-only
 import os
+import json
 from pathlib import Path
 import socket
 import subprocess
@@ -172,7 +173,41 @@ def ssh(root):
             process.communicate()
 
 
-if __name__ == "__main__" and "--s3-winfsp" in sys.argv[2:]:
+def serve_s3(ready_file):
+    """Expose a bucket and temporary STS credentials for the UI test."""
+    import boto3
+    from moto.server import ThreadedMotoServer
+    p = port()
+    server = ThreadedMotoServer(ip_address="127.0.0.1", port=p, verbose=False)
+    server.start()
+    endpoint = f"http://127.0.0.1:{p}"
+    try:
+        base = dict(endpoint_url=endpoint, region_name="us-east-1")
+        sts = boto3.client("sts", **base, aws_access_key_id="test",
+                           aws_secret_access_key="local-test-password")
+        credentials = sts.get_session_token(DurationSeconds=3600)["Credentials"]
+        client = boto3.client("s3", **base,
+                              aws_access_key_id=credentials["AccessKeyId"],
+                              aws_secret_access_key=credentials["SecretAccessKey"],
+                              aws_session_token=credentials["SessionToken"])
+        client.create_bucket(Bucket="ui-test-bucket")
+        client.put_object(Bucket="ui-test-bucket", Key="documents/projects/sample.txt",
+                          Body=b"S3 remote UI test")
+        assert client.list_objects_v2(Bucket="ui-test-bucket", Prefix="documents/projects/")["KeyCount"] == 1
+        target = Path(ready_file)
+        temporary = target.with_suffix(".tmp")
+        temporary.write_text(json.dumps(dict(endpoint=endpoint,
+            access_key=credentials["AccessKeyId"], secret_key=credentials["SecretAccessKey"],
+            session_token=credentials["SessionToken"])), encoding="utf-8")
+        temporary.replace(target)
+        threading.Event().wait()
+    finally:
+        server.stop()
+
+
+if __name__ == "__main__" and len(sys.argv) == 3 and sys.argv[1] == "--serve-s3":
+    serve_s3(sys.argv[2])
+elif __name__ == "__main__" and "--s3-winfsp" in sys.argv[2:]:
     s3(winfsp=True)
 elif __name__ == "__main__":
     with tempfile.TemporaryDirectory(prefix="archivefs-remote-") as tmp:

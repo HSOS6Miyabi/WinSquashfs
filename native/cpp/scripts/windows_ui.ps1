@@ -1,5 +1,5 @@
 ﻿# SPDX-License-Identifier: GPL-3.0-only
-param([Parameter(Mandatory=$true)][string]$AppDirectory,[ValidateSet('en-US','zh-CN')][string]$Language='en-US',[switch]$RequireMixedDpi)
+param([Parameter(Mandatory=$true)][string]$AppDirectory,[ValidateSet('en-US','zh-CN')][string]$Language='en-US',[switch]$RequireMixedDpi,[ValidateSet('All','Archive','Remote')]$Suite='All')
 $ErrorActionPreference='Stop'
 Add-Type -AssemblyName UIAutomationClient,UIAutomationTypes
 . (Join-Path $PSScriptRoot '../../../tests/screenshots.ps1')
@@ -11,6 +11,7 @@ $backup=if(Test-Path $settings){[IO.File]::ReadAllBytes($settings)}else{$null}
 $remoteSettings=Join-Path (Split-Path -Parent $settings) 'remote-connections.json'
 $remoteBackup=if(Test-Path $remoteSettings){[IO.File]::ReadAllBytes($remoteSettings)}else{$null}
 $remoteServer=$null
+$s3Server=$null
 $cli=Join-Path $AppDirectory 'archivefs.exe'
 $gui=Join-Path $AppDirectory 'WinArchiveFSPro.exe'
 $alias='ui-'+[guid]::NewGuid().ToString('N').Substring(0,8)
@@ -88,7 +89,8 @@ function Invoke-DialogAction($w,[string]$id,[bool]$primary){
   }
 }
 function Submit-ArchivePasswordDialog($dialog,[bool]$cancel=$false){
-  Invoke-DialogAction $dialog 'ArchivePasswordDialog' (!$cancel)
+  $window=Window $p 'ArchivePassword'
+  Invoke-DialogAction $window 'ArchivePasswordDialog' (!$cancel)
 }
 function Show-Control($w,[string]$id,[bool]$enabled=$true){
   $element=Control $w $id $enabled
@@ -163,6 +165,12 @@ try{
   [IO.File]::WriteAllText("$root\extra.txt",'second selected file')
   & $cli unc-stop;if($LASTEXITCODE){throw 'Cannot stop UNC agent'}
   [IO.File]::WriteAllText($settings,(@{Root=$root;Alias=$alias;IncludeDrives=$false;IdleSeconds=60;MaxIdleImages=8;StartAtLogin=$false;Language=$Language}|ConvertTo-Json -Compress))
+  if($Suite -eq 'Remote'){
+    & $cli unc-start
+    if($LASTEXITCODE){throw 'Cannot start UNC agent'}
+    $p=Start-Process $gui -WorkingDirectory $AppDirectory -PassThru
+    $w=Window $p 'OpenImage'
+  }else{
   $encrypted=Join-Path $root 'encrypted.zip'
   $fixture=Join-Path $PSScriptRoot '..\tests\fixtures\test_read_format_zip_traditional_encryption_data.zip.uu'
   & python -c 'import binascii,sys,pathlib; data=pathlib.Path(sys.argv[1]).read_bytes().splitlines(); pathlib.Path(sys.argv[2]).write_bytes(bytes().join(binascii.a2b_uu(line) for line in data[1:-1] if line))' $fixture $encrypted
@@ -403,14 +411,22 @@ try{
     $null=Control $w $id $false
   }
   Save-WindowScreenshot $p 'devices'
+  }
+  if($Suite -ne 'Archive'){
   Navigate $w 'NavRemote'
   $null=Control $w 'RemoteNew'
   if(Find-Id $w 'RemoteName'){throw 'Connection editor opened without an explicit edit action'}
   $remoteName='ui-remote-'+[guid]::NewGuid().ToString('N').Substring(0,8)
   $s3Name='ui-s3-'+[guid]::NewGuid().ToString('N').Substring(0,8)
   $remotePassword='ui-test-'+[guid]::NewGuid().ToString('N')
-  $s3Secret='s3-test-'+[guid]::NewGuid().ToString('N')
-  $s3Token='token-'+[guid]::NewGuid().ToString('N')
+  $s3Ready=Join-Path $root 's3-test.json'
+  $s3Script=(Resolve-Path (Join-Path $PSScriptRoot '../tests/remote_servers.py')).Path
+  $s3Server=Start-Process python -ArgumentList @(('"'+$s3Script+'"'),'--serve-s3',('"'+$s3Ready+'"')) -WindowStyle Hidden -PassThru
+  $s3Config=Wait-Until {
+    if(Test-Path $s3Ready){Get-Content $s3Ready -Raw|ConvertFrom-Json}
+  } 'S3 fixture credentials' 60
+  $s3Secret=$s3Config.secret_key
+  $s3Token=$s3Config.session_token
   $portFile=Join-Path $root 'dav-port.txt'
   $serverScript=(Resolve-Path (Join-Path $PSScriptRoot '../tests/remote_webdav.py')).Path
   $remoteServer=Start-Process python -ArgumentList @(('"' + $serverScript + '"'),'--serve',('"' + $portFile + '"'),$remotePassword) -WindowStyle Hidden -PassThru
@@ -486,7 +502,7 @@ try{
   Set-Value $w 'RemoteBucket' 'ui-test-bucket'
   Set-Value $w 'RemoteRegion' 'us-east-1'
   Set-Value $w 'RemoteRoot' 'documents/projects/'
-  Set-Value $w 'RemoteUser' 'ui-access-key'
+  Set-Value $w 'RemoteUser' $s3Config.access_key
   Set-RemotePassword $w 'RemoteSecret' $s3Secret
   Set-RemotePassword $w 'RemoteSessionToken' $s3Token
   Choose-Remote $w 'RemoteCacheMode' $direct
@@ -514,6 +530,17 @@ try{
     (Control $w 'RemoteTestStatus' $false).Current.Name -notmatch '^Testing directory access|^正在测试目录访问' -and
     (Control $w 'RemoteTestStatus' $false).Current.Name -ne ''} 'failed connection test result'
   if((Control $w 'StatusText' $false).Current.Name -eq $expectedComplete){throw 'Unreachable S3 endpoint unexpectedly passed the connection test'}
+  Set-Value $w 'RemoteEndpoint' $s3Config.endpoint
+  Invoke-Control $w 'RemoteTest'
+  try{
+    $null=Wait-Until {(Control $w 'RemoteTest' $false).Current.IsEnabled -and
+      (Control $w 'RemoteTestStatus' $false).Current.Name -match 'Connection successful|连接成功'} 'S3 session credentials connection test'
+  }catch{
+    Write-Host ("S3 test result: "+(Control $w 'RemoteTestStatus' $false).Current.Name)
+    Save-WindowScreenshot $p 'remote-s3-test-failure'
+    throw
+  }
+  Save-WindowScreenshot $p 'remote-s3-connected'
   Invoke-Control $w 'RemoteSave'
   $null=Wait-Until {
     $rows=@(Get-Content $remoteSettings -Raw|ConvertFrom-Json)
@@ -528,6 +555,13 @@ try{
   if($stored.Contains($s3Secret) -or $stored.Contains($s3Token)){throw 'S3 credentials persisted in plaintext'}
   Select-RemoteProfile $w $s3Name
   if((Value $w 'RemoteUncPath') -ne ('\\$sfs\s3\'+$s3Name)){throw 'Incorrect saved S3 UNC path'}
+  $s3Path='\\$sfs\s3\'+$s3Name
+  $null=Wait-Until {[IO.File]::Exists($s3Path+'\sample.txt')} 'S3 profile mounted from GUI'
+  if([IO.File]::ReadAllText($s3Path+'\sample.txt') -ne 'S3 remote UI test'){throw 'Incorrect S3 mounted content'}
+  [IO.File]::WriteAllText($s3Path+'\ui-write.txt','written through GUI profile')
+  if([IO.File]::ReadAllText($s3Path+'\ui-write.txt') -ne 'written through GUI profile'){throw 'S3 GUI profile write failed'}
+  [IO.File]::Delete($s3Path+'\ui-write.txt')
+  Write-Host 'PASS S3 configuration, session credentials, mounted read and write'
   Save-WindowScreenshot $p 'remote-connections-overview'
   Invoke-Control $w 'RemoteEdit'
   Assert-RemoteEnabled $w 'RemoteProtocol' $false
@@ -577,6 +611,8 @@ try{
   $null=Wait-Until {@((Get-Content $remoteSettings -Raw|ConvertFrom-Json)|Where-Object {$_.name -eq $remoteName}).Count -eq 0} 'removed WebDAV connection'
   $null=Wait-Until {!([IO.Directory]::Exists($remotePath))} 'removed mounted profile'
   Write-Host 'PASS remote overview and editor, S3 endpoint and prefix, per-connection caches, credential storage, UNC reads, validation, compact layout, discard and removal'
+  }
+  if($Suite -ne 'Remote'){
   Navigate $w 'NavBrowse'
   Invoke-Control $w 'CloseImage'
   foreach($id in @('MountImage','CloseImage','VerifyImage','ExtractSelected','ExtractAll','OpenUnc','CopyUnc','UpDirectory')) {
@@ -584,13 +620,18 @@ try{
   }
   Close-Gui
   if([IO.File]::ReadAllText($unc+'\extra.txt') -ne 'second selected file'){throw 'GUI exit stopped UNC service'}
+  }else{Close-Gui}
   & $cli unc-stop;if($LASTEXITCODE){throw 'UNC stop failed'}
-  $null=Wait-Until {!([IO.Directory]::Exists($unc))} 'UNC released'
-  Write-Host "PASS $Language GUI create all formats, browse, preview, mount, eject, UNC and background persistence"
+  if($Suite -ne 'Remote'){
+    $null=Wait-Until {!([IO.Directory]::Exists($unc))} 'UNC released'
+    Write-Host "PASS $Language archive GUI and background persistence"
+  }
+  if($Suite -ne 'Archive'){Write-Host "PASS $Language remote connection UI and mounted filesystem operations"}
 }finally{
   if($p -and !$p.HasExited){$p.CloseMainWindow()|Out-Null;if(!$p.WaitForExit(5000)){$p.Kill()}}
   & $cli unc-stop
   if($remoteServer -and !$remoteServer.HasExited){$remoteServer.Kill();$remoteServer.WaitForExit()}
+  if($s3Server -and !$s3Server.HasExited){$s3Server.Kill();$s3Server.WaitForExit()}
   if($null -ne $remoteBackup){[IO.File]::WriteAllBytes($remoteSettings,$remoteBackup)}elseif(Test-Path $remoteSettings){Remove-Item -LiteralPath $remoteSettings -Force}
   if($null -ne $backup){[IO.File]::WriteAllBytes($settings,$backup)}elseif(Test-Path $settings){Remove-Item -LiteralPath $settings -Force}
   Remove-Item $root -Recurse -Force -ErrorAction SilentlyContinue

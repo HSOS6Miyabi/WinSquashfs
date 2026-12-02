@@ -223,8 +223,23 @@ jobs:
           ./tests/distribution.ps1 -AppDirectory $out -Version $version
           python -u native/cpp/scripts/windows_integration.py $out
           if($LASTEXITCODE){exit $LASTEXITCODE}
-          ./native/cpp/scripts/windows_ui.ps1 -AppDirectory $out -Language en-US
-          ./native/cpp/scripts/windows_ui.ps1 -AppDirectory $out -Language zh-CN
+      - name: Install S3 UI test server
+        run: python -m pip install 'moto[server]' boto3
+      - name: Remote connection interaction and localization
+        shell: powershell
+        timeout-minutes: 25
+        run: |
+          $out="artifacts/dist-${ matrix.arch }"
+          ./native/cpp/scripts/windows_ui.ps1 -AppDirectory $out -Language en-US -Suite Remote
+          ./native/cpp/scripts/windows_ui.ps1 -AppDirectory $out -Language zh-CN -Suite Remote
+      - name: Archive interaction and localization
+        if: success() || failure()
+        shell: powershell
+        timeout-minutes: 25
+        run: |
+          $out="artifacts/dist-${ matrix.arch }"
+          ./native/cpp/scripts/windows_ui.ps1 -AppDirectory $out -Language en-US -Suite Archive
+          ./native/cpp/scripts/windows_ui.ps1 -AppDirectory $out -Language zh-CN -Suite Archive
       - name: Build and validate architecture-specific NSIS installer
         shell: pwsh
         timeout-minutes: 30

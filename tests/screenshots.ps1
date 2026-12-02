@@ -1,5 +1,6 @@
 # Capture the real interactive WinUI window on Windows CI.
 Add-Type -AssemblyName System.Drawing,System.Windows.Forms
+if(!('WindowCapture' -as [type])){
 Add-Type @'
 using System;
 using System.Runtime.InteropServices;
@@ -15,6 +16,7 @@ public static class WindowCapture {
     [DllImport("user32.dll")] public static extern uint GetDpiForWindow(IntPtr h);
 }
 '@
+}
 if([WindowCapture]::SetThreadDpiAwarenessContext([IntPtr](-4)) -eq [IntPtr]::Zero){throw 'Cannot set per-monitor DPI awareness for screenshot capture'}
 $script:ScreenshotDir=Join-Path (Split-Path -Parent $PSScriptRoot) 'artifacts\screenshots'
 New-Item -ItemType Directory -Force $script:ScreenshotDir | Out-Null

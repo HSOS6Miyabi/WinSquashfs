@@ -804,6 +804,7 @@ void MainWindow::remote_editor(std::vector<RemoteConnection> profiles,int index)
     remote_dirty_={};body_.Children().Clear();page_actions_.Children().Clear();
     page_actions_.Orientation(Orientation::Vertical);scroll_.ChangeView(nullptr,0.0,nullptr,true);
     auto children=body_.Children();
+    status_.Text(tr(L"Ready",L"就绪"));
     const bool existing=index>=0;
     auto initial=existing?profiles.at(static_cast<std::size_t>(index)):RemoteConnection{};
     children.Append(label(existing?tr(L"Edit connection",L"编辑连接"):tr(L"New connection",L"新建连接"),24));
@@ -855,6 +856,7 @@ void MainWindow::remote_editor(std::vector<RemoteConnection> profiles,int index)
             if(p.name.empty())return tr(L"Enter a connection name.",L"请输入连接名称。");
             if(p.endpoint.empty())return tr(L"Enter the server address.",L"请输入服务器地址。");
             if(p.protocol==RemoteProtocol::s3&&(p.bucket.empty()||p.region.empty()))return tr(L"Enter the S3 bucket and region.",L"请输入 S3 存储桶和区域。");
+            if(p.protocol==RemoteProtocol::s3&&((p.username.empty()!=p.secret.empty())||(!p.session_token.empty()&&p.username.empty())))return tr(L"Enter both the S3 access key ID and secret access key.",L"请同时填写 S3 访问密钥 ID 和私有访问密钥。");
             if((p.protocol==RemoteProtocol::sftp||p.protocol==RemoteProtocol::scp)&&(p.username.empty()||p.host_key.empty()))
                 return tr(L"Enter a username and a verified SSH host fingerprint.",L"请输入用户名及已核验的 SSH 主机指纹。");
             validate_remote_connection(p);auto n=to_utf16(p.name);
@@ -914,11 +916,35 @@ void MainWindow::remote_editor(std::vector<RemoteConnection> profiles,int index)
     auto test=button(tr(L"Test connection",L"测试连接"),[this,read,validate,test_status]{
         try{auto error=validate();if(!error.empty()){status_.Text(error);return;}auto p=read();test_status.Text(tr(L"Testing directory access…",L"正在测试目录访问…"));test_status.Visibility(Visibility::Visible);
             run([this,p,test_status](std::stop_token stop){
-                auto transport=make_remote_transport(p);auto entries=transport->list("/");
-                if(stop.stop_requested())throw std::runtime_error("operation cancelled");
-                auto count=entries.size();return [this,test_status,count]{test_status.Text(tr(L"Connection successful. Entries listed: ",L"连接成功。已列出 ")+text(std::to_string(count))+tr(L". Write permission was not tested.",L" 个目录项。尚未测试写入权限。"));};
+                auto cancelled=[this,test_status]{
+                    status_.Text(tr(L"Connection test cancelled",L"已取消连接测试"));
+                    test_status.Text(status_.Text());
+                };
+                try{
+                    auto transport=make_remote_transport(p);auto entries=transport->list("/");
+                    if(stop.stop_requested())return std::function<void()>(cancelled);
+                    auto count=entries.size();
+                    return std::function<void()>([this,test_status,count]{
+                        test_status.Text(tr(L"Connection successful. Entries listed: ",L"连接成功。已列出 ")+text(std::to_string(count))+tr(L". Write permission was not tested.",L" 个目录项。尚未测试写入权限。"));
+                    });
+                }catch(...){
+                    if(stop.stop_requested())return std::function<void()>(cancelled);
+                    throw;
+                }
             },tr(L"Testing remote connection",L"正在测试远程连接"),[this,test_status](std::exception_ptr error){
-                report(error);test_status.Text(status_.Text());
+                report(error);
+                auto detail=status_.Text();hstring message;
+                try{std::rethrow_exception(error);}
+                catch(const RemoteFailure& e){
+                    switch(e.code()){
+                    case RemoteError::permission:message=tr(L"Access denied. Check credentials and directory permissions.",L"访问被拒绝，请检查凭据和目录访问权限。");break;
+                    case RemoteError::missing:message=tr(L"The bucket or remote directory could not be found.",L"找不到存储桶或远程目录。");break;
+                    case RemoteError::timeout:message=tr(L"The connection test timed out.",L"连接测试超时。");break;
+                    case RemoteError::offline:message=tr(L"Unable to connect to the server.",L"无法连接服务器。");break;
+                    default:message=tr(L"Connection test failed.",L"连接测试失败。");break;
+                    }
+                }catch(...){message=tr(L"Connection test failed.",L"连接测试失败。");}
+                test_status.Text(message+L" "+detail);
             });
         }catch(...){report(std::current_exception());}
     },L"RemoteTest");
