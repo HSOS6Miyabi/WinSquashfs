@@ -326,6 +326,10 @@ function Choose-Remote($w,[string]$id,[string]$name){
     $prefix=@{WebDAV='dav';S3='s3';FTP='ftp';FTPS='ftps';SFTP='sftp';SCP='scp'}[$name]
     $null=Wait-Until {
       $preview=Find-Id $w 'RemoteUncPreview'
+      if(!(Value $w 'RemoteName')){
+        $emptyPreview=if($Language -eq 'zh-CN'){'将在此处显示 UNC 路径。'}else{'The UNC path will appear here.'}
+        return $preview -and $preview.Current.Name -eq $emptyPreview
+      }
       $preview -and $preview.Current.Name.Contains(('\\$sfs\'+$prefix+'\'))
     } "UNC preview for $name" 10
     Confirm-ComboSelection $w $id $name
