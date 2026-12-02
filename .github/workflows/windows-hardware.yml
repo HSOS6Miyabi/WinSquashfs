@@ -61,7 +61,7 @@ jobs:
         run: |
           $props=([xml](Get-Content Directory.Build.props -Raw)).Project.PropertyGroup
           ./tests/distribution.ps1 -AppDirectory artifacts/hardware-build/dist -Version $props.Version
-      - uses: ilammy/msvc-dev-cmd@v1
+      - uses: ./.github/actions/msvc-dev-cmd
         if: inputs.mode != 'mtp'
       - name: Compile native notification integration test
         if: inputs.mode != 'mtp'
