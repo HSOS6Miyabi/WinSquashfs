@@ -22,19 +22,19 @@ jobs:
     runs-on: windows-11-arm
     timeout-minutes: 35
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
+      - uses: actions/checkout@v7
         with:
           repository: winfsp/winfsp
           ref: ada6de157df4fa99f5a866b6ac7af66918d6d838
           path: .deps/winfsp-odx
-      - uses: actions/setup-python@v5
+      - uses: actions/setup-python@v7
         with:
           python-version: '3.12'
       - uses: ilammy/msvc-dev-cmd@v1
         with:
           arch: arm64
-      - uses: actions/cache/restore@v4
+      - uses: actions/cache/restore@v6
         id: wdk-cache
         with:
           path: .deps/unc-wdk
@@ -45,7 +45,7 @@ jobs:
         run: |
           nuget install Microsoft.Windows.WDK.ARM64 -Version 10.0.26100.6584 -ExcludeVersion -NonInteractive -OutputDirectory .deps/unc-wdk -Source https://api.nuget.org/v3/index.json
           if($LASTEXITCODE){exit $LASTEXITCODE}
-      - uses: actions/cache/save@v4
+      - uses: actions/cache/save@v6
         if: steps.wdk-cache.outputs.cache-hit != 'true'
         with:
           path: .deps/unc-wdk
@@ -59,7 +59,7 @@ jobs:
       - uses: ./.github/actions/install-winfsp
         with:
           architecture: arm64
-      - uses: actions/cache@v4
+      - uses: actions/cache@v6
         with:
           path: .deps/vcpkg-installed
           key: archivefs-core-static-md-v2-arm64-windows-11-arm
@@ -97,7 +97,7 @@ jobs:
         shell: pwsh
         run: |
           Get-WinEvent -LogName Microsoft-Windows-CodeIntegrity/Operational -MaxEvents 25 -ErrorAction SilentlyContinue | Format-List TimeCreated,Id,Message
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: winfsp-odx-arm64-test
           path: artifacts/odx/winfsp-a64.sys
