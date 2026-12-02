@@ -98,7 +98,7 @@ jobs:
         uses: actions/cache@v4
         with:
           path: artifacts/winfsp.msi
-          key: archivefs-winfsp-msi-v1-${{ hashFiles('Directory.Build.props') }}
+          key: archivefs-winfsp-msi-v2-2.2.26323-36CE01F9EEDBBE68
       - name: Install WinFsp
         shell: pwsh
         run: ./scripts/install-winfsp.ps1 -Architecture ${{ matrix.arch }}
@@ -147,9 +147,11 @@ jobs:
           path: .deps/${{ matrix.arch }}/vcpkg-installed
           key: ${{ steps.dwarfs-ports.outputs.cache-primary-key }}
       - name: Build official DwarFS library and tools
+        if: steps.dwarfs-cache.outputs.cache-hit != 'true'
         shell: pwsh
         run: ./native/cpp/scripts/build.ps1 -Stage Dependencies -Architecture ${{ matrix.arch }}
       - name: Install production core dependencies
+        if: steps.dwarfs-cache.outputs.cache-hit != 'true'
         shell: pwsh
         run: ./native/cpp/scripts/build.ps1 -Stage CoreDependencies -Architecture ${{ matrix.arch }}
       - uses: actions/cache/save@v4
