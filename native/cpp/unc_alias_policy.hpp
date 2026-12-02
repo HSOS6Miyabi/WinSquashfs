@@ -29,14 +29,12 @@ inline bool unc_filter_unqualified_policy()noexcept{
 }
 inline bool reserved_archive_host(std::u16string_view host,bool unqualified)noexcept{
     if(ascii_host_equal(host,archive_read_host)||ascii_host_equal(host,archive_write_host))return true;
-    const bool alias=(host.size()>4&&ascii_host_equal(host.substr(0,4),u"afr."))||
-                     (host.size()>4&&ascii_host_equal(host.substr(0,4),u"afw."));
+    const bool alias=host.size()>4&&ascii_host_equal(host.substr(0,4),u"afr.");
     return alias&&(unqualified||(host.size()>14&&ascii_host_equal(host.substr(host.size()-10),u".localhost")));
 }
 inline bool reserved_archive_host(std::u16string_view host)noexcept{
     if(reserved_archive_host(host,false))return true;
-    const bool alias=(host.size()>4&&ascii_host_equal(host.substr(0,4),u"afr."))||
-                     (host.size()>4&&ascii_host_equal(host.substr(0,4),u"afw."));
+    const bool alias=host.size()>4&&ascii_host_equal(host.substr(0,4),u"afr.");
     return alias&&unc_filter_unqualified_policy();
 }
 #ifdef _WIN32
