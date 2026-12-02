@@ -191,29 +191,34 @@ jobs:
             .deps/dwarfs-install
             .deps/vcpkg-installed
           key: archivefs-dwarfs-complete-v3-x64-${{ hashFiles('native/cpp/scripts/build.ps1') }}
-          restore-keys: |
-            archivefs-dwarfs-v0.15.10-static-md-v2-${{ runner.os }}
+      - name: Restore persistent dwarfs-x64 dependency bundle
+        id: dwarfs-bundle
+        if: steps.dwarfs-cache.outputs.cache-hit != 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: pwsh
+        run: python scripts/ci-dependency-bundle.py restore dwarfs-x64 "${{ steps.dwarfs-cache.outputs.cache-primary-key }}" --root .deps
       - uses: actions/cache/restore@v4
         id: dwarfs-ports
-        if: steps.dwarfs-cache.outputs.cache-hit != 'true' && steps.dwarfs-cache.outputs.cache-matched-key == ''
+        if: steps.dwarfs-cache.outputs.cache-hit != 'true' && steps.dwarfs-bundle.outputs.hit != 'true'
         with:
           path: .deps/vcpkg-installed
           key: archivefs-dwarfs-ports-v0.15.10-static-md-v1-${{ runner.os }}
       - name: Configure official DwarFS dependencies
-        if: steps.dwarfs-cache.outputs.cache-hit != 'true'
+        if: steps.dwarfs-cache.outputs.cache-hit != 'true' && steps.dwarfs-bundle.outputs.hit != 'true'
         shell: pwsh
         run: ./native/cpp/scripts/build.ps1 -Stage ConfigureDependencies
       - uses: actions/cache/save@v4
-        if: steps.dwarfs-cache.outputs.cache-hit != 'true' && steps.dwarfs-cache.outputs.cache-matched-key == '' && steps.dwarfs-ports.outputs.cache-hit != 'true'
+        if: steps.dwarfs-cache.outputs.cache-hit != 'true' && steps.dwarfs-bundle.outputs.hit != 'true' && steps.dwarfs-ports.outputs.cache-hit != 'true'
         with:
           path: .deps/vcpkg-installed
           key: ${{ steps.dwarfs-ports.outputs.cache-primary-key }}
       - name: Build official DwarFS reader and tools
-        if: steps.dwarfs-cache.outputs.cache-hit != 'true'
+        if: steps.dwarfs-cache.outputs.cache-hit != 'true' && steps.dwarfs-bundle.outputs.hit != 'true'
         shell: pwsh
         run: ./native/cpp/scripts/build.ps1 -Stage Dependencies
       - name: Install production core dependencies
-        if: steps.dwarfs-cache.outputs.cache-hit != 'true'
+        if: steps.dwarfs-cache.outputs.cache-hit != 'true' && steps.dwarfs-bundle.outputs.hit != 'true'
         shell: pwsh
         run: ./native/cpp/scripts/build.ps1 -Stage CoreDependencies
       - uses: actions/cache/save@v4
@@ -223,6 +228,20 @@ jobs:
             .deps/dwarfs-install
             .deps/vcpkg-installed
           key: ${{ steps.dwarfs-cache.outputs.cache-primary-key }}
+      - name: Prepare dwarfs-x64 dependency bundle
+        id: prepare-dwarfs-x64
+        env:
+          GH_TOKEN: ${{ github.token }}
+          ARCHIVEFS_FORCE_DEPENDENCY_BUNDLE: ${{ startsWith(github.ref, 'refs/tags/v') || (github.ref == 'refs/heads/main' && ((github.event_name == 'push' && contains(github.event.head_commit.message, '[release]')) || (github.event_name == 'workflow_dispatch' && inputs.publish))) }}
+        shell: pwsh
+        run: python scripts/ci-dependency-bundle.py prepare dwarfs-x64 "${{ steps.dwarfs-cache.outputs.cache-primary-key }}" --root .deps
+      - uses: actions/upload-artifact@v4
+        if: steps.prepare-dwarfs-x64.outputs.bundle != ''
+        with:
+          name: archivefs-dependency-bundle-dwarfs-x64
+          path: ${{ steps.prepare-dwarfs-x64.outputs.bundle }}
+          compression-level: 0
+          retention-days: 2
       - name: Build and test native applications
         shell: pwsh
         run: ./native/cpp/scripts/build.ps1 -Stage CoreDistribution -SkipCoreTests
