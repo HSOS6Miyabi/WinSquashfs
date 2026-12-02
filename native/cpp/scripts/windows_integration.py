@@ -220,7 +220,7 @@ with tempfile.TemporaryDirectory(prefix='WinArchiveFSPro-') as tmp:
             alias_file = Path(short_path) / '文件.bin'
             wait_until(alias_file.is_file)
             assert alias_file.read_bytes()==data
-            bare_file = Path(r'\\sfs.localhost') / share_name / copy.name / '文件.bin'
+            bare_file = Path(r'\\afr.localhost') / share_name / copy.name / '文件.bin'
             wait_until(bare_file.is_file)
             assert bare_file.read_bytes()==data
             invoke('unc-stop')
@@ -273,8 +273,8 @@ with tempfile.TemporaryDirectory(prefix='WinArchiveFSPro-') as tmp:
             'AdbPort':port,'EnableMtp':True,'EnableAdb':True,'EnableAdbRoot':True,
             'ShowOpenProgress':False,'StartAtLogin':False,'Language':'en-US'}),encoding='utf-8')
         invoke('unc-start')
-        adb=Path(r'\\sfs$\adb')
-        adb_root=Path(r'\\sfs$\adb.r')
+        adb=Path(r'\\afr$\adb')
+        adb_root=Path(r'\\afr$\adb.r')
         for path in (adb,adb_root):
             try:
                 list(path.iterdir())
@@ -284,7 +284,7 @@ with tempfile.TemporaryDirectory(prefix='WinArchiveFSPro-') as tmp:
             else:
                 raise AssertionError("Missing ADB Server returned a directory")
         invoke('devices','mtp')  # Physical hardware may be absent on the runner.
-        mtp=Path(r'\\sfs$\mtp')
+        mtp=Path(r'\\afr$\mtp')
         assert mtp.is_dir()
         list(mtp.iterdir())
         mock=MockAdb(port,{'/中文文件😀.bin':data,'/nested.squashfs':outer.read_bytes()})
@@ -349,7 +349,7 @@ with tempfile.TemporaryDirectory(prefix='WinArchiveFSPro-') as tmp:
         raise TimeoutError(f'UNC file did not become {"available" if present else "unavailable"}: {path}')
     try:
         for fixture in fixtures:
-            alias=Path(r'\\sfs$\test-native')/fixture.name
+            alias=Path(r'\\afr$\test-native')/fixture.name
             share_file(alias/'relative')
             assert (alias/'relative').read_bytes()==link_data
             assert (alias/'dir-link'/'target.txt').read_bytes()==link_data
@@ -362,20 +362,20 @@ with tempfile.TemporaryDirectory(prefix='WinArchiveFSPro-') as tmp:
                     except OSError:pass
                     else:raise AssertionError(f"Unsafe link or special object readable: {name}")
         for image in images:
-            nested_path=Path(r'\\sfs$\test-native')/outer.name/image.name/'文件.bin'
+            nested_path=Path(r'\\afr$\test-native')/outer.name/image.name/'文件.bin'
             share_file(nested_path)
             assert nested_path.read_bytes()==data, nested_path
         outer.unlink()
         share_file(nested_path,False)
         print('PASS outer image removal',flush=True)
         for index,image in enumerate(images):
-            path=Path(r'\\sfs$\test-native')/image.name/'文件.bin'
+            path=Path(r'\\afr$\test-native')/image.name/'文件.bin'
             share_file(path)
             assert path.read_bytes()==data
             image.unlink()
             share_file(path,False)
             for remaining in images[index+1:]:
-                unaffected=Path(r'\\sfs$\test-native')/remaining.name/'文件.bin'
+                unaffected=Path(r'\\afr$\test-native')/remaining.name/'文件.bin'
                 share_file(unaffected)
                 assert unaffected.read_bytes()==data
             print(f'PASS removal of {image.name} and remaining shares',flush=True)
@@ -390,11 +390,11 @@ print('PASS real codec creation, Unicode extraction, malformed images, random ac
                 wait_until(projected.is_file)
                 assert projected.read_bytes()==data
             short_path = invoke('unc-alias',remote)
-            assert short_path.lower().startswith(('\\\\sfs.localhost.localhost\\'+share_name+'\\').lower()), short_path
+            assert short_path.lower().startswith(('\\\\afr.localhost.localhost\\'+share_name+'\\').lower()), short_path
             alias_file = Path(short_path) / '文件.bin'
             wait_until(alias_file.is_file)
             assert alias_file.read_bytes()==data
-            bare_file = Path(r'\\sfs.localhost') / share_name / copy.name / '文件.bin'
+            bare_file = Path(r'\\afr.localhost') / share_name / copy.name / '文件.bin'
             wait_until(bare_file.is_file)
             assert bare_file.read_bytes()==data
             invoke('unc-stop')
@@ -447,8 +447,8 @@ print('PASS real codec creation, Unicode extraction, malformed images, random ac
             'AdbPort':port,'EnableMtp':True,'EnableAdb':True,'EnableAdbRoot':True,
             'ShowOpenProgress':False,'StartAtLogin':False,'Language':'en-US'}),encoding='utf-8')
         invoke('unc-start')
-        adb=Path(r'\\sfs$\adb')
-        adb_root=Path(r'\\sfs$\adb.r')
+        adb=Path(r'\\afr$\adb')
+        adb_root=Path(r'\\afr$\adb.r')
         for path in (adb,adb_root):
             try:
                 list(path.iterdir())
@@ -458,7 +458,7 @@ print('PASS real codec creation, Unicode extraction, malformed images, random ac
             else:
                 raise AssertionError("Missing ADB Server returned a directory")
         invoke('devices','mtp')  # Physical hardware may be absent on the runner.
-        mtp=Path(r'\\sfs$\mtp')
+        mtp=Path(r'\\afr$\mtp')
         assert mtp.is_dir()
         list(mtp.iterdir())
         mock=MockAdb(port,{'/中文文件😀.bin':data,'/nested.squashfs':outer.read_bytes()})
@@ -523,7 +523,7 @@ print('PASS real codec creation, Unicode extraction, malformed images, random ac
         raise TimeoutError(f'UNC file did not become {"available" if present else "unavailable"}: {path}')
     try:
         for fixture in fixtures:
-            alias=Path(r'\\sfs$\test-native')/fixture.name
+            alias=Path(r'\\afr$\test-native')/fixture.name
             share_file(alias/'relative')
             assert (alias/'relative').read_bytes()==link_data
             assert (alias/'dir-link'/'target.txt').read_bytes()==link_data
@@ -536,20 +536,20 @@ print('PASS real codec creation, Unicode extraction, malformed images, random ac
                     except OSError:pass
                     else:raise AssertionError(f"Unsafe link or special object readable: {name}")
         for image in images:
-            nested_path=Path(r'\\sfs$\test-native')/outer.name/image.name/'文件.bin'
+            nested_path=Path(r'\\afr$\test-native')/outer.name/image.name/'文件.bin'
             share_file(nested_path)
             assert nested_path.read_bytes()==data, nested_path
         outer.unlink()
         share_file(nested_path,False)
         print('PASS outer image removal',flush=True)
         for index,image in enumerate(images):
-            path=Path(r'\\sfs$\test-native')/image.name/'文件.bin'
+            path=Path(r'\\afr$\test-native')/image.name/'文件.bin'
             share_file(path)
             assert path.read_bytes()==data
             image.unlink()
             share_file(path,False)
             for remaining in images[index+1:]:
-                unaffected=Path(r'\\sfs$\test-native')/remaining.name/'文件.bin'
+                unaffected=Path(r'\\afr$\test-native')/remaining.name/'文件.bin'
                 share_file(unaffected)
                 assert unaffected.read_bytes()==data
             print(f'PASS removal of {image.name} and remaining shares',flush=True)
