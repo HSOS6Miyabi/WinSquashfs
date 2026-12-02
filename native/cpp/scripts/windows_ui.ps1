@@ -122,8 +122,15 @@ function Confirm-ComboSelection($w,[string]$id,[string]$name){
     return ([DateTime]::UtcNow-$script:comboStableSince).TotalMilliseconds -ge 1000
   } "committed combo selection $id=$name" 8
 }
+function Selected-ComboName($w,[string]$id){
+  $selection=(Control $w $id).GetCurrentPattern([System.Windows.Automation.SelectionPattern]::Pattern).Current.GetSelection()
+  if($selection.Count -ne 1){throw "Expected a single selection in $id"}
+  return $selection[0].Current.Name
+}
 function Choose($w,[string]$id,[string]$name){
   $choices=switch($id){
+    'ImageFormat' {@('SquashFS','DwarFS','EROFS')}
+    'PackCodec' {switch((Selected-ComboName $w 'ImageFormat')){'SquashFS' {@('gzip','lzo','xz','lz4','zstd')};'DwarFS' {@('null','lz4','lz4hc','zstd','lzma')};'EROFS' {@('none','lz4','lz4hc','zstd','lzma','deflate','libdeflate')}}}
     'RemoteProtocol' {@('WebDAV','S3','FTP','FTPS','SFTP','SCP')}
     'RemoteCacheMode' {if($Language -eq 'zh-CN'){@('自动','写回','直接')}else{@('Automatic','Write back','Direct')}}
     default {@()}
@@ -237,7 +244,24 @@ function Show-Control($w,[string]$id,[bool]$enabled=$true){
   }elseif($enabled){
     try{$element.SetFocus()}catch{}
   }
-  return $element
+  if($id -in @('PackCodec','ImageFormat','CompressionPreset')){
+    $viewport=Find-Id $w 'PageScroll'
+    $scrollPattern=$null
+    if($viewport -and $viewport.TryGetCurrentPattern([System.Windows.Automation.ScrollPattern]::Pattern,[ref]$scrollPattern)){
+      for($i=0;$i -lt 20 -and $scrollPattern.Current.VerticallyScrollable;$i++){
+        $element=Control $w $id $enabled
+        $r=$element.Current.BoundingRectangle
+        $v=$viewport.Current.BoundingRectangle
+        if(!$element.Current.IsOffscreen -and $r.Height -ge 28 -and $r.Top -ge $v.Top+4 -and $r.Bottom -le $v.Bottom-4){break}
+        $direction=if($r.Top -lt $v.Top+4){[System.Windows.Automation.ScrollAmount]::SmallDecrement}else{[System.Windows.Automation.ScrollAmount]::SmallIncrement}
+        $before=$scrollPattern.Current.VerticalScrollPercent
+        $scrollPattern.Scroll([System.Windows.Automation.ScrollAmount]::NoAmount,$direction)
+        Start-Sleep -Milliseconds 100
+        if($scrollPattern.Current.VerticalScrollPercent -eq $before){break}
+      }
+    }
+  }
+  return (Control $w $id $enabled)
 }
 function Set-RemoteNumber($w,[string]$id,[double]$value){
   $element=Show-Control $w $id

@@ -26,6 +26,7 @@
   <Import Project="$(VCTargetsPath)\Microsoft.Cpp.props" />
   <ItemDefinitionGroup>
     <ClCompile><LanguageStandard>stdcpplatest</LanguageStandard><ConformanceMode>true</ConformanceMode><ExceptionHandling>Sync</ExceptionHandling><PrecompiledHeader>NotUsing</PrecompiledHeader><PreprocessorDefinitions>DISABLE_XAML_GENERATED_MAIN;%(PreprocessorDefinitions)</PreprocessorDefinitions><ForcedIncludeFiles>$(ProjectDir)MainWindow.xaml.h;%(ForcedIncludeFiles)</ForcedIncludeFiles><WarningLevel>Level4</WarningLevel><AdditionalOptions>/utf-8 /bigobj %(AdditionalOptions)</AdditionalOptions><AdditionalIncludeDirectories>..;%(AdditionalIncludeDirectories)</AdditionalIncludeDirectories></ClCompile>
+    <ResourceCompile><AdditionalIncludeDirectories>$(IntDir);%(AdditionalIncludeDirectories)</AdditionalIncludeDirectories></ResourceCompile>
     <Link><SubSystem>Windows</SubSystem><AdditionalDependencies>$(ArchiveFSCoreLib);shell32.lib;ole32.lib;runtimeobject.lib;%(AdditionalDependencies)</AdditionalDependencies></Link>
   </ItemDefinitionGroup>
   <ItemGroup><PackageReference Include="Microsoft.WindowsAppSDK" Version="1.8.260921001"/><PackageReference Include="Microsoft.Windows.CppWinRT" Version="2.0.250303.1"/></ItemGroup>
@@ -34,5 +35,17 @@
   <ItemGroup><ResourceCompile Include="Resources.rc"/></ItemGroup>
   <ItemGroup><ClInclude Include="App.xaml.h"><DependentUpon>App.xaml</DependentUpon></ClInclude><ClInclude Include="MainWindow.xaml.h"><DependentUpon>MainWindow.xaml</DependentUpon></ClInclude><ClInclude Include="pch.h"/></ItemGroup>
   <Import Project="$(VCTargetsPath)\Microsoft.Cpp.targets"/>
+  <Target Name="GenerateArchiveFSVersion" BeforeTargets="ResourceCompile">
+    <XmlPeek XmlInputPath="$(MSBuildProjectDirectory)\..\..\..\Directory.Build.props" Query="/Project/PropertyGroup/Version/text()">
+      <Output TaskParameter="Result" PropertyName="ArchiveFSProductVersion"/>
+    </XmlPeek>
+    <Error Condition="'$(ArchiveFSProductVersion)'==''" Text="Missing product version in Directory.Build.props."/>
+    <MakeDir Directories="$(IntDir)"/>
+    <ItemGroup>
+      <_ArchiveFSVersionLine Include="#define ARCHIVEFS_FILE_VERSION $([System.String]::Copy('$(ArchiveFSProductVersion)').Replace('.',',')),0"/>
+      <_ArchiveFSVersionLine Include="#define ARCHIVEFS_FILE_VERSION_TEXT &quot;$(ArchiveFSProductVersion).0&quot;"/>
+    </ItemGroup>
+    <WriteLinesToFile File="$(IntDir)archivefs_version.h" Lines="@(_ArchiveFSVersionLine)" Overwrite="true" WriteOnlyWhenDifferent="true"/>
+  </Target>
   <Target Name="CheckCore" BeforeTargets="ClCompile"><Error Condition="!Exists('$(ArchiveFSCoreLib)')" Text="Specify ArchiveFSCoreLib as the full path to the native archivefs_core import library."/></Target>
 </Project>
