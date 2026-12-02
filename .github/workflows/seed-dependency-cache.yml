@@ -19,6 +19,9 @@ jobs:
   seed:
     if: github.ref == 'refs/heads/main' && (github.event_name == 'workflow_dispatch' || contains(github.event.head_commit.message, '[seed-dependencies '))
     runs-on: ubuntu-latest
+    outputs:
+      source_run_id: ${{ steps.source.outputs.run_id }}
+      erofs_key: ${{ steps.verify.outputs.erofs_key }}
     timeout-minutes: 15
     permissions:
       contents: write
@@ -74,6 +77,7 @@ jobs:
           merge-multiple: true
           path: artifacts/dependency-bundles
       - name: Verify bundle build inputs and source commit
+        id: verify
         env:
           SOURCE_COMMIT: ${{ steps.source.outputs.commit }}
         run: |
@@ -105,6 +109,9 @@ jobs:
                       manifest["source_commit"] != source):
                   raise SystemExit("Unexpected dependency bundle: " + str(path))
               found.add(kind)
+              if kind == "erofs-x64":
+                  with open(os.environ["GITHUB_OUTPUT"], "a") as out:
+                      print("erofs_key=" + manifest["key"], file=out)
           if found != set(expected):
               raise SystemExit("Incomplete set of native dependency bundles")
           PY
@@ -112,3 +119,71 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: python3 scripts/ci-dependency-bundle.py publish
+  restore-windows:
+    needs: seed
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runner: windows-2025
+            arch: x64
+            distribution: dist
+          - runner: windows-2025
+            arch: x86
+            distribution: dist-x86
+          - runner: windows-11-arm
+            arch: arm64
+            distribution: dist-arm64
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 30
+    steps:
+      - run: git config --global core.autocrlf input
+        if: matrix.arch != 'x64'
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Restore x64 native tools and EROFS from Release
+        if: matrix.arch == 'x64'
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+          NATIVE_KEY: archivefs-native-x64-v2-${{ hashFiles('scripts/build-native.sh', 'native/cpp/squashfs_parallel.c', 'native/cpp/shell.cpp', 'native/tests/pack-shell.cpp') }}
+        run: |
+          python scripts/ci-dependency-bundle.py restore native-x64 $env:NATIVE_KEY --root artifacts/cache-check
+          if($LASTEXITCODE -or !(Test-Path artifacts/cache-check/native/winsqfs-native.dll)){throw 'x64 native bundle restore failed'}
+          python scripts/ci-dependency-bundle.py restore erofs-x64 "${{ needs.seed.outputs.erofs_key }}" --root artifacts/cache-check
+          if($LASTEXITCODE -or !(Test-Path artifacts/cache-check/erofs/winsqfs-erofs.dll)){throw 'EROFS bundle restore failed'}
+      - name: Restore architecture-native decoders from Release
+        if: matrix.arch != 'x64'
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+          CACHE_KEY: archivefs-native-decoders-v1-${{ matrix.arch }}-${{ matrix.runner }}-${{ hashFiles('scripts/build-alternate-readers.sh', 'native/cpp/squashfs_parallel.c', 'native/erofs-reader.c', 'native/cpp/erofs_abi.c', 'native/cpp/scripts/erofs_binary.py', 'native/cpp/scripts/squashfs_creator_patch.py', 'native/cpp/tests/getsubopt_compat.c') }}
+        run: |
+          python scripts/ci-dependency-bundle.py restore decoders-${{ matrix.arch }} $env:CACHE_KEY --root artifacts/cache-check
+          if($LASTEXITCODE -or !(Test-Path artifacts/cache-check/decoder-cache-${{ matrix.arch }}/winsqfs-erofs.dll)){throw 'Native decoder bundle restore failed'}
+      - uses: actions/download-artifact@v4
+        with:
+          github-token: ${{ github.token }}
+          run-id: ${{ needs.seed.outputs.source_run_id }}
+          name: WinArchiveFSPro-windows-${{ matrix.arch }}
+          path: artifacts
+      - name: Use restored native dependencies
+        shell: pwsh
+        run: |
+          $out="artifacts/${{ matrix.distribution }}"
+          if('${{ matrix.arch }}' -eq 'x64'){
+            Copy-Item artifacts/cache-check/native/* $out -Recurse -Force
+            Copy-Item artifacts/cache-check/erofs/* $out -Recurse -Force
+          }else{
+            Copy-Item artifacts/cache-check/decoder-cache-${{ matrix.arch }}/* $out -Recurse -Force
+          }
+      - uses: ./.github/actions/install-winfsp
+        with:
+          architecture: ${{ matrix.arch }}
+      - name: Verify restored binaries with real archives and mounted filesystems
+        shell: pwsh
+        run: |
+          python -u native/cpp/scripts/windows_integration.py "artifacts/${{ matrix.distribution }}"
+          if($LASTEXITCODE){exit $LASTEXITCODE}
