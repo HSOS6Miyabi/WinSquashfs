@@ -229,7 +229,7 @@ jobs:
         shell: powershell
         timeout-minutes: 25
         run: |
-          $out="artifacts/dist-${ matrix.arch }"
+          $out="artifacts/dist-${{ matrix.arch }}"
           ./native/cpp/scripts/windows_ui.ps1 -AppDirectory $out -Language en-US -Suite Remote
           ./native/cpp/scripts/windows_ui.ps1 -AppDirectory $out -Language zh-CN -Suite Remote
       - name: Archive interaction and localization
@@ -237,7 +237,7 @@ jobs:
         shell: powershell
         timeout-minutes: 25
         run: |
-          $out="artifacts/dist-${ matrix.arch }"
+          $out="artifacts/dist-${{ matrix.arch }}"
           ./native/cpp/scripts/windows_ui.ps1 -AppDirectory $out -Language en-US -Suite Archive
           ./native/cpp/scripts/windows_ui.ps1 -AppDirectory $out -Language zh-CN -Suite Archive
       - name: Build and validate architecture-specific NSIS installer
