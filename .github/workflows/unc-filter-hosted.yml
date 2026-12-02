@@ -24,7 +24,7 @@ jobs:
       - uses: ./.github/actions/install-winfsp
         with:
           architecture: arm64
-      - uses: ilammy/msvc-dev-cmd@v1
+      - uses: ./.github/actions/msvc-dev-cmd
         with:
           arch: arm64
       - uses: mozilla-actions/sccache-action@v0.0.11

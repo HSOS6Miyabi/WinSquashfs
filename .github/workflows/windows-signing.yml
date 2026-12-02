@@ -57,7 +57,7 @@ jobs:
           path: artifacts/signing-input
           run-id: ${{ steps.validate.outputs.alternate }}
           github-token: ${{ github.token }}
-      - uses: ilammy/msvc-dev-cmd@v1
+      - uses: ./.github/actions/msvc-dev-cmd
       - name: Sign applications, installers and uninstallers
         shell: pwsh
         env:
