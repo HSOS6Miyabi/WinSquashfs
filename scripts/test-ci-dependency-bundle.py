@@ -3,6 +3,7 @@
 import hashlib
 import importlib.util
 import io
+import json
 import os
 from pathlib import Path
 import tempfile
@@ -87,6 +88,20 @@ class BundleTests(unittest.TestCase):
                 with self.assertRaises(ValueError):
                     bundle.unpack(changed, self.root / "output", kind, key)
                 self.assertFalse((self.root / "outside").exists())
+
+    def test_large_manifest_is_bounded_but_allows_realistic_dependency_sets(self):
+        kind, key, _, path = self.make()
+        def padded(name, data):
+            if name != bundle.MANIFEST:
+                return data
+            manifest = json.loads(data)
+            manifest["padding"] = "x" * (2 * 1024 ** 2)
+            return json.dumps(manifest, sort_keys=True).encode("utf-8")
+        changed = self.rewrite(path, padded)
+        bundle.unpack(changed, self.root / "large-manifest", kind, key)
+        with patch.object(bundle, "MANIFEST_LIMIT", 1024):
+            with self.assertRaisesRegex(ValueError, "manifest"):
+                bundle.unpack(changed, self.root / "too-large-manifest", kind, key)
 
     def test_existing_destination_is_preserved(self):
         kind, key, _, path = self.make()
