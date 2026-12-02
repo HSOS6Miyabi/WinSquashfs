@@ -29,6 +29,7 @@ foreach($file in $files){
     $arguments=@('/nologo','/c','/TC','/kernel','/GS','/Zl','/O2','/Oi','/W3',
         '/D_ARM64_','/DARM64','/D_WIN64','/D_KERNEL_MODE','/DNTDDI_VERSION=0x0A000006',
         '/D_WIN32_WINNT=0x0A00','/DWINVER=0x0A00','/DPOOL_NX_OPTIN=1','/Gz',
+        '/Dtry=__try','/Dexcept=__except','/Dfinally=__finally','/Dleave=__leave',
         "/I$km","/I$shared","/I$km/crt","/I$Source/src","/I$Source/inc","/I$Source/opt/fsext/inc","/Fo$obj",$file)
     & cl.exe @arguments
     if($LASTEXITCODE){throw "WinFsp compilation failed: $file"}
