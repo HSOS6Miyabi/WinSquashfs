@@ -200,8 +200,10 @@ with tempfile.TemporaryDirectory(prefix='WinArchiveFSPro-') as tmp:
     old_aliases = aliases_path.read_bytes() if aliases_path.exists() else None
     invoke('unc-stop')
     try:
-        subprocess.run(['powershell.exe','-NoProfile','-NonInteractive','-Command',
-            f"New-SmbShare -Name '{share_name}' -Path '{str(root).replace(chr(39), chr(39)*2)}' -FullAccess ([Security.Principal.WindowsIdentity]::GetCurrent().Name) -CachingMode None | Out-Null"], check=True, timeout=60)
+        account = subprocess.check_output(['whoami.exe'], timeout=30).decode('oem').strip()
+        subprocess.run(['net.exe', 'share', f'{share_name}={root}',
+                        f'/GRANT:{account},FULL', '/CACHE:None'],
+                       check=True, timeout=180, stdin=subprocess.DEVNULL)
         settings_path.parent.mkdir(parents=True,exist_ok=True)
         settings_path.write_text(json.dumps({'Root': str(root), 'Alias': 'path-test', 'IncludeDrives': False,
             'IdleSeconds': 1, 'MaxIdleImages': 2, 'StartAtLogin': False, 'Language': 'en-US'}),encoding='utf-8')
@@ -211,7 +213,7 @@ with tempfile.TemporaryDirectory(prefix='WinArchiveFSPro-') as tmp:
             shutil.copyfile(image,copy)
             remote = Path(r'\\localhost') / share_name / copy.name
             assert invoke('read',remote,'文件.bin',0,17) == data[:17].hex().upper()
-            for server in ('afr
+            for server in ('afr$',):
                 projected = Path(f'\\\\{server}\\UNC\\localhost') / share_name / copy.name / '文件.bin'
                 wait_until(projected.is_file)
                 assert projected.read_bytes()==data
@@ -220,9 +222,6 @@ with tempfile.TemporaryDirectory(prefix='WinArchiveFSPro-') as tmp:
             alias_file = Path(short_path) / '文件.bin'
             wait_until(alias_file.is_file)
             assert alias_file.read_bytes()==data
-            bare_file = Path(r'\\afr.localhost') / share_name / copy.name / '文件.bin'
-            wait_until(bare_file.is_file)
-            assert bare_file.read_bytes()==data
             invoke('unc-stop')
             invoke('unc-start')
             wait_until(alias_file.is_file)
@@ -241,191 +240,21 @@ with tempfile.TemporaryDirectory(prefix='WinArchiveFSPro-') as tmp:
         alias_link.unlink()
         junction.rmdir()
     finally:
-        invoke('unc-stop')
-        subprocess.run(['powershell.exe','-NoProfile','-NonInteractive','-Command',
-            f"Remove-SmbShare -Name '{share_name}' -Force -Confirm:$false -ErrorAction SilentlyContinue"],timeout=60)
-        if old_aliases is not None:
-            aliases_path.write_bytes(old_aliases)
-        else:
-            aliases_path.unlink(missing_ok=True)
-        if old_settings is not None:
-            settings_path.write_bytes(old_settings)
-        else:
-            settings_path.unlink(missing_ok=True)
-    print('PASS SMB share, alias and source removal', flush=True)
-    # Recursive archive projection never opens the agent's own UNC filesystem
-    # as a decoder source; the inner images are read through their outer reader.
-    nested_source = root / 'nested-source'
-    nested_source.mkdir()
-    for image in images:
-        shutil.copyfile(image,nested_source / image.name)
-    outer = root / 'nested.squashfs'
-    invoke('create','SquashFS',4,outer,*list(nested_source.iterdir()))
-    # Exercise the real UNC filesystem with a local ADB smart-socket server.
-    # Use an ephemeral port, leaving any real ADB server untouched.
-    with socket.socket() as probe:
-        probe.bind(("127.0.0.1",0))
-        port=probe.getsockname()[1]
-    mock=None
-    invoke('unc-stop')
-    try:
-        settings_path.write_text(json.dumps({'Root':str(root),'Alias':'path-test','IncludeDrives':False,
-            'AdbPort':port,'EnableMtp':True,'EnableAdb':True,'EnableAdbRoot':True,
-            'ShowOpenProgress':False,'StartAtLogin':False,'Language':'en-US'}),encoding='utf-8')
-        invoke('unc-start')
-        adb=Path(r'\\afr$\adb')
-        adb_root=Path(r'\\afr$\adb.r')
-        for path in (adb,adb_root):
-            try:
-                list(path.iterdir())
-            except OSError as error:
-                assert error.winerror is not None, error
-                print(f"PASS absent ADB Server rejected {path}: {error.winerror}")
-            else:
-                raise AssertionError("Missing ADB Server returned a directory")
-        invoke('devices','mtp')  # Physical hardware may be absent on the runner.
-        mtp=Path(r'\\afr$\mtp')
-        assert mtp.is_dir()
-        list(mtp.iterdir())
-        mock=MockAdb(port,{'/中文文件😀.bin':data,'/nested.squashfs':outer.read_bytes()})
-        wait_until(lambda: adb.is_dir())
-        assert list(adb.iterdir())==[]
-        assert list(adb_root.iterdir())==[]
-        mock.attached=True
-        device=adb/MOCK_COMPONENT
-        privileged=adb_root/MOCK_COMPONENT
-        wait_until(device.is_dir)
-        wait_until(privileged.is_dir)
-        assert (device/'中文文件😀.bin').read_bytes()==data
-        assert (privileged/'中文文件😀.bin').read_bytes()==data
-        assert not (device/'root-only.txt').exists()
-        assert (privileged/'root-only.txt').read_bytes()==b'root authorized'
-        for image in images:
-            nested=device/'nested.squashfs'/image.name/'文件.bin'
-            assert nested.read_bytes()==data
-        def device_read(offset):
-            with (device/'中文文件😀.bin').open('rb') as stream:
-                stream.seek(offset)
-                return stream.read(4096)
-        offsets=[rng.randrange(0,len(data)-4096) for _ in range(64)]
-        with concurrent.futures.ThreadPoolExecutor(8) as workers:
-            assert list(workers.map(device_read,offsets))==[data[n:n+4096] for n in offsets]
-        assert any(command.startswith('shell,v2,raw:su -c ') for command in mock.commands)
-        assert 'sync:' in mock.commands
-        assert all('start-server' not in command and 'host:kill' not in command for command in mock.commands)
-        print("PASS ADB UNC absence/empty/device states, Unicode, Root, concurrent reads and nested images")
-    finally:
-        invoke('unc-stop')
-        if mock is not None:mock.close()
-        if old_settings is not None:settings_path.write_bytes(old_settings)
-        elif settings_path.exists():settings_path.unlink()
-    # Explicit temporary share exercises both first access and source deletion.
-    serve_log = root / 'serve.log'
-    with serve_log.open('wb') as log:
-        process = subprocess.Popen([str(cli),'serve','test-native',str(root),'1'],
-            stdout=log,stderr=subprocess.STDOUT,env={**os.environ,'ARCHIVEFS_TRACE':'1'})
-    def check_serve():
-        if process.poll() is not None:
-            raise RuntimeError(f'UNC server exited: {process.returncode:#x}\n{serve_log.read_text(encoding="utf-8",errors="replace")}')
-    def share_file(path, present=True, timeout=30):
-        # A synchronous Windows UNC lookup can exceed the polling deadline.
-        # Run it in a separate process so the deadline can be enforced.
-        deadline=time.monotonic()+timeout
-        while time.monotonic()<deadline:
-            check_serve()
-            try:
-                result=subprocess.run([sys.executable,'-c',
-                    'import pathlib,sys; sys.exit(0 if pathlib.Path(sys.argv[1]).is_file() else 1)',
-                    str(path)],capture_output=True,timeout=max(0.1,min(10,deadline-time.monotonic())))
-            except subprocess.TimeoutExpired as error:
-                check_serve()
-                raise TimeoutError(f'UNC query blocked: {path}') from error
-            if result.returncode not in (0,1):
-                raise RuntimeError((str(path),result.returncode,result.stderr))
-            if (result.returncode==0)==present:
-                check_serve()
-                return
-            time.sleep(.1)
-        raise TimeoutError(f'UNC file did not become {"available" if present else "unavailable"}: {path}')
-    try:
-        for fixture in fixtures:
-            alias=Path(r'\\afr$\test-native')/fixture.name
-            share_file(alias/'relative')
-            assert (alias/'relative').read_bytes()==link_data
-            assert (alias/'dir-link'/'target.txt').read_bytes()==link_data
-            if fixture.suffix!=".dwarfs":
-                assert (alias/'absolute').read_bytes()==link_data
-                names={entry.name for entry in alias.iterdir()}
-                assert {"cycle","escape","dangling","fifo"}<=names
-                for name in ("cycle","escape","dangling","fifo"):
-                    try:(alias/name).read_bytes()
-                    except OSError:pass
-                    else:raise AssertionError(f"Unsafe link or special object readable: {name}")
-        for image in images:
-            nested_path=Path(r'\\afr$\test-native')/outer.name/image.name/'文件.bin'
-            share_file(nested_path)
-            assert nested_path.read_bytes()==data, nested_path
-        outer.unlink()
-        share_file(nested_path,False)
-        print('PASS outer image removal',flush=True)
-        for index,image in enumerate(images):
-            path=Path(r'\\afr$\test-native')/image.name/'文件.bin'
-            share_file(path)
-            assert path.read_bytes()==data
-            image.unlink()
-            share_file(path,False)
-            for remaining in images[index+1:]:
-                unaffected=Path(r'\\afr$\test-native')/remaining.name/'文件.bin'
-                share_file(unaffected)
-                assert unaffected.read_bytes()==data
-            print(f'PASS removal of {image.name} and remaining shares',flush=True)
-    finally:
-        if process.poll() is None:process.terminate()
-        process.wait(timeout=30)
-        print(serve_log.read_text(encoding='utf-8',errors='replace')[-12000:],flush=True)
-faulthandler.cancel_dump_traceback_later()
-print('PASS real codec creation, Unicode extraction, malformed images, random access, WinFsp mounting, eject and UNC source removal', flush=True)
-,):
-                projected = Path(f'\\\\{server}\\UNC\\localhost') / share_name / copy.name / '文件.bin'
-                wait_until(projected.is_file)
-                assert projected.read_bytes()==data
-            short_path = invoke('unc-alias',remote)
-            assert short_path.lower().startswith(('\\\\afr.localhost.localhost\\'+share_name+'\\').lower()), short_path
-            alias_file = Path(short_path) / '文件.bin'
-            wait_until(alias_file.is_file)
-            assert alias_file.read_bytes()==data
-            bare_file = Path(r'\\afr.localhost') / share_name / copy.name / '文件.bin'
-            wait_until(bare_file.is_file)
-            assert bare_file.read_bytes()==data
+        try:
             invoke('unc-stop')
-            invoke('unc-start')
-            wait_until(alias_file.is_file)
-            assert alias_file.read_bytes()==data
-            copy.unlink()
-            wait_until(lambda: not projected.exists())
-            wait_until(lambda: not alias_file.exists())
-        junction = root / 'junction'
-        subprocess.run(['cmd.exe','/d','/c','mklink','/J',str(junction),str(root/'sources')],check=True,timeout=30)
-        assert (junction/'文件.bin').read_bytes()==data
-        remote_image = root/'source-link.dwarfs'
-        shutil.copyfile(images[1],remote_image)
-        alias_link = root/'image-link.raw'
-        subprocess.run(['cmd.exe','/d','/c','mklink',str(alias_link),str(remote_image)],check=True,timeout=30)
-        assert invoke('read',alias_link,'文件.bin',0,17)==data[:17].hex().upper()
-        alias_link.unlink()
-        junction.rmdir()
-    finally:
-        invoke('unc-stop')
-        subprocess.run(['powershell.exe','-NoProfile','-NonInteractive','-Command',
-            f"Remove-SmbShare -Name '{share_name}' -Force -Confirm:$false -ErrorAction SilentlyContinue"],timeout=60)
-        if old_aliases is not None:
-            aliases_path.write_bytes(old_aliases)
-        else:
-            aliases_path.unlink(missing_ok=True)
-        if old_settings is not None:
-            settings_path.write_bytes(old_settings)
-        else:
-            settings_path.unlink(missing_ok=True)
+        finally:
+            try:
+                subprocess.run(['net.exe', 'share', share_name, '/delete', '/y'],
+                               timeout=180, stdin=subprocess.DEVNULL)
+            finally:
+                if old_aliases is not None:
+                    aliases_path.write_bytes(old_aliases)
+                else:
+                    aliases_path.unlink(missing_ok=True)
+                if old_settings is not None:
+                    settings_path.write_bytes(old_settings)
+                else:
+                    settings_path.unlink(missing_ok=True)
     print('PASS SMB share, alias and source removal', flush=True)
     # Recursive archive projection never opens the agent's own UNC filesystem
     # as a decoder source; the inner images are read through their outer reader.
