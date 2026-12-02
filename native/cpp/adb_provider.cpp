@@ -313,9 +313,9 @@ private:
             try{result.push_back(sync_metadata(child,name,metadata));}
             catch(const DeviceFailure& e){if(e.code()!=DeviceError::unsupported)throw;}
         }
-        for(const auto& path:symlinks){
-            if(path.size()>1024)continue;
-            try{result.push_back(sync_stat(c,path));}
+        for(const auto& symlink_path:symlinks){
+            if(symlink_path.size()>1024)continue;
+            try{result.push_back(sync_stat(c,symlink_path));}
             catch(const DeviceFailure& e){if(e.code()!=DeviceError::permission&&e.code()!=DeviceError::missing&&e.code()!=DeviceError::unsupported)throw;}
         }
         return result;
