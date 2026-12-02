@@ -3,6 +3,9 @@ param([Parameter(Mandatory=$true)][string]$Setup)
 
 $ErrorActionPreference='Stop'
 $Setup=(Resolve-Path $Setup).Path
+$props=[xml](Get-Content (Join-Path (Split-Path -Parent $PSScriptRoot) 'Directory.Build.props') -Raw)
+$currentVersion=[version]$props.Project.PropertyGroup.Version
+if($currentVersion -le [version]'0.2.2'){throw 'Current product version must be newer than v0.2.2 for this upgrade test'}
 $root=Join-Path $env:TEMP ('ArchiveFSCurrentUpgrade-'+[guid]::NewGuid().ToString('N'))
 $previous=Join-Path $root 'WinArchiveFSPro-Setup-v0.2.2-x64.exe'
 $settings=Join-Path $env:LOCALAPPDATA 'WinArchiveFSPro'
@@ -78,6 +81,8 @@ try {
     }
 
     $newInstall=(Get-ItemProperty 'HKLM:\Software\WinArchiveFSPro').InstallDir
+    $registered=Get-ItemProperty 'HKLM:\Software\Microsoft\Windows\CurrentVersion\Uninstall\WinArchiveFSPro'
+    if([version]$registered.DisplayVersion -ne $currentVersion){throw "Installed version $($registered.DisplayVersion) does not match $currentVersion"}
     $newApp=Join-Path $newInstall 'app'
     $newCli=Join-Path $newApp 'archivefs.exe'
     if(!(Test-Path $newCli)){throw 'Upgraded application is missing'}
