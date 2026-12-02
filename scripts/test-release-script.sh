@@ -86,6 +86,9 @@ for name in names:
 if os.environ.get("MOCK_CACHE_ASSET")=="1":
     assets.append({"name":"archivefs-dependency-archivefs-erofs-"+"a"*64+".zip",
                    "state":"uploaded","size":1,"digest":"sha256:"+"0"*64})
+if os.environ.get("MOCK_INVALID_CACHE_ASSET")=="1":
+    assets.append({"name":"archivefs-dependency-archivefs-unknown-"+"a"*64+".zip",
+                   "state":"uploaded","size":1,"digest":"sha256:"+"0"*64})
 if os.environ.get("MOCK_UNEXPECTED_ASSET")=="1":
     assets.append({"name":"unexpected.bin","state":"uploaded",
                    "size":1,"digest":"sha256:"+"0"*64})
@@ -107,10 +110,11 @@ chmod +x "$root/bin/gh"
 
 run_case(){
   local cache="$1"
-  local unexpected="$2"
-  local published="${3:-0}"
-  local prerelease="${4:-false}"
-  local target="${5:-1111111111111111111111111111111111111111}"
+  local invalid_cache="$2"
+  local unexpected="$3"
+  local published="${4:-0}"
+  local prerelease="${5:-false}"
+  local target="${6:-1111111111111111111111111111111111111111}"
   rm -rf "$root/release"
   : > "$root/gh.log"
   (
@@ -121,6 +125,7 @@ run_case(){
     PUBLISH_FROM_MAIN=true \
     MOCK_GH_LOG="$root/gh.log" \
     MOCK_CACHE_ASSET="$cache" \
+    MOCK_INVALID_CACHE_ASSET="$invalid_cache" \
     MOCK_UNEXPECTED_ASSET="$unexpected" \
     MOCK_PUBLISHED="$published" \
     MOCK_PRERELEASE="$prerelease" \
@@ -129,14 +134,19 @@ run_case(){
   )
 }
 
-run_case 0 0
+run_case 0 0 0
 grep -q 'release upload v0.2.3' "$root/gh.log"
 grep -q 'release edit v0.2.3' "$root/gh.log"
 
-run_case 1 0
+run_case 1 0 0
 grep -q 'release edit v0.2.3' "$root/gh.log"
 
-if run_case 0 1; then
+if run_case 0 1 0; then
+  echo "Product release accepted an unknown dependency cache kind" >&2
+  exit 1
+fi
+
+if run_case 0 0 1; then
   echo "Product release accepted an unrelated asset" >&2
   exit 1
 fi
@@ -145,23 +155,23 @@ if grep -q 'release edit v0.2.3' "$root/gh.log"; then
   exit 1
 fi
 
-run_case 1 0 1 false
+run_case 1 0 0 1 false
 if grep -q 'release upload v0.2.3' "$root/gh.log" || grep -q 'release edit v0.2.3' "$root/gh.log"; then
   echo "Already-published valid release was modified" >&2
   exit 1
 fi
 
-if run_case 0 1 1 false; then
+if run_case 0 0 1 1 false; then
   echo "Already-published release accepted an unrelated asset" >&2
   exit 1
 fi
-if run_case 0 0 1 true; then
+if run_case 0 0 0 1 true; then
   echo "Product release accepted prerelease state" >&2
   exit 1
 fi
-if run_case 0 0 1 false 2222222222222222222222222222222222222222; then
+if run_case 0 0 0 1 false 2222222222222222222222222222222222222222; then
   echo "Product release accepted a different target commit" >&2
   exit 1
 fi
 
-echo "PASS product release requires seven user assets, accepts verified dependency cache assets and rejects unrelated files"
+echo "PASS product release requires seven user assets, accepts only known dependency cache kinds and rejects unrelated files"
