@@ -1,0 +1,54 @@
+name: Remote connection UI validation
+on:
+  push:
+    branches: ['test/remote-ui-62dc57e']
+permissions:
+  contents: read
+  actions: read
+jobs:
+  remote-ui:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: x64
+            runner: windows-2025
+          - arch: x86
+            runner: windows-2025
+          - arch: arm64
+            runner: windows-11-arm
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - uses: actions/download-artifact@v4
+        with:
+          name: WinArchiveFSPro-test-build-${{ matrix.arch }}
+          path: artifacts/dist
+          run-id: 46808241738
+          github-token: ${{ github.token }}
+      - uses: actions/cache@v4
+        with:
+          path: artifacts/winfsp.msi
+          key: archivefs-winfsp-msi-v1-${{ hashFiles('Directory.Build.props') }}
+      - name: Install WinFsp
+        shell: pwsh
+        run: ./scripts/install-winfsp.ps1 -Architecture ${{ matrix.arch }}
+      - name: Install S3 test server
+        run: python -m pip install 'moto[server]' boto3
+      - name: Test English UI
+        shell: powershell
+        run: ./native/cpp/scripts/windows_ui.ps1 -AppDirectory artifacts/dist -Language en-US -Suite Remote
+      - name: Test Chinese UI
+        if: success() || failure()
+        shell: powershell
+        run: ./native/cpp/scripts/windows_ui.ps1 -AppDirectory artifacts/dist -Language zh-CN -Suite Remote
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: remote-ui-${{ matrix.arch }}
+          path: artifacts/screenshots/
+          if-no-files-found: ignore

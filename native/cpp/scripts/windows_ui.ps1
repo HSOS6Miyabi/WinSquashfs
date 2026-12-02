@@ -68,7 +68,7 @@ function Find-ComboOption($w,$combo,[string]$name){
 function Current-ComboSelection($element){
   $pattern=$null
   if($element.TryGetCurrentPattern([System.Windows.Automation.SelectionPattern]::Pattern,[ref]$pattern)){
-    $selection=$pattern.GetCurrentSelection()
+    $selection=$pattern.Current.GetSelection()
     if($selection.Length){return $selection[0].Current.Name}
   }
 }
