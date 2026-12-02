@@ -18,8 +18,8 @@ namespace {
 void check(bool b,const char* message){if(!b)throw std::runtime_error(message);}
 #ifdef ARCHIVEFS_WITH_WINFSP
 void mounted_test(const std::shared_ptr<Projection>& p,const std::shared_ptr<Projection>& n){
-    NativeMount dav(p,u"",u"\\afw$\\dav");
-    NativeMount root(n,u"",u"\\afw$\\root");
+    NativeMount dav(p,u"",u"\\\\afw$\\dav");
+    NativeMount root(n,u"",u"\\\\afw$\\root");
     namespace fs=std::filesystem;
     fs::path dir(L"\\\\afw$\\dav\\test");
     check(fs::is_directory(dir),"mounted connection directory");
@@ -147,7 +147,7 @@ int main(int argc,char** argv){
             auto reopened=view->open(name);
             check(view->read(reopened,0,bytes)==bytes.size()&&bytes==expected,"password aliases share a credential");
 #ifdef ARCHIVEFS_WITH_WINFSP
-            NativeMount mount(view,u"",u"\\afr$\\archives");
+            NativeMount mount(view,u"",u"\\\\afr$\\archives");
             HANDLE handle=CreateFileW(L"\\\\afr$\\archives\\dav\\test\\encrypted.zip\\foo.txt",GENERIC_READ,FILE_SHARE_READ,nullptr,OPEN_EXISTING,FILE_ATTRIBUTE_NORMAL,nullptr);
             check(handle!=INVALID_HANDLE_VALUE,"mounted encrypted archive");
             DWORD got=0;std::array<std::byte,32> actual{};
@@ -171,7 +171,7 @@ int main(int argc,char** argv){
             }
 #ifdef ARCHIVEFS_WITH_WINFSP
             if(mode=="copy-tree-winfsp"){
-                NativeMount mount(p,u"",u"\\afw$\\dav");
+                NativeMount mount(p,u"",u"\\\\afw$\\dav");
                 HANDLE h=CreateFileW(L"\\\\afw$\\dav\\test\\source",GENERIC_READ,FILE_SHARE_READ|FILE_SHARE_WRITE|FILE_SHARE_DELETE,nullptr,OPEN_EXISTING,FILE_FLAG_BACKUP_SEMANTICS,nullptr);
                 check(h!=INVALID_HANDLE_VALUE,"mounted source directory");
                 auto command=encode_remote_control(RemoteCommand::copy,u"\\test\\copy-tree");
@@ -237,7 +237,7 @@ int main(int argc,char** argv){
             check(!std::filesystem::exists(argv[2])||std::filesystem::is_empty(argv[2]),"no remote archive staging files");
 #ifdef ARCHIVEFS_WITH_WINFSP
             if(mode=="archives-winfsp"){
-                NativeMount archive_mount(view,u"",u"\\afr$\\archives");
+                NativeMount archive_mount(view,u"",u"\\\\afr$\\archives");
                 auto path=L"\\\\afr$\\archives\\dav\\test\\outer.zip\\inner.tar.gz\\中文.txt";
                 HANDLE file=CreateFileW(path,GENERIC_READ,FILE_SHARE_READ,nullptr,OPEN_EXISTING,FILE_ATTRIBUTE_NORMAL,nullptr);
                 check(file!=INVALID_HANDLE_VALUE,"mounted remote archive member");
