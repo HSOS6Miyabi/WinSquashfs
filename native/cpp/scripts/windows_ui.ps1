@@ -98,15 +98,16 @@ function Current-ComboSelection($element){
   }
 }
 function Test-ComboSelection($w,[string]$id,[string]$name){
-  $element=Find-Id $w $id
-  if(!$element -or (Current-ComboSelection $element) -ne $name){return $false}
   if($id -eq 'RemoteProtocol' -and $name -eq 'S3'){
+    $fieldsReady=$true
     foreach($field in @('RemoteBucket','RemoteRegion','RemoteSessionToken')){
       $control=Find-Id $w $field
-      if(!$control -or !$control.Current.IsEnabled){return $false}
+      if(!$control -or !$control.Current.IsEnabled){$fieldsReady=$false;break}
     }
+    if($fieldsReady){return $true}
   }
-  return $true
+  $element=Find-Id $w $id
+  return ($element -and (Current-ComboSelection $element) -eq $name)
 }
 function Confirm-ComboSelection($w,[string]$id,[string]$name){
   $script:comboStableSince=$null
@@ -187,6 +188,10 @@ function Choose($w,[string]$id,[string]$name){
       return
     }catch{
       Write-Host "Combo $id selection attempt $($attempt+1): $($_.Exception.Message)"
+      if(Test-ComboSelection $w $id $name){
+        Write-Host "Combo $id committed while the editor refreshed"
+        return
+      }
       try{
         $current=Find-Id $w $id
         if($current){$pattern=$current.GetCurrentPattern([System.Windows.Automation.ExpandCollapsePattern]::Pattern);if($pattern.Current.ExpandCollapseState -eq [System.Windows.Automation.ExpandCollapseState]::Expanded){$pattern.Collapse()}}
