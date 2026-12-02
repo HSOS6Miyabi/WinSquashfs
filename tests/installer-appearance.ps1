@@ -6,7 +6,7 @@ param(
 $ErrorActionPreference = 'Stop'
 
 $assets = Join-Path (Split-Path -Parent $PSScriptRoot) 'installer/assets'
-if (!(Test-Path (Join-Path $assets 'generate.ps1'))) { throw 'Installer artwork source is missing' }
+& (Join-Path $assets 'generate.ps1')
 foreach ($image in @(
     @{Name='wizard.bmp'; Width=492; Height=942},
     @{Name='header.bmp'; Width=450; Height=171}

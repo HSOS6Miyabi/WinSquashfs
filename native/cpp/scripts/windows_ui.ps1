@@ -469,6 +469,7 @@ try{
       (Control $w 'OverridePreset').GetCurrentPattern([System.Windows.Automation.TogglePattern]::Pattern).Toggle()
       Choose $w 'PackCodec' 'xz'
       Choose $w 'PackCodec' 'gzip'
+      $null=Show-Control $w 'AdvancedParameters'
       Save-WindowScreenshot $p 'create-SquashFS-advanced'
       Assert-AdvancedLayout $w
       Save-WindowScreenshot $p 'create-advanced-compact' 820 560
