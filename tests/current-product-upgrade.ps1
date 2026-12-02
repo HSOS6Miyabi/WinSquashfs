@@ -100,6 +100,9 @@ try {
     if([IO.File]::ReadAllText('\\afr$\upgrade-v022\current-upgrade.squashfs\hello.txt') -ne 'upgrade from v0.2.2'){
         throw 'Read-only UNC namespace did not work after upgrade'
     }
+    if([IO.File]::Exists('\\sfs$\upgrade-v022\current-upgrade.squashfs\hello.txt')){
+        throw 'Retired v0.2.2 UNC namespace remained accessible after upgrade'
+    }
     & $newCli unc-stop
     if($LASTEXITCODE){throw 'Upgraded UNC agent did not stop'}
 
@@ -107,7 +110,10 @@ try {
     $p=Start-Process $uninstaller -ArgumentList '/S' -Wait -PassThru
     if($p.ExitCode){throw "Uninstaller exited with $($p.ExitCode)"}
     if(Test-Path 'HKLM:\Software\WinArchiveFSPro'){throw 'Product registration remains after uninstall'}
-    Write-Host 'PASS upgrade from v0.2.2, preserved settings, stopped the previous agent, switched to afr$ and uninstalled'
+    if((Get-ItemProperty $runKey -ErrorAction SilentlyContinue).WinArchiveFSProUNC){
+        throw 'UNC login startup remains after uninstall'
+    }
+    Write-Host 'PASS upgrade from v0.2.2, preserved settings, stopped the previous agent, retired sfs$, switched to afr$ and uninstalled cleanly'
 }
 finally {
     try {Stop-InstalledAgent}catch {}
