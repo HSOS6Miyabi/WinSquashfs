@@ -3,8 +3,44 @@ $ErrorActionPreference = 'Stop'
 Add-Type -AssemblyName System.Drawing
 $root = Split-Path -Parent (Split-Path -Parent $PSScriptRoot)
 $iconPath = Join-Path $root 'src/App/Assets/app-icon.ico'
-$icon = [Drawing.Icon]::new($iconPath, 256, 256)
-$logo = $icon.ToBitmap()
+function Read-IconArtwork([string]$path) {
+    $data = [IO.File]::ReadAllBytes($path)
+    if ($data.Length -lt 6 -or [BitConverter]::ToUInt16($data,0) -ne 0 -or [BitConverter]::ToUInt16($data,2) -ne 1) {
+        throw "Invalid icon file: $path"
+    }
+    $count = [BitConverter]::ToUInt16($data,4)
+    if ($count -eq 0 -or 6+16*$count -gt $data.Length) { throw "Invalid icon directory: $path" }
+    $images = for ($i=0; $i -lt $count; $i++) {
+        $entry = 6+16*$i
+        $width = if ($data[$entry] -eq 0) { 256 } else { [int]$data[$entry] }
+        $height = if ($data[$entry+1] -eq 0) { 256 } else { [int]$data[$entry+1] }
+        $size = [BitConverter]::ToUInt32($data,$entry+8)
+        $offset = [BitConverter]::ToUInt32($data,$entry+12)
+        if ($size -lt 8 -or ([long]$offset+$size) -gt $data.Length) { continue }
+        if ([BitConverter]::ToUInt64($data,[int]$offset) -eq [UInt64]0x0A1A0A0D474E5089) {
+            [pscustomobject]@{Area=$width*$height; Offset=[int]$offset; Length=[int]$size}
+        }
+    }
+    $png = $images | Sort-Object Area -Descending | Select-Object -First 1
+    if ($png) {
+        $stream = [IO.MemoryStream]::new($data,$png.Offset,$png.Length,$false)
+        try {
+            $image = [Drawing.Image]::FromStream($stream,$false,$true)
+            try { return [Drawing.Bitmap]::new($image) } finally { $image.Dispose() }
+        } finally { $stream.Dispose() }
+    }
+    $icon = [Drawing.Icon]::new($path,48,48)
+    try {
+        $bitmap = [Drawing.Bitmap]::new(256,256,[Drawing.Imaging.PixelFormat]::Format32bppArgb)
+        $graphics = [Drawing.Graphics]::FromImage($bitmap)
+        try {
+            $graphics.Clear([Drawing.Color]::Transparent)
+            $graphics.DrawIcon($icon,[Drawing.Rectangle]::new(0,0,256,256))
+        } finally { $graphics.Dispose() }
+        return $bitmap
+    } finally { $icon.Dispose() }
+}
+$logo = Read-IconArtwork $iconPath
 function New-Color([string]$hex) { [Drawing.ColorTranslator]::FromHtml($hex) }
 function Draw-Artwork([string]$name, [int]$width, [int]$height, [scriptblock]$draw) {
     $bitmap = [Drawing.Bitmap]::new($width, $height, [Drawing.Imaging.PixelFormat]::Format24bppRgb)
@@ -52,5 +88,5 @@ try {
             $g.DrawImage($logo,[Drawing.Rectangle]::new(270,16,139,139))
         } finally { $rule.Dispose() }
     }
-} finally { $logo.Dispose();$icon.Dispose() }
+} finally { $logo.Dispose() }
 Write-Host 'Generated WinArchiveFSPro installer artwork'
