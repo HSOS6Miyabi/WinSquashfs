@@ -1,0 +1,75 @@
+name: Windows offload control integration
+on:
+  push:
+    branches: [test/remote-versioned-offload]
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: offload-winfsp-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  windows-core:
+    runs-on: windows-2025
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Restore verified WinFsp installer
+        uses: actions/cache@v4
+        with:
+          path: artifacts/winfsp.msi
+          key: archivefs-winfsp-msi-v1-${{ hashFiles('Directory.Build.props') }}
+      - name: Install WinFsp SDK
+        shell: pwsh
+        run: ./scripts/install-winfsp.ps1
+      - uses: ilammy/msvc-dev-cmd@v1
+      - name: Restore compiler cache
+        id: compiler-cache
+        uses: mozilla-actions/sccache-action@v0.0.11
+        continue-on-error: true
+        with:
+          version: v0.18.0
+      - name: Configure compiler cache
+        if: steps.compiler-cache.outcome == 'success'
+        shell: pwsh
+        run: |
+          if (Get-Command sccache -ErrorAction SilentlyContinue) {
+            'SCCACHE_GHA_ENABLED=true' >> $env:GITHUB_ENV
+            'SCCACHE_IGNORE_SERVER_IO_ERROR=1' >> $env:GITHUB_ENV
+            'CMAKE_C_COMPILER_LAUNCHER=sccache' >> $env:GITHUB_ENV
+            'CMAKE_CXX_COMPILER_LAUNCHER=sccache' >> $env:GITHUB_ENV
+          }
+      - uses: actions/cache/restore@v4
+        id: core-cache
+        with:
+          path: .deps/vcpkg-installed
+          key: archivefs-core-static-md-v2-${{ runner.os }}
+      - name: Install core dependencies
+        if: steps.core-cache.outputs.cache-hit != 'true'
+        shell: pwsh
+        run: |
+          $vcpkg=$env:VCPKG_INSTALLATION_ROOT
+          if(!$vcpkg){$vcpkg=$env:VCPKG_ROOT}
+          $ports=Join-Path $PWD '.deps/vcpkg-installed'
+          & "$vcpkg/vcpkg.exe" install 'libarchive[core,bzip2,lz4,lzma,zstd]' nlohmann-json xxhash 'curl[core,ssl]' 'libxml2[core]' 'libssh2[core,zlib]' --classic --recurse --triplet=x64-windows-static-md "--x-install-root=$ports"
+          if($LASTEXITCODE){exit $LASTEXITCODE}
+      - uses: actions/cache/save@v4
+        if: steps.core-cache.outputs.cache-hit != 'true'
+        with:
+          path: .deps/vcpkg-installed
+          key: ${{ steps.core-cache.outputs.cache-primary-key }}
+      - name: Compile Windows core and run unit tests
+        env:
+          ARCHIVEFS_TRACE: '1'
+        shell: pwsh
+        run: ./native/cpp/scripts/build.ps1 -Stage Tests
+      - name: Test S3 object storage through WinFsp
+        shell: pwsh
+        run: |
+          python -m pip install 'moto[server]' boto3
+          if($LASTEXITCODE){exit $LASTEXITCODE}
+          python -u native/cpp/tests/remote_servers.py .deps/archivefs-test/remote_server_tests.exe --s3-winfsp
+          if($LASTEXITCODE){exit $LASTEXITCODE}
