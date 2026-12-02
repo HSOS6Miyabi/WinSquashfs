@@ -103,7 +103,7 @@ class BundleTests(unittest.TestCase):
         name = "cache.zip"
         repo = "owner/repo"
         asset = {"browser_download_url": "https://github.com/owner/repo/releases/download/" +
-                 "v1.2.3/" + name, "size": len(data),
+                 bundle.CACHE_TAG + "/" + name, "size": len(data),
                  "digest": "sha256:" + hashlib.sha256(data).hexdigest()}
         target = self.root / name
         with patch.object(bundle, "urlopen", return_value=io.BytesIO(data)):
@@ -115,8 +115,8 @@ class BundleTests(unittest.TestCase):
 
     def test_release_metadata(self):
         name = "cache.zip"
-        release = {"tag_name": "v1.2.3", "id": 123,
-                   "draft": False, "prerelease": False}
+        release = {"tag_name": bundle.CACHE_TAG, "id": 123,
+                   "draft": False, "prerelease": True}
         asset = {"name": name, "state": "uploaded", "size": 10,
                  "digest": "sha256:" + "a" * 64}
         with patch.object(bundle, "api_json", side_effect=[release, [asset]]):
@@ -127,34 +127,52 @@ class BundleTests(unittest.TestCase):
         with patch.object(bundle, "api_json", side_effect=[release, [asset]]):
             with self.assertRaises(ValueError):
                 bundle.find_asset("owner/repo", name)
-        prerelease = {"tag_name": "v1.2.4-rc1", "id": 124,
-                      "draft": False, "prerelease": True}
-        with patch.object(bundle, "api_json", return_value=prerelease):
-            with self.assertRaisesRegex(ValueError, "latest published product Release"):
+        product = {"tag_name": "v1.2.3", "id": 124,
+                   "draft": False, "prerelease": False}
+        with patch.object(bundle, "api_json", return_value=product):
+            with self.assertRaisesRegex(ValueError, "dedicated prerelease"):
                 bundle.get_release("owner/repo")
 
-    def test_publish_requires_published_product_release(self):
-        _, _, _, _ = self.make()
-        with patch.dict(os.environ, {"GITHUB_REF": "refs/heads/main"}), \
-                patch.object(bundle, "get_release", return_value=None):
-            with self.assertRaisesRegex(ValueError, "published product Release"):
-                bundle.publish(self.root, "owner/repo")
+    def test_publish_creates_missing_cache_prerelease(self):
+        _, _, _, path = self.make()
+        data = path.read_bytes()
+        repo = "owner/repo"
+        release = {"id": 123, "tag_name": bundle.CACHE_TAG,
+                   "draft": False, "prerelease": True}
+        asset = {"browser_download_url": "https://github.com/" + repo +
+                 "/releases/download/" + bundle.CACHE_TAG + "/" + path.name,
+                 "size": len(data), "digest": "sha256:" + hashlib.sha256(data).hexdigest()}
+        with patch.dict(os.environ, {"GITHUB_REF": "refs/heads/main",
+                                     "GITHUB_SHA": "c" * 40}), \
+                patch.object(bundle, "get_release", side_effect=[None, release]), \
+                patch.object(bundle, "find_asset", side_effect=[None, asset]), \
+                patch.object(bundle.subprocess, "run") as gh, \
+                patch.object(bundle, "urlopen", return_value=io.BytesIO(data)):
+            bundle.publish(self.root, repo)
+            self.assertEqual(
+                ["gh", "release", "create", bundle.CACHE_TAG, "--target", "c" * 40,
+                 "--title", bundle.CACHE_TITLE, "--notes", bundle.CACHE_NOTES,
+                 "--prerelease", "--repo", repo],
+                gh.call_args_list[0].args[0])
+            self.assertEqual(
+                ["gh", "release", "upload", bundle.CACHE_TAG, str(path), "--repo", repo],
+                gh.call_args_list[1].args[0])
 
     def test_publish_downloads_and_restores_asset(self):
         _, _, _, path = self.make()
         data = path.read_bytes()
         repo = "owner/repo"
         asset = {"browser_download_url": "https://github.com/" + repo +
-                 "/releases/download/v1.2.3/" + path.name,
+                 "/releases/download/" + bundle.CACHE_TAG + "/" + path.name,
                  "size": len(data), "digest": "sha256:" + hashlib.sha256(data).hexdigest()}
         with patch.dict(os.environ, {"GITHUB_REF": "refs/heads/main"}), \
-                patch.object(bundle, "get_release", return_value={"id": 123, "tag_name": "v1.2.3",
-                                                                  "draft": False, "prerelease": False}), \
+                patch.object(bundle, "get_release", return_value={"id": 123, "tag_name": bundle.CACHE_TAG,
+                                                                  "draft": False, "prerelease": True}), \
                 patch.object(bundle, "find_asset", side_effect=[None, asset]), \
                 patch.object(bundle.subprocess, "run") as gh, \
                 patch.object(bundle, "urlopen", return_value=io.BytesIO(data)):
             bundle.publish(self.root, repo)
-            gh.assert_called_once_with(["gh", "release", "upload", "v1.2.3",
+            gh.assert_called_once_with(["gh", "release", "upload", bundle.CACHE_TAG,
                                         str(path), "--repo", repo], check=True)
         with patch.dict(os.environ, {"GITHUB_REF": "refs/heads/feature"}):
             with self.assertRaisesRegex(ValueError, "main-branch"):
