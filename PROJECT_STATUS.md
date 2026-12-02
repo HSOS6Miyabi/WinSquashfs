@@ -29,12 +29,13 @@
 
 ## 当前主分支验证
 
+- 当前 v0.2.3 候选代码提交：`63d9908d8a9852fd1f901a8f69ef968ec119b351`。
+- 当前完整验证：GitHub Actions [46936667170](https://github.com/HSOS6Miyabi/WinSquashfs/actions/runs/46936667170)，正在运行。前置缓存与发布策略检查、Windows 核心、WebDAV/S3/FTP/FTPS/SFTP/SCP 协议服务器测试、x86 与 ARM64 架构兼容、托管 ARM64 UNC 内核集成均已通过。
+- 本次运行已生成七类构建缓存产物：x64 原生工具、x64 EROFS、x64/x86/ARM64 DwarFS+vcpkg、x86/ARM64 解码器。完整流程结束前，`CI 最新正式 Release 构建缓存` 继续保持“待测试”。
 - UNC 过滤器专项复测：[46935392351](https://github.com/HSOS6Miyabi/WinSquashfs/actions/runs/46935392351) 已通过，覆盖别名解析以及 x64、x86、ARM64 三架构驱动构建。
 - ARM64 WinFsp ODX 专项复测：[46935392352](https://github.com/HSOS6Miyabi/WinSquashfs/actions/runs/46935392352) 已通过。
-- 完整验证将使用“最新正式 Release”依赖缓存策略重新执行；完整流程通过前，涉及 `afr$` / `afw$`、WinUI、Explorer、NSIS、远程文件系统、UNC 内核组件、三架构发行测试和最新 Release 构建缓存的项目均保持“待测试”。
-- 普通快速验证仅在 `windows-core` 任务内按分支互相替换；完整验证使用按运行编号区分的任务组，不再由后续快速验证取消。
-- 既有拆分命名空间 ODX 完整验证：[46930422549](https://github.com/HSOS6Miyabi/WinSquashfs/actions/runs/46930422549) 已通过。
-- 既有四种原生依赖包的三架构缓存恢复验证：[46926205442](https://github.com/HSOS6Miyabi/WinSquashfs/actions/runs/46926205442) 已通过；新增 DwarFS/vcpkg 与最新正式 Release 恢复流程仍为“待测试”。
+- 普通快速验证只在 `windows-core` 任务内按分支互相替换；完整验证使用按运行编号区分的任务组，不再由后续快速验证取消。
+- 当前完整验证全部通过前，涉及 `afr$` / `afw$`、WinUI、Explorer、NSIS、远程文件系统、三架构发行测试和最新 Release 构建缓存的项目均保持“待测试”。
 - 正式产品 Release 必须包含三架构安装版、三架构便携版和 `SHA256SUMS.txt` 共 7 个用户文件；经校验的 `archivefs-dependency-*.zip` 构建缓存可以附加到同一个最新 Release。
 
 ## 最近一次正式发行验证
