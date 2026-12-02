@@ -8,6 +8,7 @@
 #include <shellapi.h>
 #include <sddl.h>
 #include <strsafe.h>
+#include <propkey.h>
 #include <new>
 #include <cstddef>
 #include <cstring>
@@ -180,6 +181,17 @@ bool PathFromPidl(PCIDLIST_ABSOLUTE pidl,std::wstring& path,bool remoteOnly)
         HRESULT hr=SHGetNameFromIDList(pidl,kind,&value);
         struct Name { PWSTR value; ~Name(){CoTaskMemFree(value);} } name{value};
         if(SUCCEEDED(hr)&&accept(value))return true;
+    }
+    IShellItem2* item=nullptr;
+    if(SUCCEEDED(SHCreateItemFromIDList(pidl,IID_PPV_ARGS(&item)))&&item){
+        struct Item { IShellItem2* value; ~Item(){value->Release();} } holder{item};
+        const PROPERTYKEY keys[]={PKEY_ParsingPath,PKEY_ItemPathDisplay};
+        for(auto const& key:keys){
+            PWSTR value=nullptr;
+            HRESULT hr=item->GetString(key,&value);
+            struct Name { PWSTR value; ~Name(){CoTaskMemFree(value);} } name{value};
+            if(SUCCEEDED(hr)&&accept(value))return true;
+        }
     }
     return false;
 }
