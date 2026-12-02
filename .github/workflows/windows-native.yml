@@ -284,6 +284,7 @@ jobs:
           path: ~/.nuget/packages
           key: archivefs-winui-v1-x64-${{ hashFiles('native/cpp/gui/WinArchiveFSPro.vcxproj') }}
       - name: Compile and package WinUI
+        id: winui-build
         shell: pwsh
         run: ./native/cpp/scripts/build.ps1 -Stage Gui
       - uses: actions/upload-artifact@v4
@@ -305,7 +306,7 @@ jobs:
           ./native/cpp/scripts/windows_ui.ps1 -AppDirectory artifacts/dist -Language en-US -Suite Remote
           ./native/cpp/scripts/windows_ui.ps1 -AppDirectory artifacts/dist -Language zh-CN -Suite Remote
       - name: Archive interaction and localization
-        if: success() || failure()
+        if: (success() || failure()) && steps.winui-build.outcome == 'success'
         shell: powershell
         run: |
           ./native/cpp/scripts/windows_ui.ps1 -AppDirectory artifacts/dist -Language en-US -Suite Archive
