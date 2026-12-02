@@ -22,6 +22,11 @@ if($LASTEXITCODE -or $filters.Contains($altitude)){throw 'The test altitude is a
 $cert=$null
 $registered=$false
 $loaded=$false
+$providerRegistered=$false
+$providerKey='HKLM:\SYSTEM\CurrentControlSet\Services\ArchiveFSNamespaceTest'
+$orderKey='HKLM:\SYSTEM\CurrentControlSet\Control\NetworkProvider\Order'
+$oldOrder=(Get-ItemProperty -LiteralPath $orderKey -Name ProviderOrder).ProviderOrder
+if(Test-Path $providerKey){throw 'The test requires an unused network provider name'}
 try {
     $cert=New-SelfSignedCertificate -Type CodeSigningCert -Subject 'CN=ArchiveFS disposable kernel test' -CertStoreLocation Cert:\LocalMachine\My -KeyAlgorithm RSA -KeyLength 2048 -HashAlgorithm SHA256 -NotAfter (Get-Date).AddDays(1)
     $cer=Join-Path (Split-Path -Parent $Driver) 'ci-test.cer'
@@ -49,10 +54,26 @@ try {
     $loaded=$true
     & fltmc.exe instances -f $service
     if($LASTEXITCODE){throw 'Could not enumerate filter instances'}
-    & python -u (Join-Path $PSScriptRoot 'windows_live.py') --app-directory $AppDirectory --require-unqualified --check-unload
+    $dll=Join-Path (Split-Path -Parent $Driver) 'ArchiveFsNamespaceTest.dll'
+    $source=Join-Path $PSScriptRoot '../../network-provider/provider.cpp'
+    # This private network type is used only on the disposable test VM.
+    & cl.exe /nologo /std:c++20 /EHsc /MT /utf-8 /LD /DARCHIVEFS_NETWORK_TYPE=0xF6A10000 $source "/Fe:$dll" /link
+    if($LASTEXITCODE){throw 'Network provider build failed'}
+    $providerRegistered=$true
+    New-Item "$providerKey\NetworkProvider" -Force|Out-Null
+    New-ItemProperty -LiteralPath $providerKey -Name Group -Value NetworkProvider -PropertyType String|Out-Null
+    New-ItemProperty -LiteralPath "$providerKey\NetworkProvider" -Name Name -Value 'WinArchiveFSPro Namespace' -PropertyType String|Out-Null
+    New-ItemProperty -LiteralPath "$providerKey\NetworkProvider" -Name ProviderPath -Value $dll -PropertyType ExpandString|Out-Null
+    New-ItemProperty -LiteralPath "$providerKey\NetworkProvider" -Name Class -Value 1 -PropertyType DWord|Out-Null
+    Set-ItemProperty -LiteralPath $orderKey -Name ProviderOrder -Value ('ArchiveFSNamespaceTest,'+$oldOrder)
+    & python -u (Join-Path $PSScriptRoot 'windows_live.py') --app-directory $AppDirectory --require-unqualified --check-unload --network-provider
     if($LASTEXITCODE){throw 'Live UNC filter integration failed'}
     Write-Host 'PASS test-signed UNC filter live integration'
 }finally{
+    if($providerRegistered){
+        Set-ItemProperty -LiteralPath $orderKey -Name ProviderOrder -Value $oldOrder
+        Remove-Item -LiteralPath $providerKey -Recurse -Force -ErrorAction SilentlyContinue
+    }
     if($loaded){& fltmc.exe unload $service}
     if($registered){& sc.exe delete $service}
     if($cert){

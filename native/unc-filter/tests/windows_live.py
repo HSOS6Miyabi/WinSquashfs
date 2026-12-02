@@ -69,6 +69,7 @@ def main():
     parser.add_argument("--app-directory", type=Path, required=True)
     parser.add_argument("--require-unqualified", action="store_true")
     parser.add_argument("--check-unload", action="store_true")
+    parser.add_argument("--network-provider", action="store_true")
     args = parser.parse_args()
     cli = args.app_directory.resolve() / "archivefs.exe"
     def invoke(*args):
@@ -151,17 +152,29 @@ def main():
                     execute(["fltmc.exe", "load", "ArchiveFsUncFilter"])
                     loaded = True
             try:
-                # Opening the actual UNC server root must enumerate the same
-                # namespace as the root share, without registering an alias.
-                for server in ("$sfs", "sfs$", "sfs.localhost"):
-                    root_path = "\\\\" + server + "\\"
-                    names = {entry.name.casefold() for entry in os.scandir(root_path)}
-                    expected = {"test", "unc", "dav", "s3", "ftp", "ftps", "sftp", "scp", "archives"}
-                    assert expected.issubset(names), (root_path, names)
-                print("PASS UNC server root enumeration", flush=True)
+                # Server-only UNC names use network resource enumeration.
+                # File APIs continue to enumerate the root share directly.
+                expected = {"test", "unc", "dav", "s3", "ftp", "ftps", "sftp", "scp", "archives"}
+                for host in ("$sfs", "sfs$", "sfs.localhost"):
+                    share_path = "\\\\" + host + "\\root"
+                    names = {entry.name.casefold() for entry in os.scandir(share_path)}
+                    assert expected.issubset(names), (share_path, names)
+                if args.network_provider:
+                    from network_provider_live import check_namespace
+                    check_namespace()
+                print("PASS UNC root share enumeration", flush=True)
+                if args.network_provider:
+                    # Native file API behavior is reported independently of MPR.
+                    for host in ("$sfs", "sfs$", "sfs.localhost"):
+                        server_path = "\\\\" + host + "\\"
+                        try:
+                            entries = list(os.scandir(server_path))
+                            print("File API server-root entries:", host, len(entries), flush=True)
+                        except OSError as exc:
+                            print("File API server-root result:", host, exc.winerror, flush=True)
             except Exception as exc:
-                failures.append(("UNC server root enumeration", repr(exc)))
-                print("FAIL UNC server root enumeration:", repr(exc), flush=True)
+                failures.append(("UNC namespace enumeration", repr(exc)))
+                print("FAIL UNC namespace enumeration:", repr(exc), flush=True)
             if failures:
                 raise AssertionError(f"UNC live integration failures: {failures}")
         finally:

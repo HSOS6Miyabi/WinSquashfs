@@ -2,7 +2,7 @@ name: Hosted Windows UNC filter live integration
 on:
   push:
     branches: ['test/unc-filter-kernel-live']
-    paths: ['native/unc-filter/**', 'native/cpp/**', '.github/workflows/unc-filter-hosted.yml']
+    paths: ['native/unc-filter/**', 'native/network-provider/**', 'native/cpp/**', '.github/workflows/unc-filter-hosted.yml']
   workflow_dispatch:
 permissions:
   contents: read
