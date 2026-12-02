@@ -26,7 +26,7 @@ $objects=@()
 foreach($file in $files){
     if(!(Test-Path -LiteralPath $file)){throw "Missing WinFsp source $file"}
     $obj=Join-Path $OutputDirectory ((Split-Path $file -Leaf)+'.obj')
-    $arguments=@('/nologo','/c','/TC','/std:c17','/kernel','/GS','/Zl','/O2','/Oi','/W3',
+    $arguments=@('/nologo','/c','/TC','/kernel','/GS','/Zl','/O2','/Oi','/W3',
         '/D_ARM64_','/DARM64','/D_WIN64','/D_KERNEL_MODE','/DNTDDI_VERSION=0x0A000006',
         '/D_WIN32_WINNT=0x0A00','/DWINVER=0x0A00','/DPOOL_NX_OPTIN=1','/Gz',
         "/I$km","/I$shared","/I$km/crt","/I$Source/src","/I$Source/inc","/I$Source/opt/fsext/inc","/Fo$obj",$file)
