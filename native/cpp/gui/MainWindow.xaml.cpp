@@ -908,15 +908,16 @@ void MainWindow::remote_editor(std::vector<RemoteConnection> profiles,int index)
     Expander advanced;identify(advanced,L"RemoteAdvanced");advanced.Header(box_value(tr(L"Advanced connection options",L"高级连接选项")));
     advanced.HorizontalAlignment(HorizontalAlignment::Stretch);advanced.HorizontalContentAlignment(HorizontalAlignment::Stretch);advanced.Content(options);children.Append(advanced);
     children.Append(label(tr(L"Saving applies the settings to the UNC namespace. A running UNC service will briefly restart; pending write data is retained.",L"保存后将应用到 UNC 文件系统。正在运行的 UNC 服务会短暂重启，待上传的写入数据将保留。")));
-    auto test_status=identify(label(L""),L"RemoteTestStatus");test_status.Visibility(Visibility::Collapsed);
+    auto test_status=identify(label(tr(L"Connection not tested",L"尚未测试连接")),L"RemoteTestStatus");
+    auto tested_profile=std::make_shared<std::optional<RemoteConnection>>();
     auto save=button(tr(L"Save and apply",L"保存并应用"),[this,read,saved,index,validate]{
         try{auto error=validate();if(!error.empty()){status_.Text(error);return;}auto p=read();auto replacement=*saved;
             int selection=index;if(index<0){selection=static_cast<int>(replacement.size());replacement.push_back(std::move(p));}else replacement.at(index)=std::move(p);
             apply_remote_profiles(*saved,std::move(replacement),selection);
         }catch(...){report(std::current_exception());}
     },L"RemoteSave");accent(save);
-    auto test=button(tr(L"Test connection",L"测试连接"),[this,read,validate,test_status]{
-        try{auto error=validate();if(!error.empty()){status_.Text(error);return;}auto p=read();test_status.Text(tr(L"Testing directory access…",L"正在测试目录访问…"));test_status.Visibility(Visibility::Visible);
+    auto test=button(tr(L"Test connection",L"测试连接"),[this,read,validate,test_status,tested_profile]{
+        try{auto error=validate();if(!error.empty()){status_.Text(error);test_status.Text(error);return;}auto p=read();*tested_profile=p;test_status.Text(tr(L"Testing directory access…",L"正在测试目录访问…"));
             run([this,p,test_status](std::stop_token stop){
                 auto cancelled=[this,test_status]{
                     status_.Text(tr(L"Connection test cancelled",L"已取消连接测试"));
@@ -948,7 +949,7 @@ void MainWindow::remote_editor(std::vector<RemoteConnection> profiles,int index)
                 }catch(...){message=tr(L"Connection test failed.",L"连接测试失败。");}
                 test_status.Text(message+L" "+detail);
             });
-        }catch(...){report(std::current_exception());}
+        }catch(...){report(std::current_exception());test_status.Text(status_.Text());}
     },L"RemoteTest");
     auto cancel=button(tr(L"Cancel edit",L"取消编辑"),[this]{navigate(6);},L"RemoteCancel");
     auto validation=identify(label(L""),L"RemoteValidation");
@@ -979,7 +980,13 @@ void MainWindow::remote_editor(std::vector<RemoteConnection> profiles,int index)
         probe.IsEnabled(ssh_protocol&&!endpoint.Text().empty()&&!user.Text().empty());
         if(name.Text().empty())unc.Text(tr(L"The UNC path will appear here.",L"将在此处显示 UNC 路径。"));
         else unc.Text(tr(L"UNC path: ",L"UNC 路径：")+text(u"\\\\$sfs\\"+to_utf16(remote_protocol_name(p))+u"\\"+u16(name.Text())));
-        test_status.Text(L"");test_status.Visibility(Visibility::Collapsed);
+        // ValueChanged can be raised while a number editor commits its text.
+        // Retain the result for an unchanged profile and identify stale results.
+        if(*tested_profile){
+            bool changed=true;
+            try{changed=read()!=**tested_profile;}catch(...){}
+            if(changed&&!busy_){tested_profile->reset();test_status.Text(tr(L"Settings changed. Test the connection again.",L"连接设置已修改，请重新测试连接。"));}
+        }
     };
     std::weak_ptr<std::function<void()>> weak_update=update;
     auto changed=[weak_update](auto const&,auto const&){if(auto f=weak_update.lock())(*f)();};
