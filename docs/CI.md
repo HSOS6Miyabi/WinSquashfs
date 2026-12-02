@@ -26,3 +26,17 @@ A successful complete validation on `main` verifies and publishes missing bundle
 
 
 The **Seed latest product Release native dependency cache** workflow can initialize the latest published product Release from a previously validated native build. It accepts only a source commit already included in `main`, verifies the producer test results and dependency build inputs against the current Git tree, publishes the verified bundles, restores them on x64, x86 and ARM64 Windows runners, and exercises real archive creation, reading, extraction and mounted filesystems with the validated application artifacts.
+
+
+## Dedicated physical and signing validation
+
+The following manually dispatched workflows complement hosted CI. Their self-hosted runner labels identify isolated test environments. Use a successful native integration run containing the appropriate distribution artifacts for the exact checked-out source commit when a workflow requests a run ID. A quick development run is not sufficient.
+
+| Workflow | Runner and prerequisites | Required inputs |
+| --- | --- | --- |
+| Physical Windows device and desktop integration | `archivefs-hardware`, interactive x64 Windows account, WinFsp, Windows SDK and vcpkg; Windows 10 build 17763 or later for desktop notification and mixed-DPI testing; connected MTP/PTP device for device testing | `run_id`, `mode`; for MTP/PTP, `shell_path`, `projected_path`, `size`, `sha256` describing the same preloaded test file |
+| Physical Android device integration | `archivefs-android`, Linux runner, authorized dedicated Android device with Magisk or KernelSU and an existing local ADB server | `serial`, `manager`, `port` |
+| Signed UNC filter live integration | `archivefs-kernel`, interactive x64 Windows test computer with the Microsoft-signed UNC filter installed and loaded | `run_id`, `require_unqualified` |
+| Authenticode signing of tested distributions | `archivefs-signing`, Windows x64 runner, NSIS toolchain, approved `code-signing` environment, and an accessible signing certificate identified by the `ARCHIVEFS_SIGNING_CERT_SHA1` environment variable configured for the workflow | `run_id`; optional `alternate_run_id` for the tested x86 and ARM64 packages |
+
+Use the repository's Actions interface to select the workflow and its source ref. Keep physical-device and production-signing items pending in `PROJECT_STATUS.md` until the corresponding workflow has actually succeeded.

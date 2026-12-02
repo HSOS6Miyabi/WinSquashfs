@@ -35,9 +35,11 @@
 - 快速开发验证：独立分支的 GitHub Actions [46921682459](https://github.com/HSOS6Miyabi/WinSquashfs/actions/runs/46921682459) 已通过；正式发行所需任务按预期跳过。
 - WinFsp 依赖缓存按运行时版本及 SHA-256 区分；独立 ODX 工作流 [46921682619](https://github.com/HSOS6Miyabi/WinSquashfs/actions/runs/46921682619) 已通过。
 - 主分支快速验证：[46924104001](https://github.com/HSOS6Miyabi/WinSquashfs/actions/runs/46924104001) 已通过。
-- 并行发行测试及长期依赖缓存的 Windows 运行验证保持“待测试”。
+- 既有四种原生依赖包的三架构 Release 恢复验证：[46926205442](https://github.com/HSOS6Miyabi/WinSquashfs/actions/runs/46926205442)，x64、x86、ARM64 的实际存档及文件系统集成测试通过。
+- 当前“最新正式 Release + DwarFS/vcpkg”缓存流程仍保持“待测试”，以本次修改后的完整流程结果更新状态。
+- 并行发行测试保持“待测试”，需完成资源管理器交互及合并后的完整发行验证。
 - 依赖包打包、SHA-256 校验和安全解压机制已在 [46925765262](https://github.com/HSOS6Miyabi/WinSquashfs/actions/runs/46925765262) 中实际验证；当前最新正式 Release 恢复流程保持“待测试”。
-- 依赖包生成及完整验证：[46923893343](https://github.com/HSOS6Miyabi/WinSquashfs/actions/runs/46923893343)。ARM64 安装和资源管理器独立复测：[46924684270](https://github.com/HSOS6Miyabi/WinSquashfs/actions/runs/46924684270)。
+- ARM64 安装与 Shell 集成验证：[46925248881](https://github.com/HSOS6Miyabi/WinSquashfs/actions/runs/46925248881)，安装、COM 多选、WebDAV 服务端复制和卸载测试通过。
 
 ## 最近一次正式发行验证
 
