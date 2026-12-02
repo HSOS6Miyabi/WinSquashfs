@@ -29,9 +29,8 @@
 
 ## 当前主分支验证
 
-- 当前功能代码候选提交：`60f8f2b5170038ab8509b8bb333da9011464dbe4`
-- 当前候选提交的快速验证：GitHub Actions [46934550311](https://github.com/HSOS6Miyabi/WinSquashfs/actions/runs/46934550311)，正在运行。
-- 最近启动的完整验证 [46934473699](https://github.com/HSOS6Miyabi/WinSquashfs/actions/runs/46934473699) 对应较早提交 `0a8215766d9d26d40daa19ee73a736365f56aa5e`，不能作为当前功能代码的最终验证结果。
+- 当前功能代码候选提交：`bc35b317f6ac7c08f9e1cbc2dbf23e95ab0d0ceb`
+- 当前完整验证：GitHub Actions [46934738110](https://github.com/HSOS6Miyabi/WinSquashfs/actions/runs/46934738110)，前置发布策略与脚本检查已通过，后续构建和集成任务正在运行。
 - 当前完整验证通过前，涉及 `afr$` / `afw$`、WinUI、Explorer、NSIS、远程文件系统、UNC 内核组件、三架构发行测试和长期依赖缓存的项目均保持“待测试”。
 - WinFsp 拆分命名空间 ODX 独立验证：[46930422549](https://github.com/HSOS6Miyabi/WinSquashfs/actions/runs/46930422549) 已通过。
 - 既有四种原生依赖包的三架构长期缓存恢复验证：[46926205442](https://github.com/HSOS6Miyabi/WinSquashfs/actions/runs/46926205442) 已通过。
