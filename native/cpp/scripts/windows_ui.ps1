@@ -113,14 +113,19 @@ function Confirm-ComboSelection($w,[string]$id,[string]$name){
   $script:comboStableSince=$null
   $null=Wait-Until {
     $combo=Find-Id $w $id
-    if(!$combo){$script:comboStableSince=$null;return $false}
-    $state=$combo.GetCurrentPattern([System.Windows.Automation.ExpandCollapsePattern]::Pattern).Current.ExpandCollapseState
-    if($state -ne [System.Windows.Automation.ExpandCollapseState]::Collapsed -or !(Test-ComboSelection $w $id $name)){
+    if($combo){
+      $state=$combo.GetCurrentPattern([System.Windows.Automation.ExpandCollapsePattern]::Pattern).Current.ExpandCollapseState
+      if($state -ne [System.Windows.Automation.ExpandCollapseState]::Collapsed){
+        $script:comboStableSince=$null
+        return $false
+      }
+    }
+    if(!(Test-ComboSelection $w $id $name)){
       $script:comboStableSince=$null
       return $false
     }
     if($null -eq $script:comboStableSince){$script:comboStableSince=[DateTime]::UtcNow}
-    return ([DateTime]::UtcNow-$script:comboStableSince).TotalMilliseconds -ge 1000
+    return ([DateTime]::UtcNow-$script:comboStableSince).TotalMilliseconds -ge 750
   } "committed combo selection $id=$name" 8
 }
 function Selected-ComboName($w,[string]$id){
