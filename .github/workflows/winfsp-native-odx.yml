@@ -1,0 +1,44 @@
+name: WinFsp native ODX integration
+on:
+  push:
+    branches: ['test/winfsp-native-odx']
+    paths: ['native/winfsp-odx/**', 'native/cpp/**', '.github/workflows/winfsp-native-odx.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  kernel:
+    runs-on: windows-11-arm
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/checkout@v4
+        with:
+          repository: winfsp/winfsp
+          ref: ada6de157df4fa99f5a866b6ac7af66918d6d838
+          path: .deps/winfsp-odx
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - uses: ilammy/msvc-dev-cmd@v1
+        with:
+          arch: arm64
+      - uses: actions/cache@v4
+        with:
+          path: .deps/unc-wdk
+          key: unc-wdk-arm64-26100.6584
+      - name: Restore official WDK
+        shell: pwsh
+        run: |
+          nuget install Microsoft.Windows.WDK.ARM64 -Version 10.0.26100.6584 -ExcludeVersion -NonInteractive -OutputDirectory .deps/unc-wdk -Source https://api.nuget.org/v3/index.json
+          if($LASTEXITCODE){exit $LASTEXITCODE}
+      - name: Compile patched WinFsp kernel
+        shell: pwsh
+        run: |
+          python native/winfsp-odx/apply.py .deps/winfsp-odx
+          if($LASTEXITCODE){exit $LASTEXITCODE}
+          ./native/winfsp-odx/build.ps1 -Source .deps/winfsp-odx -KitRoot .deps/unc-wdk -OutputDirectory artifacts/odx
+      - uses: actions/upload-artifact@v4
+        with:
+          name: winfsp-odx-arm64-test
+          path: artifacts/odx/winfsp-a64.sys

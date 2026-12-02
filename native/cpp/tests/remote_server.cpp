@@ -6,6 +6,7 @@
 #include "winfsp_native.hpp"
 #include "remote_control.hpp"
 #include <windows.h>
+#include <winioctl.h>
 #endif
 #include <archive.h>
 #include <archive_entry.h>
@@ -193,7 +194,10 @@ void test_s3_mount(RemoteConnection c){
     check(remote->list("/").empty(),"S3 mounted directory cleanup");
     // Test token transfer between two independently opened WinFsp handles.
     // Preallocation keeps the filesystem's cached destination size unchanged.
-    std::string source_data(4096,'A');
+    const bool native_odx=env("ARCHIVEFS_TEST_NATIVE_ODX")=="1";
+    const DWORD read_control=native_odx?FSCTL_OFFLOAD_READ:remote_offload_read_control;
+    const DWORD write_control=native_odx?FSCTL_OFFLOAD_WRITE:remote_offload_write_control;
+    std::string source_data(native_odx?1024*1024:4096,'A');
     remote->replace("/offload-source",source_data.size(),bytes(source_data),{},true);
     remote->replace("/offload-target",source_data.size(),bytes(std::string(source_data.size(),'Z')),{},true);
     {
@@ -203,19 +207,19 @@ void test_s3_mount(RemoteConnection c){
         check(src.value!=INVALID_HANDLE_VALUE&&dst.value!=INVALID_HANDLE_VALUE,"offload handles");
         RemoteOffloadReadInput request;request.length=source_data.size();
         RemoteOffloadReadOutput ticket;
-        check(DeviceIoControl(src.value,remote_offload_read_control,&request,sizeof(request),&ticket,sizeof(ticket),&done,nullptr)!=0&&
+        check(DeviceIoControl(src.value,read_control,&request,sizeof(request),&ticket,sizeof(ticket),&done,nullptr)!=0&&
               done==sizeof(ticket)&&ticket.length==source_data.size(),"issue offload token");
         RemoteOffloadWriteInput write;write.length=ticket.length;write.token=ticket.token;
         RemoteOffloadWriteOutput result;
         auto bad=write;bad.token[0]^=1;
-        check(!DeviceIoControl(dst.value,remote_offload_write_control,&bad,sizeof(bad),&result,sizeof(result),&done,nullptr),"reject unknown token");
-        check(!DeviceIoControl(src.value,remote_offload_write_control,&write,sizeof(write),&result,sizeof(result),&done,nullptr),"reject write on read-only handle");
-        check(DeviceIoControl(dst.value,remote_offload_write_control,&write,sizeof(write),&result,sizeof(result),&done,nullptr)!=0&&
+        check(!DeviceIoControl(dst.value,write_control,&bad,sizeof(bad),&result,sizeof(result),&done,nullptr),"reject unknown token");
+        check(!DeviceIoControl(src.value,write_control,&write,sizeof(write),&result,sizeof(result),&done,nullptr),"reject write on read-only handle");
+        check(DeviceIoControl(dst.value,write_control,&write,sizeof(write),&result,sizeof(result),&done,nullptr)!=0&&
               done==sizeof(result)&&result.length==source_data.size(),"transfer offload token");
         check(read(*remote,"/offload-target")==source_data,"offload bytes committed");
     }
     remote->remove("/offload-source",false);remote->remove("/offload-target",false);
-    std::cout<<"PASS WinFsp private offload controls, token validation and access checks\n";
+    std::cout<<"PASS WinFsp "<<(native_odx?"native ODX FSCTLs":"private offload controls")<<", token validation and access checks\n";
     std::cout<<"PASS actual WinFsp S3 UNC create/read/random-write/resize/flush/rename/delete and aliases\n";
 }
 #endif
