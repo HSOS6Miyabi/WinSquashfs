@@ -39,6 +39,7 @@ cat > "$root/bin/git" <<'EOF'
 set -euo pipefail
 case "$1 $2" in
   "rev-parse HEAD") printf '%s\n' '1111111111111111111111111111111111111111' ;;
+  "ls-remote origin") printf '%s\trefs/heads/main\n' "${MOCK_MAIN_TARGET:-1111111111111111111111111111111111111111}" ;;
   "ls-remote --tags") exit 0 ;;
   *) echo "Unexpected git invocation: $*" >&2; exit 2 ;;
 esac
@@ -125,6 +126,7 @@ run_case(){
   local published="${4:-0}"
   local prerelease="${5:-false}"
   local target="${6:-1111111111111111111111111111111111111111}"
+  local main_target="${7:-1111111111111111111111111111111111111111}"
   rm -rf "$root/release"
   : > "$root/gh.log"
   (
@@ -140,6 +142,7 @@ run_case(){
     MOCK_PUBLISHED="$published" \
     MOCK_PRERELEASE="$prerelease" \
     MOCK_TARGET="$target" \
+    MOCK_MAIN_TARGET="$main_target" \
     bash scripts/release.sh
   )
 }
@@ -183,5 +186,13 @@ if run_case 0 0 0 1 false 2222222222222222222222222222222222222222; then
   echo "Product release accepted a different target commit" >&2
   exit 1
 fi
+if run_case 0 0 0 0 false 1111111111111111111111111111111111111111 2222222222222222222222222222222222222222; then
+  echo "Product release accepted a stale main-branch run" >&2
+  exit 1
+fi
+if grep -Eq 'release (create|upload|edit) v0.2.3' "$root/gh.log"; then
+  echo "Stale main-branch run modified the Release" >&2
+  exit 1
+fi
 
-echo "PASS product release requires seven user assets, accepts all seven known dependency cache kinds and rejects unknown or unrelated files"
+echo "PASS product release requires the current main commit, seven user assets, accepts all seven known dependency cache kinds and rejects unknown or unrelated files"
