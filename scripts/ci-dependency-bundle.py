@@ -19,6 +19,7 @@ import zipfile
 MANIFEST = "bundle-info/manifest.json"
 META = ("bundle-info/LICENSE", "bundle-info/THIRD-PARTY.md")
 LIMIT = 2 * 1024 ** 3
+MANIFEST_LIMIT = 64 * 1024 ** 2
 MAX_FILES = 100000
 SPECS = {
     "erofs-x64": ("archivefs-erofs-", {
@@ -109,12 +110,15 @@ def pack(root, kind, key, output, source, commit):
         raise ValueError("Dependency bundle exceeds its size limit")
     manifest = {"format": 1, "kind": kind, "key": key,
                 "source_commit": commit, "files": files}
+    manifest_data = json.dumps(manifest, sort_keys=True).encode("utf-8")
+    if len(manifest_data) > MANIFEST_LIMIT:
+        raise ValueError("Dependency manifest exceeds its size limit")
     output.parent.mkdir(parents=True, exist_ok=True)
     with zipfile.ZipFile(output, "w", compression=zipfile.ZIP_DEFLATED,
                          compresslevel=6) as archive:
         for name, file in sorted(entries.items()):
             archive.write(file, name)
-        archive.writestr(MANIFEST, json.dumps(manifest, sort_keys=True))
+        archive.writestr(MANIFEST, manifest_data)
     print("Packed", output.name, output.stat().st_size, "bytes")
 
 def unpack(bundle, root, kind, key):
@@ -136,7 +140,7 @@ def unpack(bundle, root, kind, key):
                         name.casefold() in seen):
                     raise ValueError("Invalid or duplicate archive entry")
                 seen.add(name.casefold())
-            if archive.getinfo(MANIFEST).file_size > 1024 ** 2:
+            if archive.getinfo(MANIFEST).file_size > MANIFEST_LIMIT:
                 raise ValueError("Invalid dependency manifest")
             manifest = json.loads(archive.read(MANIFEST))
             if (manifest["format"], manifest["kind"], manifest["key"]) != (1, kind, key):
@@ -242,7 +246,7 @@ def output(name, value):
 
 def verify(path):
     with zipfile.ZipFile(path) as archive:
-        if archive.getinfo(MANIFEST).file_size > 1024 ** 2:
+        if archive.getinfo(MANIFEST).file_size > MANIFEST_LIMIT:
             raise ValueError("Invalid dependency manifest")
         manifest = json.loads(archive.read(MANIFEST))
     kind, key = manifest["kind"], manifest["key"]
