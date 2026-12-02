@@ -37,7 +37,7 @@ inline std::optional<RemoteUncPath> parse_remote_unc(std::wstring_view path){
         path.remove_prefix(slash+1);
         if(path.empty())return {};
     }
-    if(parts.size()<3||(!unc_equal(parts[0],L"$sfs")&&!unc_equal(parts[0],L"sfs$")&&!unc_equal(parts[0],L"sfs.localhost")))return {};
+    if(parts.size()<3||!unc_equal(parts[0],L"afw$"))return {};
     std::size_t index=unc_equal(parts[1],L"root")?2:1;
     if(parts.size()<index+2)return {};
     RemoteUncPath result;

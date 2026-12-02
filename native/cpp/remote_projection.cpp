@@ -367,7 +367,7 @@ public:
             mounts_.emplace(std::move(name),std::move(mount));
         }
     }
-    bool writable_volume()const noexcept override{return true;}
+    bool writable_volume()const noexcept override{return std::any_of(mounts_.begin(),mounts_.end(),[](auto const& item){return !item.second->config.read_only;});}
     bool writable(const ProjectedNodePtr& node)const noexcept override{
         if(!node||!node->remote)return false;
         auto m=node->remote->owner.lock();return m&&!m->config.read_only;
@@ -799,7 +799,7 @@ std::optional<std::u16string> remote_archive_unc_path(std::u16string_view source
     auto end=source.find(u'\\');
     if(end==source.npos)return {};
     auto host=source.substr(0,end);
-    if(!equal(host,u"$sfs")&&!equal(host,u"sfs$")&&!equal(host,u"sfs.localhost"))return {};
+    if(!equal(host,u"afr$")&&!equal(host,u"afw$"))return {};
     auto components=parts(source.substr(end+1));
     auto i=std::size_t{0};
     if(!components.empty()&&equal(components[0],u"root"))++i;
@@ -807,7 +807,7 @@ std::optional<std::u16string> remote_archive_unc_path(std::u16string_view source
     std::u16string protocol;
     for(auto name:{u"dav",u"s3",u"ftp",u"ftps",u"sftp",u"scp"})if(equal(components[i],name)){protocol=name;break;}
     if(protocol.empty())return {};
-    auto result=u"\\\\$sfs\\archives\\"+protocol;
+    auto result=u"\\\\afr$\\archives\\"+protocol;
     for(++i;i<components.size();++i)result=append(result,components[i]);
     return result;
 }

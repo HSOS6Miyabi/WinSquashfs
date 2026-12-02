@@ -108,7 +108,7 @@ public:
 };
 std::shared_ptr<NamespaceProjection> namespace_projection();
 std::shared_ptr<Projection> mount_projection(std::shared_ptr<ArchiveTree> tree);
-struct Share {std::u16string name;std::filesystem::path root;bool network=false;std::u16string server=u"sfs$";};
+struct Share {std::u16string name;std::filesystem::path root;bool network=false;std::u16string server=u"afr$";};
 std::shared_ptr<Projection> unc_projection(Share share,std::shared_ptr<ImagePool> pool);
 // Resolve nested archive paths directly through parent readers, without reentering WinFsp.
 ProjectedNodePtr project_archive(const std::shared_ptr<ImagePool>& pool,std::shared_ptr<ImagePool::Lease> lease,
