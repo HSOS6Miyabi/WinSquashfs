@@ -18,13 +18,29 @@ release = read("scripts/release.sh")
 
 require(
     native,
+    "group: native-build-${{ github.ref }}-${{",
+    "native workflow must separate quick, full and release validation lanes",
+)
+require(
+    native,
+    "&& 'release' || (((github.event_name == 'push' && contains(github.event.head_commit.message, '[full-ci]')) || (github.event_name == 'workflow_dispatch' && inputs.full_validation)) && 'full' || 'quick')",
+    "native workflow must distinguish formal publication, development full validation and quick validation",
+)
+require(
+    native,
+    "cancel-in-progress: ${{ !(startsWith(github.ref, 'refs/tags/v')",
+    "development lanes must be replaceable while formal publication remains non-cancelling",
+)
+
+require(
+    native,
     "native-windows-core-${{ github.ref }}-${{ needs.mode.outputs.full == 'true' && format('full-{0}', github.run_id) || 'quick' }}",
     "windows-core must isolate full validation from quick validation",
 )
 require(
     native,
     "cancel-in-progress: ${{ needs.mode.outputs.full != 'true' }}",
-    "only quick windows-core validation may cancel an older run",
+    "windows-core must keep quick validation replaceable inside the workflow",
 )
 require(
     native,
