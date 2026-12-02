@@ -320,13 +320,13 @@ def main():
                 hit = True
             output("hit", str(hit).lower())
         except (OSError, ValueError, KeyError, TypeError, RuntimeError, zipfile.BadZipFile) as exc:
-            print("Dependency release cache unavailable:", exc)
+            print("Dependency prerelease cache unavailable:", exc)
             output("hit", "false")
     else:
         try:
             asset = find_asset(repo, name)
         except (OSError, ValueError, KeyError, TypeError) as exc:
-            print("Dependency release lookup unavailable:", exc)
+            print("Dependency prerelease lookup unavailable:", exc)
             asset = None
         force = os.environ.get("ARCHIVEFS_FORCE_DEPENDENCY_BUNDLE", "").lower() == "true"
         if asset and not force:
