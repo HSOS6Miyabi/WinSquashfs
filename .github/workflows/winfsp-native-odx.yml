@@ -23,15 +23,22 @@ jobs:
       - uses: ilammy/msvc-dev-cmd@v1
         with:
           arch: arm64
-      - uses: actions/cache@v4
+      - uses: actions/cache/restore@v4
+        id: wdk-cache
         with:
           path: .deps/unc-wdk
           key: unc-wdk-arm64-26100.6584
       - name: Restore official WDK
+        if: steps.wdk-cache.outputs.cache-hit != 'true'
         shell: pwsh
         run: |
           nuget install Microsoft.Windows.WDK.ARM64 -Version 10.0.26100.6584 -ExcludeVersion -NonInteractive -OutputDirectory .deps/unc-wdk -Source https://api.nuget.org/v3/index.json
           if($LASTEXITCODE){exit $LASTEXITCODE}
+      - uses: actions/cache/save@v4
+        if: steps.wdk-cache.outputs.cache-hit != 'true'
+        with:
+          path: .deps/unc-wdk
+          key: ${{ steps.wdk-cache.outputs.cache-primary-key }}
       - name: Compile patched WinFsp kernel
         shell: pwsh
         run: |

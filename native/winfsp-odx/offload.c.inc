@@ -1,5 +1,9 @@
 /* SPDX-License-Identifier: GPL-3.0-only */
 /* Whole-file ODX for uncached ArchiveFS network volumes. */
+C_ASSERT(sizeof(FSCTL_OFFLOAD_READ_INPUT) == 32);
+C_ASSERT(sizeof(FSCTL_OFFLOAD_READ_OUTPUT) == 528);
+C_ASSERT(sizeof(FSCTL_OFFLOAD_WRITE_INPUT) == 544);
+C_ASSERT(sizeof(FSCTL_OFFLOAD_WRITE_OUTPUT) == 16);
 static NTSTATUS ArchiveFsOffloadControl(
     PDEVICE_OBJECT FsvolDeviceObject, PIRP Irp, PIO_STACK_LOCATION IrpSp)
 {
@@ -20,8 +24,8 @@ static NTSTATUS ArchiveFsOffloadControl(
     ULONG InSize = IrpSp->Parameters.FileSystemControl.InputBufferLength;
     ULONG OutSize = IrpSp->Parameters.FileSystemControl.OutputBufferLength;
     PVOID Buffer = Irp->AssociatedIrp.SystemBuffer;
-    ULONG ExpectedIn = Write ? sizeof(OFFLOAD_WRITE_INPUT) : sizeof(OFFLOAD_READ_INPUT);
-    ULONG ExpectedOut = Write ? sizeof(OFFLOAD_WRITE_OUTPUT) : sizeof(OFFLOAD_READ_OUTPUT);
+    ULONG ExpectedIn = Write ? sizeof(FSCTL_OFFLOAD_WRITE_INPUT) : sizeof(FSCTL_OFFLOAD_READ_INPUT);
+    ULONG ExpectedOut = Write ? sizeof(FSCTL_OFFLOAD_WRITE_OUTPUT) : sizeof(FSCTL_OFFLOAD_READ_OUTPUT);
     if (!Buffer || InSize != ExpectedIn || OutSize < ExpectedOut ||
         OutSize > FSP_FSCTL_DEVICECONTROL_SIZEMAX)
         return STATUS_INVALID_PARAMETER;
@@ -29,7 +33,7 @@ static NTSTATUS ArchiveFsOffloadControl(
     UINT64 Length;
     if (Write)
     {
-        OFFLOAD_WRITE_INPUT *Input = Buffer;
+        FSCTL_OFFLOAD_WRITE_INPUT *Input = Buffer;
         if (Input->Size != ExpectedIn || Input->Flags || Input->FileOffset ||
             Input->TransferOffset || !Input->CopyLength)
             return STATUS_NOT_SUPPORTED;
@@ -37,7 +41,7 @@ static NTSTATUS ArchiveFsOffloadControl(
     }
     else
     {
-        OFFLOAD_READ_INPUT *Input = Buffer;
+        FSCTL_OFFLOAD_READ_INPUT *Input = Buffer;
         if (Input->Size != ExpectedIn || Input->Flags || Input->Reserved ||
             Input->FileOffset || !Input->CopyLength)
             return STATUS_NOT_SUPPORTED;
@@ -97,7 +101,7 @@ static NTSTATUS ArchiveFsOffloadComplete(
 
     PIO_STACK_LOCATION IrpSp = IoGetCurrentIrpStackLocation(Irp);
     BOOLEAN Write = FSCTL_OFFLOAD_WRITE == IrpSp->Parameters.FileSystemControl.FsControlCode;
-    ULONG Expected = Write ? sizeof(OFFLOAD_WRITE_OUTPUT) : sizeof(OFFLOAD_READ_OUTPUT);
+    ULONG Expected = Write ? sizeof(FSCTL_OFFLOAD_WRITE_OUTPUT) : sizeof(FSCTL_OFFLOAD_READ_OUTPUT);
     ULONG Offset = Response->Rsp.DeviceControl.Buffer.Offset;
     ULONG Size = Response->Rsp.DeviceControl.Buffer.Size;
     Irp->IoStatus.Information = 0;
@@ -111,8 +115,8 @@ static NTSTATUS ArchiveFsOffloadComplete(
     UINT64 Length;
     if (Write)
     {
-        OFFLOAD_WRITE_OUTPUT Output;
-        Length = ((OFFLOAD_WRITE_INPUT *)Buffer)->CopyLength;
+        FSCTL_OFFLOAD_WRITE_OUTPUT Output;
+        Length = ((FSCTL_OFFLOAD_WRITE_INPUT *)Buffer)->CopyLength;
         RtlCopyMemory(&Output, Response->Buffer + Offset, sizeof Output);
         if (Output.Size != Expected || Output.Flags || Output.LengthWritten != Length)
             return STATUS_INTERNAL_ERROR;
@@ -123,8 +127,8 @@ static NTSTATUS ArchiveFsOffloadComplete(
     }
     else
     {
-        OFFLOAD_READ_OUTPUT Output;
-        Length = ((OFFLOAD_READ_INPUT *)Buffer)->CopyLength;
+        FSCTL_OFFLOAD_READ_OUTPUT Output;
+        Length = ((FSCTL_OFFLOAD_READ_INPUT *)Buffer)->CopyLength;
         RtlCopyMemory(&Output, Response->Buffer + Offset, sizeof Output);
         if (Output.Size != Expected || Output.Flags || Output.TransferLength != Length)
             return STATUS_INTERNAL_ERROR;
