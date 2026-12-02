@@ -32,6 +32,9 @@ jobs:
     outputs:
       full: ${{ steps.select.outputs.full }}
     steps:
+      - uses: actions/checkout@v4
+      - name: Test dependency bundle integrity
+        run: python3 scripts/test-ci-dependency-bundle.py
       - id: select
         shell: bash
         run: echo "full=${{ startsWith(github.ref, 'refs/tags/v') || (github.event_name == 'push' && (contains(github.event.head_commit.message, '[release]') || contains(github.event.head_commit.message, '[full-ci]'))) || (github.event_name == 'workflow_dispatch' && (inputs.full_validation || inputs.publish)) }}" >> "$GITHUB_OUTPUT"
@@ -42,13 +45,37 @@ jobs:
     timeout-minutes: 45
     steps:
       - uses: actions/checkout@v4
-      - uses: actions/cache@v4
+      - uses: actions/cache/restore@v4
         id: erofs
         with:
           path: artifacts/erofs
           key: archivefs-erofs-${{ hashFiles('native/erofs-reader.c', 'scripts/build-erofs.sh', 'native/cpp/scripts/erofs_binary.py', 'native/cpp/erofs_abi.c') }}
-      - if: steps.erofs.outputs.cache-hit != 'true'
+      - name: Restore persistent erofs-x64 dependency bundle
+        id: erofs-bundle
+        if: steps.erofs.outputs.cache-hit != 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 scripts/ci-dependency-bundle.py restore erofs-x64 "${{ steps.erofs.outputs.cache-primary-key }}"
+      - if: steps.erofs.outputs.cache-hit != 'true' && steps.erofs-bundle.outputs.hit != 'true'
         run: bash scripts/build-erofs.sh
+      - uses: actions/cache/save@v4
+        if: steps.erofs.outputs.cache-hit != 'true'
+        with:
+          path: artifacts/erofs
+          key: ${{ steps.erofs.outputs.cache-primary-key }}
+      - name: Prepare erofs-x64 dependency bundle
+        id: prepare-erofs
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 scripts/ci-dependency-bundle.py prepare erofs-x64 "${{ steps.erofs.outputs.cache-primary-key }}"
+      - uses: actions/upload-artifact@v4
+        if: steps.prepare-erofs.outputs.bundle != ''
+        with:
+          name: archivefs-dependency-bundle-erofs-x64
+          path: ${{ steps.prepare-erofs.outputs.bundle }}
+          compression-level: 0
+          retention-days: 2
+          if-no-files-found: error
       - uses: actions/upload-artifact@v4
         with:
           name: erofs-native
@@ -80,14 +107,21 @@ jobs:
             artifacts/native
             artifacts/native-tests
           key: archivefs-native-x64-v2-${{ hashFiles('scripts/build-native.sh', 'native/cpp/squashfs_parallel.c', 'native/cpp/shell.cpp', 'native/tests/pack-shell.cpp') }}
-      - uses: msys2/setup-msys2@v2
+      - name: Restore persistent native-x64 dependency bundle
+        id: native-x64-bundle
         if: steps.native-x64.outputs.cache-hit != 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: pwsh
+        run: python scripts/ci-dependency-bundle.py restore native-x64 "${{ steps.native-x64.outputs.cache-primary-key }}"
+      - uses: msys2/setup-msys2@v2
+        if: steps.native-x64.outputs.cache-hit != 'true' && steps.native-x64-bundle.outputs.hit != 'true'
         with:
           msystem: MINGW64
           update: true
           install: mingw-w64-x86_64-gcc squashfs-tools curl unzip
       - name: Build SquashFS reader and Explorer extension
-        if: steps.native-x64.outputs.cache-hit != 'true'
+        if: steps.native-x64.outputs.cache-hit != 'true' && steps.native-x64-bundle.outputs.hit != 'true'
         shell: msys2 {0}
         run: bash scripts/build-native.sh
       - name: Verify x64 native tool files
@@ -111,6 +145,20 @@ jobs:
             artifacts/native
             artifacts/native-tests
           key: ${{ steps.native-x64.outputs.cache-primary-key }}
+      - name: Prepare native-x64 dependency bundle
+        id: prepare-native-x64
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: pwsh
+        run: python scripts/ci-dependency-bundle.py prepare native-x64 "${{ steps.native-x64.outputs.cache-primary-key }}"
+      - uses: actions/upload-artifact@v4
+        if: steps.prepare-native-x64.outputs.bundle != ''
+        with:
+          name: archivefs-dependency-bundle-native-x64
+          path: ${{ steps.prepare-native-x64.outputs.bundle }}
+          compression-level: 0
+          retention-days: 2
+          if-no-files-found: error
       - uses: actions/download-artifact@v4
         with:
           name: erofs-native
@@ -460,6 +508,33 @@ jobs:
     needs: mode
     if: needs.mode.outputs.full == 'true'
     uses: ./.github/workflows/unc-filter-hosted.yml
+  publish-dependency-bundles:
+    if: needs.mode.outputs.full == 'true' && github.ref == 'refs/heads/main'
+    needs: [mode, windows, windows-core, installer-runtime, product-upgrade, linux-sanitizers, architecture-compatibility, remote-protocols, alternate-distributions, unc-kernel-live]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      actions: read
+    steps:
+      - uses: actions/checkout@v4
+      - name: Check dependency bundle artifacts
+        id: inspect
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          count=$(gh api --paginate "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/artifacts?per_page=100" --jq '.artifacts[] | select(.name|startswith("archivefs-dependency-bundle-")) | .name' | wc -l)
+          echo "count=$count" >> "$GITHUB_OUTPUT"
+      - uses: actions/download-artifact@v4
+        if: steps.inspect.outputs.count != '0'
+        with:
+          pattern: archivefs-dependency-bundle-*
+          path: artifacts/dependency-bundles
+          merge-multiple: true
+      - name: Publish verified dependency bundles
+        if: steps.inspect.outputs.count != '0'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 scripts/ci-dependency-bundle.py publish
   release-candidate:
     if: ${{ needs.mode.outputs.full == 'true' && !startsWith(github.ref, 'refs/tags/v') }}
     needs: [mode, windows, windows-core, installer-runtime, product-upgrade, linux-sanitizers, architecture-compatibility, remote-protocols, alternate-distributions, unc-kernel-live]

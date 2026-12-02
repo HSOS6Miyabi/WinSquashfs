@@ -56,14 +56,26 @@ try{
     $portFile=Join-Path $root 'server-port.txt'
     $secret='shell-test-'+[guid]::NewGuid().ToString('N')
     $scriptPath=(Resolve-Path (Join-Path $PSScriptRoot '../native/cpp/tests/remote_webdav.py')).Path
-    $server=Start-Process python -ArgumentList @(('"' + $scriptPath + '"'),'--serve',('"' + $portFile + '"'),$secret) -WindowStyle Hidden -PassThru
-    for($i=0;$i -lt 100 -and !(Test-Path $portFile);$i++){Start-Sleep -Milliseconds 100}
-    if(!(Test-Path $portFile)){throw 'WebDAV shell test server did not start'}
+    $python=if($env:pythonLocation){Join-Path $env:pythonLocation 'python.exe'}else{(Get-Command python.exe -CommandType Application -ErrorAction Stop|Select-Object -First 1).Path}
+    if(!(Test-Path -LiteralPath $python -PathType Leaf)){throw "Python executable unavailable: $python"}
+    $stdout=Join-Path $root 'server.stdout.log'
+    $stderr=Join-Path $root 'server.stderr.log'
+    $server=Start-Process -FilePath $python -ArgumentList @('-u',('"' + $scriptPath + '"'),'--serve',('"' + $portFile + '"'),$secret) -WindowStyle Hidden -RedirectStandardOutput $stdout -RedirectStandardError $stderr -PassThru
+    $deadline=[DateTime]::UtcNow.AddSeconds(90)
+    $port=0
+    do{
+      $server.Refresh()
+      if($server.HasExited){throw "WebDAV test server exited with code $($server.ExitCode): $(Get-Content $stderr -Raw -ErrorAction SilentlyContinue)"}
+      if((Test-Path $portFile) -and [int]::TryParse((Get-Content $portFile -Raw),[ref]$port) -and $port -gt 0 -and $port -le 65535){break}
+      Start-Sleep -Milliseconds 250
+    }while([DateTime]::UtcNow -lt $deadline)
+    if($port -le 0 -or $port -gt 65535){throw "WebDAV test server did not publish a valid port within 90 seconds: $(Get-Content $stderr -Raw -ErrorAction SilentlyContinue)"}
+    Write-Host "WebDAV test server ready on port $port"
     Add-Type -AssemblyName System.Security
     $plain=[Text.Encoding]::UTF8.GetBytes((@{secret=$secret;session_token=''}|ConvertTo-Json -Compress))
     $encrypted=[Security.Cryptography.ProtectedData]::Protect($plain,$null,[Security.Cryptography.DataProtectionScope]::CurrentUser)
     $hex=([BitConverter]::ToString($encrypted)).Replace('-','').ToLowerInvariant()
-    $profile=@{name='shell-test';protocol='dav';endpoint=('http://127.0.0.1:'+(Get-Content $portFile -Raw));root='/dav';username='ui';credentials=$hex}
+    $profile=@{name='shell-test';protocol='dav';endpoint=('http://127.0.0.1:'+$port);root='/dav';username='ui';credentials=$hex}
     New-Item -ItemType Directory -Force (Split-Path -Parent $profilePath)|Out-Null
     [IO.File]::WriteAllText($profilePath,('['+($profile|ConvertTo-Json -Compress)+']'),[Text.UTF8Encoding]::new($false))
     & $cli unc-start

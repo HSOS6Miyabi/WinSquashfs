@@ -25,6 +25,9 @@ jobs:
     steps:
       - run: git config --global core.autocrlf input
       - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
       - name: Restore verified NSIS installer
         uses: actions/cache@v4
         with:
@@ -33,17 +36,21 @@ jobs:
       - name: Install and test NSIS toolchain
         shell: pwsh
         run: ./scripts/test-nsis.ps1
-      - name: Prepare hosted interactive desktop
-        shell: pwsh
-        run: ./scripts/prepare-ci-desktop.ps1
       - name: Restore native decoder binaries
         id: native-decoders
         uses: actions/cache/restore@v4
         with:
           path: artifacts/decoder-cache-${{ matrix.arch }}
           key: archivefs-native-decoders-v1-${{ matrix.arch }}-${{ matrix.runner }}-${{ hashFiles('scripts/build-alternate-readers.sh', 'native/cpp/squashfs_parallel.c', 'native/erofs-reader.c', 'native/cpp/erofs_abi.c', 'native/cpp/scripts/erofs_binary.py', 'native/cpp/scripts/squashfs_creator_patch.py', 'native/cpp/tests/getsubopt_compat.c') }}
-      - uses: msys2/setup-msys2@v2
+      - name: Restore persistent decoders-${{ matrix.arch }} dependency bundle
+        id: decoder-bundle
         if: steps.native-decoders.outputs.cache-hit != 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: pwsh
+        run: python scripts/ci-dependency-bundle.py restore decoders-${{ matrix.arch }} "${{ steps.native-decoders.outputs.cache-primary-key }}"
+      - uses: msys2/setup-msys2@v2
+        if: steps.native-decoders.outputs.cache-hit != 'true' && steps.decoder-bundle.outputs.hit != 'true'
         with:
           msystem: ${{ matrix.msystem }}
           release: ${{ matrix.arch != 'x86' }}
@@ -64,7 +71,7 @@ jobs:
             libiconv:p
             libwinpthread:p
       - name: Install signed archived x86 compression libraries
-        if: matrix.arch == 'x86' && steps.native-decoders.outputs.cache-hit != 'true'
+        if: matrix.arch == 'x86' && steps.native-decoders.outputs.cache-hit != 'true' && steps.decoder-bundle.outputs.hit != 'true'
         shell: msys2 {0}
         run: |
           set -euo pipefail
@@ -77,7 +84,7 @@ jobs:
             pacman --config "$PWD/pacman.conf" -U --noconfirm "$package"
           done
       - name: Build native SquashFS and EROFS libraries
-        if: steps.native-decoders.outputs.cache-hit != 'true'
+        if: steps.native-decoders.outputs.cache-hit != 'true' && steps.decoder-bundle.outputs.hit != 'true'
         shell: msys2 {0}
         run: bash scripts/build-alternate-readers.sh ${{ matrix.arch }} "$PWD/artifacts/decoder-cache-${{ matrix.arch }}"
       - name: Stage native decoder distribution
@@ -91,9 +98,6 @@ jobs:
           $out="artifacts/readers-$arch"
           New-Item -ItemType Directory -Force $out | Out-Null
           Copy-Item "$cache/*" $out -Recurse -Force
-      - uses: actions/setup-python@v5
-        with:
-          python-version: '3.12'
       - uses: ./.github/actions/install-winfsp
         with:
           architecture: ${{ matrix.arch }}
@@ -209,6 +213,20 @@ jobs:
         with:
           path: artifacts/decoder-cache-${{ matrix.arch }}
           key: ${{ steps.native-decoders.outputs.cache-primary-key }}
+      - name: Prepare decoders-${{ matrix.arch }} dependency bundle
+        id: prepare-decoder
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: pwsh
+        run: python scripts/ci-dependency-bundle.py prepare decoders-${{ matrix.arch }} "${{ steps.native-decoders.outputs.cache-primary-key }}"
+      - uses: actions/upload-artifact@v4
+        if: steps.prepare-decoder.outputs.bundle != ''
+        with:
+          name: archivefs-dependency-bundle-decoders-${{ matrix.arch }}
+          path: ${{ steps.prepare-decoder.outputs.bundle }}
+          compression-level: 0
+          retention-days: 2
+          if-no-files-found: error
       - uses: actions/upload-artifact@v4
         with:
           name: WinArchiveFSPro-native-readers-${{ matrix.arch }}
@@ -231,7 +249,67 @@ jobs:
           path: artifacts/dist-${{ matrix.arch }}/
           retention-days: 2
           if-no-files-found: error
+      - name: Build architecture-specific NSIS installer
+        shell: pwsh
+        timeout-minutes: 30
+        run: |
+          $arch='${{ matrix.arch }}'
+          $nsis=./scripts/install-nsis.ps1
+          $props=([xml](Get-Content Directory.Build.props -Raw)).Project.PropertyGroup
+          & $nsis "/DPRODUCT_VERSION=$($props.Version)" "/DWINFSP_MIN_VERSION=$($props.WinFspRuntimeVersion).0" "/DPRODUCT_ARCH=$arch" "/DDIST_DIR=..\artifacts\dist-$arch" installer/WinArchiveFSPro.nsi
+          if($LASTEXITCODE){exit $LASTEXITCODE}
+          if(!(Test-Path -LiteralPath "artifacts/WinArchiveFSPro-Setup-$arch.exe" -PathType Leaf)){throw 'Missing architecture installer'}
+      - name: Stage shell integration test executables
+        shell: pwsh
+        run: |
+          $out="artifacts/test-harness-${{ matrix.arch }}"
+          New-Item -ItemType Directory -Force $out | Out-Null
+          Copy-Item build/production/pack-shell.exe,build/production/archivefs-modern-mount-test.exe $out
+      - name: Upload native shell integration test executables
+        uses: actions/upload-artifact@v4
+        with:
+          name: WinArchiveFSPro-test-harness-${{ matrix.arch }}
+          path: artifacts/test-harness-${{ matrix.arch }}/
+          retention-days: 2
+          if-no-files-found: error
+      - name: Upload compiled distribution for validation
+        uses: actions/upload-artifact@v4
+        with:
+          name: WinArchiveFSPro-windows-${{ matrix.arch }}
+          path: |
+            artifacts/WinArchiveFSPro-Setup-${{ matrix.arch }}.exe
+            artifacts/dist-${{ matrix.arch }}/
+          if-no-files-found: error
+  portable-and-ui:
+    needs: native-readers
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runner: windows-2025
+            arch: x86
+          - runner: windows-11-arm
+            arch: arm64
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 75
+    steps:
+      - run: git config --global core.autocrlf input
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - uses: actions/download-artifact@v4
+        with:
+          name: WinArchiveFSPro-windows-${{ matrix.arch }}
+          path: artifacts
+      - uses: ./.github/actions/install-winfsp
+        with:
+          architecture: ${{ matrix.arch }}
+      - name: Prepare hosted interactive desktop
+        shell: pwsh
+        run: ./scripts/prepare-ci-desktop.ps1
       - name: Verify portable distribution and real filesystem operations
+        id: distribution
         shell: pwsh
         timeout-minutes: 30
         run: |
@@ -255,22 +333,64 @@ jobs:
           ./native/cpp/scripts/windows_ui.ps1 -AppDirectory $out -Language en-US -Suite Remote
           ./native/cpp/scripts/windows_ui.ps1 -AppDirectory $out -Language zh-CN -Suite Remote
       - name: Archive interaction and localization
-        if: ${{ !cancelled() && steps.assemble.outcome == 'success' }}
+        if: ${{ !cancelled() && steps.distribution.outcome == 'success' }}
         shell: powershell
         timeout-minutes: 25
         run: |
           $out="artifacts/dist-${{ matrix.arch }}"
           ./native/cpp/scripts/windows_ui.ps1 -AppDirectory $out -Language en-US -Suite Archive
           ./native/cpp/scripts/windows_ui.ps1 -AppDirectory $out -Language zh-CN -Suite Archive
-      - name: Build and validate architecture-specific NSIS installer
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: WinArchiveFSPro-screenshots-${{ matrix.arch }}
+          path: artifacts/screenshots/
+          if-no-files-found: ignore
+  installer-integration:
+    needs: native-readers
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runner: windows-2025
+            arch: x86
+          - runner: windows-11-arm
+            arch: arm64
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 45
+    steps:
+      - run: git config --global core.autocrlf input
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - uses: actions/download-artifact@v4
+        with:
+          name: WinArchiveFSPro-windows-${{ matrix.arch }}
+          path: artifacts
+      - uses: ./.github/actions/install-winfsp
+        with:
+          architecture: ${{ matrix.arch }}
+      - name: Prepare hosted interactive desktop
+        shell: pwsh
+        run: ./scripts/prepare-ci-desktop.ps1
+      - uses: actions/download-artifact@v4
+        with:
+          name: WinArchiveFSPro-test-harness-${{ matrix.arch }}
+          path: build/production
+      - name: Provide native C++ runtime for integration test executables
+        shell: pwsh
+        run: |
+          Copy-Item "artifacts/dist-${{ matrix.arch }}/*.dll" build/production -Force
+      - name: Configure local test server access
+        shell: pwsh
+        run: ./scripts/configure-ci-loopback.ps1 -Program python
+      - name: Validate installed application and shell commands
         shell: pwsh
         timeout-minutes: 30
         run: |
           $arch='${{ matrix.arch }}'
-          $nsis=./scripts/install-nsis.ps1
           $props=([xml](Get-Content Directory.Build.props -Raw)).Project.PropertyGroup
-          & $nsis "/DPRODUCT_VERSION=$($props.Version)" "/DWINFSP_MIN_VERSION=$($props.WinFspRuntimeVersion).0" "/DPRODUCT_ARCH=$arch" "/DDIST_DIR=..\artifacts\dist-$arch" installer/WinArchiveFSPro.nsi
-          if($LASTEXITCODE){exit $LASTEXITCODE}
           $setup=(Resolve-Path "artifacts/WinArchiveFSPro-Setup-$arch.exe").Path
           $regView=if($arch -eq 'x86'){[Microsoft.Win32.RegistryView]::Registry32}else{[Microsoft.Win32.RegistryView]::Registry64}
           $registry=[Microsoft.Win32.RegistryKey]::OpenBaseKey([Microsoft.Win32.RegistryHive]::LocalMachine,$regView)
@@ -294,8 +414,52 @@ jobs:
             if($registry.OpenSubKey('SOFTWARE\WinArchiveFSPro')){throw 'Application registry key remains after uninstall'}
             $registry.Dispose()
           }
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: WinArchiveFSPro-installer-screenshots-${{ matrix.arch }}
+          path: artifacts/screenshots/
+          if-no-files-found: ignore
+  explorer-arm64:
+    needs: native-readers
+    runs-on: windows-11-arm
+    timeout-minutes: 45
+    steps:
+      - run: git config --global core.autocrlf input
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - uses: actions/download-artifact@v4
+        with:
+          name: WinArchiveFSPro-windows-arm64
+          path: artifacts
+      - uses: ./.github/actions/install-winfsp
+        with:
+          architecture: arm64
+      - name: Prepare hosted interactive desktop
+        shell: pwsh
+        run: ./scripts/prepare-ci-desktop.ps1
+      - uses: actions/download-artifact@v4
+        with:
+          name: WinArchiveFSPro-test-harness-arm64
+          path: build/production
+      - name: Provide native C++ runtime for integration test executables
+        shell: pwsh
+        run: |
+          Copy-Item "artifacts/dist-arm64/*.dll" build/production -Force
+      - name: Restore verified NSIS installer
+        uses: actions/cache@v4
+        with:
+          path: artifacts/nsis/nsis-3.13-setup.exe
+          key: archivefs-nsis-3.13-DB9A1038BBC0E53FEF24F423FD609979BD578E942F1BE1198DB186D1C42652A3
+      - name: Install and test NSIS toolchain
+        shell: pwsh
+        run: ./scripts/test-nsis.ps1
+      - uses: ilammy/msvc-dev-cmd@v1
+        with:
+          arch: arm64
       - name: Validate signed Windows 11 Explorer command package
-        if: matrix.arch == 'arm64'
         shell: pwsh
         timeout-minutes: 30
         run: |
@@ -305,13 +469,6 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: WinArchiveFSPro-screenshots-${{ matrix.arch }}
+          name: WinArchiveFSPro-explorer-screenshots-arm64
           path: artifacts/screenshots/
           if-no-files-found: ignore
-      - uses: actions/upload-artifact@v4
-        with:
-          name: WinArchiveFSPro-windows-${{ matrix.arch }}
-          path: |
-            artifacts/WinArchiveFSPro-Setup-${{ matrix.arch }}.exe
-            artifacts/dist-${{ matrix.arch }}/
-          if-no-files-found: error
