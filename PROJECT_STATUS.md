@@ -20,7 +20,7 @@
 | Linux Sanitizer 与模糊测试 | 已完成 | GitHub Actions `46919123213` 的 Linux Sanitizer 与模糊测试任务通过 |
 | CI 开发快速验证与依赖缓存 | 已完成 | 主分支快速验证 `46924104001` 与独立 ODX 集成 `46924104167` 已通过；普通开发提交不会触发三架构发行测试 |
 | CI 三架构发行测试并行化 | 待测试 | 已拆分 x86、ARM64 构建、安装、便携版和资源管理器验证；仍需通过合并后的完整发行测试 |
-| CI 长期原生依赖缓存 | 待测试 | `46925765262` 已发布四种依赖包，并实际下载、校验 SHA-256 和解压恢复；尚需验证 Windows 三架构直接从 Release 恢复后的运行流程 |
+| CI 长期原生依赖缓存 | 已完成 | `46925765262` 发布四种依赖包；`46926205442` 完成三种 Windows 架构直接从 Release 下载、校验、恢复及实际存档和文件系统集成测试 |
 | WinFsp 标准 ODX、缓存一致性与 S3 条件服务器端复制 | 已完成 | GitHub Actions `46899279386`：ARM64 实际驱动、标准 ODX 控制、盘符 CopyFileW ODX、S3 条件服务器端复制及 UNC 普通复制均通过 |
 | Windows 实体 MTP/PTP、设备通知与多显示器混合 DPI | 待测试 | 需要带交互桌面、不同 DPI 显示器和真实便携设备的专用 Windows 测试机 |
 | Android 实体设备与 Root 管理器 | 待测试 | 需要已授权 Android 实体设备以及 Magisk 或 KernelSU 环境 |
@@ -35,9 +35,10 @@
 - 快速开发验证：独立分支的 GitHub Actions [46921682459](https://github.com/HSOS6Miyabi/WinSquashfs/actions/runs/46921682459) 已通过；正式发行所需任务按预期跳过。
 - WinFsp 依赖缓存按运行时版本及 SHA-256 区分；独立 ODX 工作流 [46921682619](https://github.com/HSOS6Miyabi/WinSquashfs/actions/runs/46921682619) 已通过。
 - 主分支快速验证：[46924104001](https://github.com/HSOS6Miyabi/WinSquashfs/actions/runs/46924104001) 已通过。
-- 并行发行测试及长期依赖缓存的 Windows 运行验证保持“待测试”。
+- 三架构长期依赖缓存恢复验证：[46926205442](https://github.com/HSOS6Miyabi/WinSquashfs/actions/runs/46926205442)，4 个任务全部通过，包括 x64、x86 和 ARM64 实际存档及文件系统集成测试。
+- 并行发行测试保持“待测试”，需完成资源管理器交互及合并后的完整发行验证。
 - 长期依赖包：[ci-dependencies-v1](https://github.com/HSOS6Miyabi/WinSquashfs/releases/tag/ci-dependencies-v1)，四个文件已发布并通过实际下载、SHA-256 校验及解压恢复（[46925765262](https://github.com/HSOS6Miyabi/WinSquashfs/actions/runs/46925765262)）。
-- 依赖包生成及完整验证：[46923893343](https://github.com/HSOS6Miyabi/WinSquashfs/actions/runs/46923893343)。ARM64 安装和资源管理器独立复测：[46924684270](https://github.com/HSOS6Miyabi/WinSquashfs/actions/runs/46924684270)。
+- ARM64 安装与 Shell 集成验证：[46925248881](https://github.com/HSOS6Miyabi/WinSquashfs/actions/runs/46925248881)，安装、COM 多选、WebDAV 服务端复制、卸载测试通过。
 
 ## 最近一次正式发行验证
 
