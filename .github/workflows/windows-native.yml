@@ -618,7 +618,7 @@ jobs:
         run: python3 scripts/ci-dependency-bundle.py publish
   verify-published-dependency-bundles:
     needs: [publish-dependency-bundles]
-    if: needs.publish-dependency-bundles.result == 'success'
+    if: ${{ always() && needs.publish-dependency-bundles.result == 'success' }}
     strategy:
       fail-fast: false
       matrix:
