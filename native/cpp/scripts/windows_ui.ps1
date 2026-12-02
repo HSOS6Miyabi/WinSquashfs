@@ -801,10 +801,22 @@ try{
   Assert-RemoteEnabled $w 'RemoteCacheMode' $false
   Assert-RemoteEnabled $w 'RemoteCacheMiB' $false
   Assert-RemoteEnabled $w 'RemoteReadCacheMiB' $true
-  if((Control $w 'RemoteUncPreview').Current.Name -notmatch [regex]::Escape('\\afr$\\s3\\')){throw 'Read-only connection did not use afr$'}
+  $readOnlyPrefix='\\afr$\s3\'
+  try{
+    $null=Wait-Until {(Control $w 'RemoteUncPreview').Current.Name.Contains($readOnlyPrefix)} 'read-only UNC preview' 10
+  }catch{
+    $actual=(Control $w 'RemoteUncPreview').Current.Name
+    throw "Read-only connection did not use afr$: $actual"
+  }
   $toggle.Toggle()
   Assert-RemoteEnabled $w 'RemoteCacheMode' $true
-  if((Control $w 'RemoteUncPreview').Current.Name -notmatch [regex]::Escape('\\afw$\\s3\\')){throw 'Writable connection did not use afw$'}
+  $writablePrefix='\\afw$\s3\'
+  try{
+    $null=Wait-Until {(Control $w 'RemoteUncPreview').Current.Name.Contains($writablePrefix)} 'writable UNC preview' 10
+  }catch{
+    $actual=(Control $w 'RemoteUncPreview').Current.Name
+    throw "Writable connection did not use afw$: $actual"
+  }
   Set-RemoteNumber $w 'RemoteCacheMiB' 43
   Set-RemoteNumber $w 'RemoteReadCacheMiB' 8
   Set-RemoteNumber $w 'RemoteMetadataSeconds' 23
