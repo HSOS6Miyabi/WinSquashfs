@@ -19,7 +19,7 @@ import zipfile
 MANIFEST = "bundle-info/manifest.json"
 META = ("bundle-info/LICENSE", "bundle-info/THIRD-PARTY.md")
 LIMIT = 2 * 1024 ** 3
-MAX_FILES = 5000
+MAX_FILES = 100000
 SPECS = {
     "erofs-x64": ("archivefs-erofs-", {
         "erofs": ("winsqfs-erofs.dll", "tools/mkfs.erofs.exe",
