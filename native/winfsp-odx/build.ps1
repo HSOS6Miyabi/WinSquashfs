@@ -2,7 +2,7 @@
 [CmdletBinding()]
 param([Parameter(Mandatory)][string]$Source,
       [Parameter(Mandatory)][string]$KitRoot,
-      [Parameter(Mandatory)][string]$OutputDirectory)
+      [Parameter(Mandatory)][string]$OutputDirectory,[switch]$Trace)
 $ErrorActionPreference='Stop'
 $Source=(Resolve-Path $Source).Path
 $KitRoot=(Resolve-Path $KitRoot).Path
@@ -31,6 +31,7 @@ foreach($file in $files){
         '/D_WIN32_WINNT=0x0A00','/DWINVER=0x0A00','/DPOOL_NX_OPTIN=1','/Gz',
         '/Dtry=__try','/Dexcept=__except','/Dfinally=__finally','/Dleave=__leave',
         "/I$km","/I$shared","/I$km/crt","/I$Source/src","/I$Source/inc","/I$Source/opt/fsext/inc","/Fo$obj",$file)
+    if($Trace){$arguments+='/DARCHIVEFS_ODX_TEST_TRACE=1'}
     & cl.exe @arguments
     if($LASTEXITCODE){throw "WinFsp compilation failed: $file"}
     $objects+=$obj

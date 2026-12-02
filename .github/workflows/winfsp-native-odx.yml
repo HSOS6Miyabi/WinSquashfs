@@ -44,7 +44,7 @@ jobs:
         run: |
           python native/winfsp-odx/apply.py .deps/winfsp-odx
           if($LASTEXITCODE){exit $LASTEXITCODE}
-          ./native/winfsp-odx/build.ps1 -Source .deps/winfsp-odx -KitRoot .deps/unc-wdk -OutputDirectory artifacts/odx
+          ./native/winfsp-odx/build.ps1 -Source .deps/winfsp-odx -KitRoot .deps/unc-wdk -OutputDirectory artifacts/odx -Trace
       - uses: actions/cache@v4
         with:
           path: artifacts/winfsp.msi
@@ -56,6 +56,10 @@ jobs:
         with:
           path: .deps/vcpkg-installed
           key: archivefs-core-static-md-v2-arm64-windows-11-arm
+      - uses: mozilla-actions/sccache-action@v0.0.11
+        continue-on-error: true
+        with:
+          version: v0.18.0
       - name: Build native S3 integration test
         shell: pwsh
         run: |
@@ -65,6 +69,13 @@ jobs:
           $ports=Join-Path $PWD '.deps/vcpkg-installed'
           & "$vcpkg/vcpkg.exe" install 'libarchive[core,bzip2,lz4,lzma,zstd]' nlohmann-json xxhash 'curl[core,ssl]' 'libxml2[core]' 'libssh2[core,zlib]' --classic --recurse --triplet=arm64-windows-static-md "--x-install-root=$ports"
           if($LASTEXITCODE){exit $LASTEXITCODE}
+          if(Get-Command sccache -ErrorAction SilentlyContinue){
+            ./scripts/configure-ci-loopback.ps1 -Program sccache
+            $env:SCCACHE_GHA_ENABLED='true'
+            $env:SCCACHE_IGNORE_SERVER_IO_ERROR='1'
+            $env:CMAKE_C_COMPILER_LAUNCHER='sccache'
+            $env:CMAKE_CXX_COMPILER_LAUNCHER='sccache'
+          }
           cmake -S native/cpp -B build/odx-live -G Ninja -DCMAKE_BUILD_TYPE=Release "-DCMAKE_TOOLCHAIN_FILE=$vcpkg/scripts/buildsystems/vcpkg.cmake" "-DVCPKG_TARGET_TRIPLET=arm64-windows-static-md" "-DVCPKG_INSTALLED_DIR=$ports" -DCMAKE_MSVC_RUNTIME_LIBRARY=MultiThreadedDLL -DARCHIVEFS_WITH_DWARFS=OFF -DBUILD_TESTING=ON -DVCPKG_MANIFEST_MODE=OFF
           if($LASTEXITCODE){exit $LASTEXITCODE}
           cmake --build build/odx-live --target remote_server_tests --parallel 4

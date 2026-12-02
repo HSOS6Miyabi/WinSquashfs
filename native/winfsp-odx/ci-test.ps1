@@ -56,11 +56,12 @@ try{
     & sc.exe start $service
     if($LASTEXITCODE){throw 'The test-signed WinFsp driver did not start'}
     $env:ARCHIVEFS_TEST_NATIVE_ODX='1'
+    $env:ARCHIVEFS_TEST_ODX_TRACE='1'
     & python -u (Join-Path $PSScriptRoot '../cpp/tests/remote_servers.py') $TestExecutable --s3-winfsp
     if($LASTEXITCODE){throw 'Native ODX integration failed'}
     Write-Host 'PASS standard Windows ODX control integration'
 }finally{
-    Remove-Item Env:\ARCHIVEFS_TEST_NATIVE_ODX -ErrorAction SilentlyContinue
+    Remove-Item Env:\ARCHIVEFS_TEST_NATIVE_ODX,Env:\ARCHIVEFS_TEST_ODX_TRACE -ErrorAction SilentlyContinue
     if($changed){
         Stop-TestDriver
         Set-DriverPath $originalPath

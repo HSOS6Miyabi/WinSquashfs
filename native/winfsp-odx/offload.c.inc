@@ -4,11 +4,95 @@ C_ASSERT(sizeof(FSCTL_OFFLOAD_READ_INPUT) == 32);
 C_ASSERT(sizeof(FSCTL_OFFLOAD_READ_OUTPUT) == 528);
 C_ASSERT(sizeof(FSCTL_OFFLOAD_WRITE_INPUT) == 544);
 C_ASSERT(sizeof(FSCTL_OFFLOAD_WRITE_OUTPUT) == 16);
+
+#if defined(ARCHIVEFS_ODX_TEST_TRACE)
+#define ARCHIVEFS_TRACE_QUERY CTL_CODE(FILE_DEVICE_FILE_SYSTEM, 0xB01, METHOD_BUFFERED, FILE_READ_DATA)
+#define ARCHIVEFS_TRACE_CAPACITY 64
+/* Bounded scalar diagnostics for disposable test drivers only. */
+static volatile LONG ArchiveFsTraceSequence;
+static volatile LONG ArchiveFsTraceCodes[ARCHIVEFS_TRACE_CAPACITY];
+static volatile LONG ArchiveFsTraceStatuses[ARCHIVEFS_TRACE_CAPACITY];
+static volatile LONG ArchiveFsTraceReadReason, ArchiveFsTraceWriteReason;
+static volatile LONG ArchiveFsTraceReadCount, ArchiveFsTraceWriteCount;
+static volatile LONG ArchiveFsTraceReadForwarded, ArchiveFsTraceWriteForwarded;
+static volatile LONG ArchiveFsTraceReadCompleted, ArchiveFsTraceWriteCompleted;
+static volatile LONG64 ArchiveFsTraceReadLength, ArchiveFsTraceWriteLength;
+static volatile LONG64 ArchiveFsTraceReadSize, ArchiveFsTraceWriteSize;
+static BOOLEAN ArchiveFsTraceVolume(PDEVICE_OBJECT DeviceObject)
+{
+    const FSP_FSCTL_VOLUME_PARAMS *Params = &FspFsvolDeviceExtension(DeviceObject)->VolumeParams;
+    UNICODE_STRING Name, Expected = RTL_CONSTANT_STRING(L"ArchiveFS");
+    RtlInitUnicodeString(&Name, Params->FileSystemName);
+    return RtlEqualUnicodeString(&Name, &Expected, FALSE);
+}
+static VOID ArchiveFsTraceFsctl(PDEVICE_OBJECT DeviceObject, PIO_STACK_LOCATION IrpSp, NTSTATUS Status)
+{
+    if (IrpSp->MinorFunction != IRP_MN_USER_FS_REQUEST || !ArchiveFsTraceVolume(DeviceObject))
+        return;
+    ULONG Code = IrpSp->Parameters.FileSystemControl.FsControlCode;
+    if (Code == ARCHIVEFS_TRACE_QUERY)
+        return;
+    ULONG Index = ((ULONG)InterlockedIncrement(&ArchiveFsTraceSequence) - 1) % ARCHIVEFS_TRACE_CAPACITY;
+    InterlockedExchange(&ArchiveFsTraceCodes[Index], (LONG)Code);
+    InterlockedExchange(&ArchiveFsTraceStatuses[Index], Status);
+}
+static NTSTATUS ArchiveFsTraceQuery(PDEVICE_OBJECT DeviceObject, PIRP Irp, PIO_STACK_LOCATION IrpSp)
+{
+    PFILE_OBJECT FileObject = IrpSp->FileObject;
+    ULONG Required = 16 * sizeof(LONG) + 4 * sizeof(LONG64) +
+        2 * ARCHIVEFS_TRACE_CAPACITY * sizeof(LONG);
+    if (!ArchiveFsTraceVolume(DeviceObject) || Irp->RequestorMode != UserMode ||
+        !FileObject || !FspFileNodeIsValid(FileObject->FsContext) || !FileObject->FsContext2 ||
+        !(((FSP_FILE_DESC *)FileObject->FsContext2)->GrantedAccess & FILE_READ_DATA))
+        return STATUS_ACCESS_DENIED;
+    if (!Irp->AssociatedIrp.SystemBuffer ||
+        IrpSp->Parameters.FileSystemControl.OutputBufferLength < Required)
+        return STATUS_BUFFER_TOO_SMALL;
+    PUCHAR Buffer = Irp->AssociatedIrp.SystemBuffer;
+    LONG Fields[16] = {0};
+    Fields[0] = InterlockedCompareExchange(&ArchiveFsTraceSequence, 0, 0);
+    Fields[1] = InterlockedCompareExchange(&ArchiveFsTraceReadCount, 0, 0);
+    Fields[2] = InterlockedCompareExchange(&ArchiveFsTraceWriteCount, 0, 0);
+    Fields[3] = InterlockedCompareExchange(&ArchiveFsTraceReadForwarded, 0, 0);
+    Fields[4] = InterlockedCompareExchange(&ArchiveFsTraceWriteForwarded, 0, 0);
+    Fields[5] = InterlockedCompareExchange(&ArchiveFsTraceReadCompleted, 0, 0);
+    Fields[6] = InterlockedCompareExchange(&ArchiveFsTraceWriteCompleted, 0, 0);
+    Fields[7] = InterlockedCompareExchange(&ArchiveFsTraceReadReason, 0, 0);
+    Fields[8] = InterlockedCompareExchange(&ArchiveFsTraceWriteReason, 0, 0);
+    RtlCopyMemory(Buffer, Fields, sizeof Fields);
+    LONG64 Ranges[4];
+    Ranges[0] = InterlockedCompareExchange64(&ArchiveFsTraceReadLength, 0, 0);
+    Ranges[1] = InterlockedCompareExchange64(&ArchiveFsTraceWriteLength, 0, 0);
+    Ranges[2] = InterlockedCompareExchange64(&ArchiveFsTraceReadSize, 0, 0);
+    Ranges[3] = InterlockedCompareExchange64(&ArchiveFsTraceWriteSize, 0, 0);
+    RtlCopyMemory(Buffer + sizeof Fields, Ranges, sizeof Ranges);
+    for (ULONG i = 0; i < ARCHIVEFS_TRACE_CAPACITY; ++i)
+    {
+        LONG Pair[2];
+        Pair[0] = InterlockedCompareExchange(&ArchiveFsTraceCodes[i], 0, 0);
+        Pair[1] = InterlockedCompareExchange(&ArchiveFsTraceStatuses[i], 0, 0);
+        RtlCopyMemory(Buffer + sizeof Fields + sizeof Ranges + i * sizeof Pair, Pair, sizeof Pair);
+    }
+    Irp->IoStatus.Information = Required;
+    return STATUS_SUCCESS;
+}
+#define ODX_TRACE_COUNT(Field) InterlockedIncrement(Write ? &ArchiveFsTraceWrite##Field : &ArchiveFsTraceRead##Field)
+#define ODX_TRACE_REASON(Value) InterlockedExchange(Write ? &ArchiveFsTraceWriteReason : &ArchiveFsTraceReadReason, Value)
+#define ODX_TRACE_RANGE(Field, Value) InterlockedExchange64(Write ? &ArchiveFsTraceWrite##Field : &ArchiveFsTraceRead##Field, (LONG64)(Value))
+#else
+#define ODX_TRACE_COUNT(Field) ((void)0)
+#define ODX_TRACE_REASON(Value) ((void)0)
+#define ODX_TRACE_RANGE(Field, Value) ((void)0)
+#endif
+
 static NTSTATUS ArchiveFsOffloadControl(
     PDEVICE_OBJECT FsvolDeviceObject, PIRP Irp, PIO_STACK_LOCATION IrpSp)
 {
     PAGED_CODE();
 
+    BOOLEAN Write = FSCTL_OFFLOAD_WRITE == IrpSp->Parameters.FileSystemControl.FsControlCode;
+    ODX_TRACE_COUNT(Count);
+    ODX_TRACE_REASON(1);
     FSP_FSVOL_DEVICE_EXTENSION *Extension = FspFsvolDeviceExtension(FsvolDeviceObject);
     const FSP_FSCTL_VOLUME_PARAMS *Params = &Extension->VolumeParams;
     UNICODE_STRING Name;
@@ -20,7 +104,7 @@ static NTSTATUS ArchiveFsOffloadControl(
         return STATUS_NOT_SUPPORTED;
 
     ULONG Code = IrpSp->Parameters.FileSystemControl.FsControlCode;
-    BOOLEAN Write = FSCTL_OFFLOAD_WRITE == Code;
+    ODX_TRACE_REASON(2);
     ULONG InSize = IrpSp->Parameters.FileSystemControl.InputBufferLength;
     ULONG OutSize = IrpSp->Parameters.FileSystemControl.OutputBufferLength;
     PVOID Buffer = Irp->AssociatedIrp.SystemBuffer;
@@ -30,6 +114,7 @@ static NTSTATUS ArchiveFsOffloadControl(
         OutSize > FSP_FSCTL_DEVICECONTROL_SIZEMAX)
         return STATUS_INVALID_PARAMETER;
 
+    ODX_TRACE_REASON(3);
     UINT64 Length;
     if (Write)
     {
@@ -48,6 +133,8 @@ static NTSTATUS ArchiveFsOffloadControl(
         Length = Input->CopyLength;
     }
 
+    ODX_TRACE_RANGE(Length, Length);
+    ODX_TRACE_REASON(4);
     PFILE_OBJECT FileObject = IrpSp->FileObject;
     if (!FileObject || !FspFileNodeIsValid(FileObject->FsContext) || !FileObject->FsContext2)
         return STATUS_INVALID_PARAMETER;
@@ -58,6 +145,8 @@ static NTSTATUS ArchiveFsOffloadControl(
         return STATUS_ACCESS_DENIED;
 
     FspFileNodeAcquireExclusive(FileNode, Full);
+    ODX_TRACE_RANGE(Size, FileNode->Header.FileSize.QuadPart);
+    ODX_TRACE_REASON(5);
     /* Reject ranges, mapped files, cached I/O, byte locks and oplocks rather
      * than changing data behind the cache manager or another open handle. */
     if (FileNode->IsDirectory || FileNode->MainFileNode ||
@@ -73,6 +162,7 @@ static NTSTATUS ArchiveFsOffloadControl(
         return STATUS_NOT_SUPPORTED;
     }
 
+    ODX_TRACE_REASON(6);
     FSP_FSCTL_TRANSACT_REQ *Request;
     NTSTATUS Result = FspIopCreateRequestEx(Irp, 0, InSize,
         FspFsvolFileSystemControlRequestFini, &Request);
@@ -91,6 +181,8 @@ static NTSTATUS ArchiveFsOffloadControl(
     RtlCopyMemory(Request->Buffer, Buffer, InSize);
     FspFileNodeSetOwner(FileNode, Full, Request);
     FspIopRequestContext(Request, RequestFileNode) = FileNode;
+    ODX_TRACE_COUNT(Forwarded);
+    ODX_TRACE_REASON(0);
     return FSP_STATUS_IOQ_POST;
 }
 
@@ -135,6 +227,7 @@ static NTSTATUS ArchiveFsOffloadComplete(
     }
     RtlCopyMemory(Buffer, Response->Buffer + Offset, Expected);
     Irp->IoStatus.Information = Expected;
+    ODX_TRACE_COUNT(Completed);
     return STATUS_SUCCESS;
 }
 

@@ -247,12 +247,35 @@ void test_s3_mount(RemoteConnection c){
     }
     check(counted->offloads==1&&counted->source_reads==0,"offload performed without downloading source");
     if(native_odx){
+        std::cout<<"PASS standard FSCTL_OFFLOAD_READ/WRITE and server-side copy"<<std::endl;
+        struct Trace {std::int32_t fields[16];std::int64_t ranges[4];std::uint32_t events[64][2];};
+        static_assert(sizeof(Trace)==608);
+        auto snapshot=[&](const char* label){
+            if(env("ARCHIVEFS_TEST_ODX_TRACE")!="1")return;
+            Trace trace{};
+            Handle handle{CreateFileW((dir/L"offload-source").c_str(),GENERIC_READ,FILE_SHARE_READ|FILE_SHARE_WRITE|FILE_SHARE_DELETE,nullptr,OPEN_EXISTING,FILE_ATTRIBUTE_NORMAL,nullptr)};
+            check(handle.value!=INVALID_HANDLE_VALUE,"trace source handle");
+            constexpr DWORD query=CTL_CODE(FILE_DEVICE_FILE_SYSTEM,0xB01,METHOD_BUFFERED,FILE_READ_DATA);
+            check(DeviceIoControl(handle.value,query,nullptr,0,&trace,sizeof(trace),&done,nullptr)&&done==sizeof(trace),"query test driver trace");
+            std::cout<<label<<": sequence="<<trace.fields[0]<<" read/write="<<trace.fields[1]<<"/"<<trace.fields[2]
+                <<" forwarded="<<trace.fields[3]<<"/"<<trace.fields[4]<<" completed="<<trace.fields[5]<<"/"<<trace.fields[6]
+                <<" rejection="<<trace.fields[7]<<"/"<<trace.fields[8]<<" lengths="<<trace.ranges[0]<<"/"<<trace.ranges[1]
+                <<" file sizes="<<trace.ranges[2]<<"/"<<trace.ranges[3]<<std::endl;
+            const auto n=static_cast<std::uint32_t>(trace.fields[0]);
+            for(auto i=n>64?n-64:0u;i<n;++i)std::cout<<"FSCTL "<<std::hex<<trace.events[i%64][0]<<" status "<<trace.events[i%64][1]<<std::dec<<'\n';
+            FILE_REMOTE_PROTOCOL_INFO protocol{};
+            if(GetFileInformationByHandleEx(handle.value,FileRemoteProtocolInfo,&protocol,sizeof(protocol)))
+                std::cout<<"Remote protocol="<<protocol.Protocol<<", flags="<<protocol.Flags<<std::endl;
+            else std::cout<<"FileRemoteProtocolInfo error="<<GetLastError()<<std::endl;
+        };
+        snapshot("Before CopyFile");
         auto before=counted->offloads.load();
         auto reads=counted->source_reads.load();
         check(CopyFileW((dir/L"offload-source").c_str(),(dir/L"copyfile-target").c_str(),TRUE)!=0,"ordinary Windows CopyFile");
         check(read(*remote,"/copyfile-target")==source_data,"ordinary Windows copied bytes");
         std::cout<<"Windows copy engine: conditional copies="<<(counted->offloads-before)
                  <<", source data reads="<<(counted->source_reads-reads)<<'\n';
+        snapshot("After CopyFile");
         check(counted->offloads>before&&counted->source_reads==reads,"ordinary Windows copy used ODX");
         remote->remove("/copyfile-target",false);
     }
