@@ -11,6 +11,7 @@
 #include <archive.h>
 #include <archive_entry.h>
 #include <random>
+#include <atomic>
 #include <algorithm>
 #include <array>
 #include <cstdlib>
@@ -137,13 +138,39 @@ void test_s3_markers(RemoteTransport& t,std::string_view phase){
     std::cout<<"PASS S3 marker phase "<<phase<<'\n';
 }
 #ifdef ARCHIVEFS_WITH_WINFSP
+// Count network data reads and completed conditional copy requests separately
+// from the verification client.
+struct CountingRemote final : RemoteTransport {
+    std::shared_ptr<RemoteTransport> transport;
+    std::atomic<unsigned> source_reads{0}, offloads{0};
+    explicit CountingRemote(std::shared_ptr<RemoteTransport> t):transport(std::move(t)){}
+    RemoteStat stat(std::string_view p)override{return transport->stat(p);}
+    std::vector<RemoteStat> list(std::string_view p)override{return transport->list(p);}
+    void read(std::string_view p,std::uint64_t o,std::span<std::byte> b,std::string_view r)override{
+        if(p=="/offload-source")++source_reads;transport->read(p,o,b,r);
+    }
+    bool write_at(std::string_view p,std::uint64_t o,std::span<const std::byte> b,std::string_view r)override{return transport->write_at(p,o,b,r);}
+    bool resize(std::string_view p,std::uint64_t n)override{return transport->resize(p,n);}
+    bool supports_time_update(bool a,bool m)const noexcept override{return transport->supports_time_update(a,m);}
+    bool set_times(std::string_view p,std::optional<std::int64_t> a,std::optional<std::int64_t> m)override{return transport->set_times(p,a,m);}
+    void replace(std::string_view p,std::uint64_t n,const RemoteInput& in,std::string_view r,bool e)override{transport->replace(p,n,in,r,e);}
+    void mkdir(std::string_view p)override{transport->mkdir(p);}
+    void remove(std::string_view p,bool d)override{transport->remove(p,d);}
+    void rename(std::string_view a,std::string_view b,bool r)override{transport->rename(a,b,r);}
+    bool copy(std::string_view a,std::string_view b,bool r)override{return transport->copy(a,b,r);}
+    bool supports_versioned_copy()const noexcept override{return transport->supports_versioned_copy();}
+    bool copy_versioned(std::string_view a,std::string_view b,std::uint64_t n,std::string_view r,std::string_view d)override{
+        bool result=transport->copy_versioned(a,b,n,r,d);if(result)++offloads;return result;
+    }
+};
 void test_s3_mount(RemoteConnection c){
     namespace fs=std::filesystem;
     c.cache_mode="auto";c.cache_mib=8;c.read_cache_mib=1;c.metadata_seconds=0;
     auto cache=fs::temp_directory_path()/("archivefs-mounted-s3-"+std::to_string(std::random_device{}()));
     struct Cleanup{fs::path path;~Cleanup(){std::error_code ec;fs::remove_all(path,ec);}} cleanup{cache};
     auto remote=make_remote_transport(c);
-    auto p=remote_projection(RemoteProtocol::s3,{c},cache);
+    auto counted=std::make_shared<CountingRemote>(make_remote_transport(c));
+    auto p=remote_projection(RemoteProtocol::s3,{c},cache,{},[&](RemoteConnection){return counted;});
     auto ns=namespace_projection();ns->replace_routes({{u"s3",p}});
     NativeMount share(p,u"",u"\\$sfs\\s3");
     NativeMount root(ns,u"",u"\\$sfs\\root");
@@ -217,6 +244,17 @@ void test_s3_mount(RemoteConnection c){
         check(DeviceIoControl(dst.value,write_control,&write,sizeof(write),&result,sizeof(result),&done,nullptr)!=0&&
               done==sizeof(result)&&result.length==source_data.size(),"transfer offload token");
         check(read(*remote,"/offload-target")==source_data,"offload bytes committed");
+    }
+    check(counted->offloads==1&&counted->source_reads==0,"offload performed without downloading source");
+    if(native_odx){
+        auto before=counted->offloads.load();
+        auto reads=counted->source_reads.load();
+        check(CopyFileW((dir/L"offload-source").c_str(),(dir/L"copyfile-target").c_str(),TRUE)!=0,"ordinary Windows CopyFile");
+        check(read(*remote,"/copyfile-target")==source_data,"ordinary Windows copied bytes");
+        std::cout<<"Windows copy engine: conditional copies="<<(counted->offloads-before)
+                 <<", source data reads="<<(counted->source_reads-reads)<<'\n';
+        check(counted->offloads>before&&counted->source_reads==reads,"ordinary Windows copy used ODX");
+        remote->remove("/copyfile-target",false);
     }
     remote->remove("/offload-source",false);remote->remove("/offload-target",false);
     std::cout<<"PASS WinFsp "<<(native_odx?"native ODX FSCTLs":"private offload controls")<<", token validation and access checks\n";

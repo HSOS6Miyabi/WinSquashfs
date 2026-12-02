@@ -38,7 +38,42 @@ jobs:
           python native/winfsp-odx/apply.py .deps/winfsp-odx
           if($LASTEXITCODE){exit $LASTEXITCODE}
           ./native/winfsp-odx/build.ps1 -Source .deps/winfsp-odx -KitRoot .deps/unc-wdk -OutputDirectory artifacts/odx
+      - uses: actions/cache@v4
+        with:
+          path: artifacts/winfsp.msi
+          key: archivefs-winfsp-msi-v1-${{ hashFiles('Directory.Build.props') }}
+      - name: Install WinFsp runtime and SDK
+        shell: pwsh
+        run: ./scripts/install-winfsp.ps1 -Architecture arm64
+      - uses: actions/cache@v4
+        with:
+          path: .deps/vcpkg-installed
+          key: archivefs-core-static-md-v2-arm64-windows-11-arm
+      - name: Build native S3 integration test
+        shell: pwsh
+        run: |
+          $vcpkg=$env:VCPKG_INSTALLATION_ROOT
+          if(!$vcpkg){$vcpkg=$env:VCPKG_ROOT}
+          if(!$vcpkg){throw 'vcpkg not found'}
+          $ports=Join-Path $PWD '.deps/vcpkg-installed'
+          & "$vcpkg/vcpkg.exe" install 'libarchive[core,bzip2,lz4,lzma,zstd]' nlohmann-json xxhash 'curl[core,ssl]' 'libxml2[core]' 'libssh2[core,zlib]' --classic --recurse --triplet=arm64-windows-static-md "--x-install-root=$ports"
+          if($LASTEXITCODE){exit $LASTEXITCODE}
+          cmake -S native/cpp -B build/odx-live -G Ninja -DCMAKE_BUILD_TYPE=Release "-DCMAKE_TOOLCHAIN_FILE=$vcpkg/scripts/buildsystems/vcpkg.cmake" "-DVCPKG_TARGET_TRIPLET=arm64-windows-static-md" "-DVCPKG_INSTALLED_DIR=$ports" -DCMAKE_MSVC_RUNTIME_LIBRARY=MultiThreadedDLL -DARCHIVEFS_WITH_DWARFS=OFF -DBUILD_TESTING=ON -DVCPKG_MANIFEST_MODE=OFF
+          if($LASTEXITCODE){exit $LASTEXITCODE}
+          cmake --build build/odx-live --target remote_server_tests --parallel 4
+          if($LASTEXITCODE){exit $LASTEXITCODE}
+          python -m pip install 'moto[server]' boto3
+          if($LASTEXITCODE){exit $LASTEXITCODE}
+      - name: Test standard ODX requests through a live Windows driver
+        shell: pwsh
+        run: ./native/winfsp-odx/ci-test.ps1 -Driver artifacts/odx/winfsp-a64.sys -TestExecutable build/odx-live/remote_server_tests.exe
+      - name: Collect kernel diagnostics
+        if: always()
+        shell: pwsh
+        run: |
+          Get-WinEvent -LogName Microsoft-Windows-CodeIntegrity/Operational -MaxEvents 25 -ErrorAction SilentlyContinue | Format-List TimeCreated,Id,Message
       - uses: actions/upload-artifact@v4
         with:
           name: winfsp-odx-arm64-test
           path: artifacts/odx/winfsp-a64.sys
+          if-no-files-found: error
