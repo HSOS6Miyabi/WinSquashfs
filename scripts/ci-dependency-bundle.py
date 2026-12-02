@@ -248,9 +248,23 @@ def verify(path):
     kind, key = manifest["kind"], manifest["key"]
     if path.name != asset_name(kind, key):
         raise ValueError("Incorrect dependency bundle filename")
+    source_commit = manifest["source_commit"]
+    if not re.fullmatch(r"[0-9a-f]{40}", source_commit):
+        raise ValueError("Invalid dependency source commit")
     with tempfile.TemporaryDirectory() as tmp:
         unpack(path, Path(tmp), kind, key)
-    return kind, key
+    return kind, key, source_commit
+
+def validate_release_sources(repo, release, sources):
+    if len(sources) != 1:
+        raise ValueError("Dependency bundles must share one source commit")
+    source = next(iter(sources))
+    target = release.get("target_commitish", "")
+    if not re.fullmatch(r"[0-9a-f]{40}", target):
+        raise ValueError("Latest product Release must target a full source commit")
+    comparison = api_json("repos/" + repo + "/compare/" + target + "..." + source)
+    if comparison.get("status") not in ("ahead", "identical"):
+        raise ValueError("Dependency bundle source predates the latest product Release")
 
 def publish(directory, repo):
     ref = os.environ.get("GITHUB_REF", "")
@@ -264,10 +278,11 @@ def publish(directory, repo):
     release = get_release(repo)
     if release is None:
         raise ValueError("A published product Release is required before dependency bundles can be published")
+    validate_release_sources(repo, release, {item[2] for item in verified.values()})
     def gh(*args):
         subprocess.run(["gh", *args, "--repo", repo], check=True)
     tag = release["tag_name"]
-    for path, (kind, key) in verified.items():
+    for path, (kind, key, _) in verified.items():
         asset = find_asset(repo, path.name)
         if asset is None:
             gh("release", "upload", tag, str(path))
