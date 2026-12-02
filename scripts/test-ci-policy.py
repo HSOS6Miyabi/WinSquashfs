@@ -48,9 +48,26 @@ require(
 )
 require(
     native,
-    "if: ${{ always() && needs.publish-dependency-bundles.result == 'success' }}",
-    "published dependency verification must survive a deliberately skipped release job",
+    "needs: [publish-dependency-bundles, erofs-native]",
+    "published dependency verification must use the EROFS producer output",
 )
+require(
+    native,
+    "needs.publish-dependency-bundles.result == 'success' && needs.erofs-native.result == 'success'",
+    "published dependency verification must require successful publication and EROFS production",
+)
+require(
+    native,
+    "EROFS_KEY: ${{ needs.erofs-native.outputs.cache_key }}",
+    "published EROFS restore must reuse the producer cache key across operating systems",
+)
+require(
+    native,
+    "mkdwarfs --help",
+    "published DwarFS restore must launch mkdwarfs with a supported help option",
+)
+if "mkdwarfs.exe --version" in native:
+    raise SystemExit("published DwarFS restore uses unsupported --version option")
 require(
     native,
     "!(github.ref == 'refs/heads/main' &&",
