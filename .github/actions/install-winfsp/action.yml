@@ -1,0 +1,33 @@
+name: Install verified WinFsp
+description: Reuse and verify the MSI selected by Directory.Build.props
+inputs:
+  architecture:
+    description: Target application architecture
+    required: false
+    default: x64
+runs:
+  using: composite
+  steps:
+    - name: Read WinFsp version and SHA-256
+      id: version
+      shell: pwsh
+      run: |
+        $props=([xml](Get-Content Directory.Build.props -Raw)).Project.PropertyGroup
+        $version=[string]$props.WinFspRuntimeVersion
+        $digest=([string]$props.WinFspMsiSha256).ToUpperInvariant()
+        if($version -notmatch '^\d+\.\d+\.\d+$' -or $digest -notmatch '^[0-9A-F]{64}$'){throw 'Invalid WinFsp dependency pins'}
+        "version=$version" >> $env:GITHUB_OUTPUT
+        "sha256=$digest" >> $env:GITHUB_OUTPUT
+    - name: Restore WinFsp installer
+      uses: actions/cache@v4
+      with:
+        path: artifacts/winfsp.msi
+        key: archivefs-winfsp-msi-v3-${{ steps.version.outputs.version }}-${{ steps.version.outputs.sha256 }}
+        restore-keys: |
+          archivefs-winfsp-msi-v2-
+          archivefs-winfsp-msi-v1-
+    - name: Verify and install WinFsp
+      shell: pwsh
+      env:
+        ARCHIVEFS_TARGET_ARCH: ${{ inputs.architecture }}
+      run: ./scripts/install-winfsp.ps1 -Architecture $env:ARCHIVEFS_TARGET_ARCH

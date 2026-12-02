@@ -1,8 +1,13 @@
 name: WinArchiveFSPro native build and integration
 on:
   push:
-    branches: ['main']
+    branches: ['main', 'ci/**']
     tags: ['v*']
+    paths-ignore:
+      - '**/*.md'
+      - 'docs/**'
+  pull_request:
+    branches: ['main']
     paths-ignore:
       - '**/*.md'
       - 'docs/**'
@@ -19,8 +24,8 @@ on:
 permissions:
   contents: read
 concurrency:
-  group: native-build-${{ github.ref }}
-  cancel-in-progress: ${{ github.ref == 'refs/heads/main' }}
+  group: native-build-${{ github.ref }}-${{ (startsWith(github.ref, 'refs/tags/v') || (github.event_name == 'push' && (contains(github.event.head_commit.message, '[release]') || contains(github.event.head_commit.message, '[full-ci]'))) || (github.event_name == 'workflow_dispatch' && (inputs.full_validation || inputs.publish))) && 'full' || 'quick' }}
+  cancel-in-progress: ${{ !(startsWith(github.ref, 'refs/tags/v') || (github.event_name == 'push' && (contains(github.event.head_commit.message, '[release]') || contains(github.event.head_commit.message, '[full-ci]'))) || (github.event_name == 'workflow_dispatch' && (inputs.full_validation || inputs.publish))) }}
 jobs:
   mode:
     runs-on: ubuntu-latest
@@ -29,7 +34,7 @@ jobs:
     steps:
       - id: select
         shell: bash
-        run: echo "full=${{ startsWith(github.ref, 'refs/tags/v') || contains(github.event.head_commit.message, '[release]') || (github.event_name == 'workflow_dispatch' && (inputs.full_validation || inputs.publish)) }}" >> "$GITHUB_OUTPUT"
+        run: echo "full=${{ startsWith(github.ref, 'refs/tags/v') || (github.event_name == 'push' && (contains(github.event.head_commit.message, '[release]') || contains(github.event.head_commit.message, '[full-ci]'))) || (github.event_name == 'workflow_dispatch' && (inputs.full_validation || inputs.publish)) }}" >> "$GITHUB_OUTPUT"
   erofs-native:
     needs: mode
     if: needs.mode.outputs.full == 'true'
@@ -67,7 +72,7 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
-      - name: Restore tested x64 native tools
+      - name: Restore x64 native tools
         id: native-x64
         uses: actions/cache/restore@v4
         with:
@@ -85,7 +90,7 @@ jobs:
         if: steps.native-x64.outputs.cache-hit != 'true'
         shell: msys2 {0}
         run: bash scripts/build-native.sh
-      - name: Validate tested x64 native tools
+      - name: Verify x64 native tool files
         shell: pwsh
         run: |
           foreach($file in @(
@@ -110,16 +115,7 @@ jobs:
         with:
           name: erofs-native
           path: artifacts/native
-      - name: Restore verified WinFsp installer
-        uses: actions/cache@v4
-        with:
-          path: artifacts/winfsp.msi
-          key: archivefs-winfsp-msi-v2-2.2.26323-36CE01F9EEDBBE68
-          restore-keys: |
-            archivefs-winfsp-msi-v1-
-      - name: Install WinFsp SDK and driver
-        shell: pwsh
-        run: ./scripts/install-winfsp.ps1
+      - uses: ./.github/actions/install-winfsp
       - uses: ilammy/msvc-dev-cmd@v1
       - name: Restore compiler cache
         id: compiler-cache
@@ -294,16 +290,7 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
-      - name: Restore verified WinFsp installer
-        uses: actions/cache@v4
-        with:
-          path: artifacts/winfsp.msi
-          key: archivefs-winfsp-msi-v2-2.2.26323-36CE01F9EEDBBE68
-          restore-keys: |
-            archivefs-winfsp-msi-v1-
-      - name: Install WinFsp SDK
-        shell: pwsh
-        run: ./scripts/install-winfsp.ps1
+      - uses: ./.github/actions/install-winfsp
       - uses: ilammy/msvc-dev-cmd@v1
       - name: Restore compiler cache
         id: compiler-cache
@@ -347,16 +334,18 @@ jobs:
         shell: pwsh
         run: ./native/cpp/scripts/build.ps1 -Stage Tests
       - name: Cache WinUI NuGet packages
+        if: needs.mode.outputs.full != 'true'
         uses: actions/cache@v4
         with:
           path: ~/.nuget/packages
-          key: archivefs-winui-quick-v1-x64-${{ hashFiles('native/cpp/gui/WinArchiveFSPro.vcxproj') }}
+          key: archivefs-winui-v1-x64-${{ hashFiles('native/cpp/gui/WinArchiveFSPro.vcxproj') }}
       - name: Compile WinUI against tested core
+        if: needs.mode.outputs.full != 'true'
         shell: pwsh
         run: |
           $core=(Resolve-Path '.deps/archivefs-test/archivefs_core.lib').Path
           $out=Join-Path $PWD 'artifacts/quick-ui'
-          msbuild native/cpp/gui/WinArchiveFSPro.vcxproj /restore /m /p:Configuration=Release /p:Platform=x64 "/p:ArchiveFSCoreLib=$core" "/p:OutDir=$out/" /p:WindowsAppSDKSelfContained=true
+          msbuild native/cpp/gui/WinArchiveFSPro.vcxproj /restore /m /p:Configuration=Release /p:Platform=x64 "/p:ArchiveFSCoreLib=$core" "/p:OutDir=$out/" /p:WindowsAppSDKSelfContained=false
           if($LASTEXITCODE){exit $LASTEXITCODE}
           if(!(Test-Path "$out/WinArchiveFSPro.exe")){throw 'Missing quick WinUI build'}
       - name: Test S3 object storage through WinFsp

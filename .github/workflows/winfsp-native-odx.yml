@@ -56,15 +56,9 @@ jobs:
           python native/winfsp-odx/apply.py .deps/winfsp-odx
           if($LASTEXITCODE){exit $LASTEXITCODE}
           ./native/winfsp-odx/build.ps1 -Source .deps/winfsp-odx -KitRoot .deps/unc-wdk -OutputDirectory artifacts/odx -Trace
-      - uses: actions/cache@v4
+      - uses: ./.github/actions/install-winfsp
         with:
-          path: artifacts/winfsp.msi
-          key: archivefs-winfsp-msi-v2-2.2.26323-36CE01F9EEDBBE68
-          restore-keys: |
-            archivefs-winfsp-msi-v1-
-      - name: Install WinFsp runtime and SDK
-        shell: pwsh
-        run: ./scripts/install-winfsp.ps1 -Architecture arm64
+          architecture: arm64
       - uses: actions/cache@v4
         with:
           path: .deps/vcpkg-installed

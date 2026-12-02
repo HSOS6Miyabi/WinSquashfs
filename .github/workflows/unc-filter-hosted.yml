@@ -21,15 +21,9 @@ jobs:
         run: |
           $boot=bcdedit.exe /enum '{current}' | Out-String
           if($LASTEXITCODE -or $boot -notmatch '(?im)^\s*testsigning\s+Yes\s*$'){throw 'The hosted test requires existing test-signing mode'}
-      - uses: actions/cache@v4
+      - uses: ./.github/actions/install-winfsp
         with:
-          path: artifacts/winfsp.msi
-          key: archivefs-winfsp-msi-v2-2.2.26323-36CE01F9EEDBBE68
-          restore-keys: |
-            archivefs-winfsp-msi-v1-
-      - name: Install WinFsp
-        shell: pwsh
-        run: ./scripts/install-winfsp.ps1 -Architecture arm64
+          architecture: arm64
       - uses: ilammy/msvc-dev-cmd@v1
         with:
           arch: arm64

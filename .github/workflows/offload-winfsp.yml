@@ -15,16 +15,7 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
-      - name: Restore verified WinFsp installer
-        uses: actions/cache@v4
-        with:
-          path: artifacts/winfsp.msi
-          key: archivefs-winfsp-msi-v2-2.2.26323-36CE01F9EEDBBE68
-          restore-keys: |
-            archivefs-winfsp-msi-v1-
-      - name: Install WinFsp SDK
-        shell: pwsh
-        run: ./scripts/install-winfsp.ps1
+      - uses: ./.github/actions/install-winfsp
       - uses: ilammy/msvc-dev-cmd@v1
       - name: Restore compiler cache
         id: compiler-cache
