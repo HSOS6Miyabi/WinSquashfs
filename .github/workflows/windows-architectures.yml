@@ -35,8 +35,8 @@ jobs:
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 65
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
         with:
           python-version: '3.12'
       - uses: ./.github/actions/install-winfsp
@@ -61,7 +61,7 @@ jobs:
             'CMAKE_C_COMPILER_LAUNCHER=sccache' >> $env:GITHUB_ENV
             'CMAKE_CXX_COMPILER_LAUNCHER=sccache' >> $env:GITHUB_ENV
           }
-      - uses: actions/cache@v4
+      - uses: actions/cache@v6
         with:
           path: .deps/vcpkg-installed
           key: archivefs-core-static-md-v2-${{ matrix.arch }}-${{ matrix.runner }}
@@ -84,7 +84,7 @@ jobs:
           ctest --test-dir build/architecture --output-on-failure --parallel $jobs
           if($LASTEXITCODE){exit $LASTEXITCODE}
       - name: Restore verified 7-Zip test installer
-        uses: actions/cache@v4
+        uses: actions/cache@v6
         with:
           path: artifacts/7zip-test/${{ matrix.arch }}
           key: archivefs-7zip-26.00-${{ matrix.arch }}-v1
@@ -93,7 +93,7 @@ jobs:
         run: ./native/cpp/scripts/test-sevenzip.ps1 -Architecture ${{ matrix.arch }} -Cli build/architecture/archivefs-read.exe
       - name: Cache WinUI NuGet packages
         if: inputs.compile_gui
-        uses: actions/cache@v4
+        uses: actions/cache@v6
         with:
           path: ~/.nuget/packages
           key: archivefs-winui-v1-${{ matrix.arch }}-${{ hashFiles('native/cpp/gui/WinArchiveFSPro.vcxproj') }}
