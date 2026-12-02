@@ -24,7 +24,10 @@ New-Item -ItemType Directory -Force $deps,$dist | Out-Null
 $flags = @('-G','Ninja','-DCMAKE_BUILD_TYPE=Release',"-DCMAKE_TOOLCHAIN_FILE=$toolchain","-DVCPKG_TARGET_TRIPLET=$triplet","-DVCPKG_INSTALLED_DIR=$ports",'-DCMAKE_MSVC_RUNTIME_LIBRARY=MultiThreadedDLL')
 if ($Stage -in @('All','ConfigureDependencies','Dependencies')) {
     if (!(Test-Path "$prefix/bin/mkdwarfs.exe") -or !(Test-Path "$prefix/lib/cmake/dwarfs/dwarfs-config.cmake")) {
+        $dwarfsCommit='cd45711fe6528eca4d4b8e11f851d45da41e57e1'
         if (!(Test-Path "$dwarfs/CMakeLists.txt")) { Invoke-Checked git @('clone','--branch','v0.15.10','--depth','1','--recursive','https://github.com/mhx/dwarfs.git',$dwarfs) }
+        $actualDwarfsCommit=(& git -C $dwarfs rev-parse HEAD | Out-String).Trim()
+        if ($LASTEXITCODE -or $actualDwarfsCommit -ne $dwarfsCommit) { throw "Unexpected DwarFS v0.15.10 source commit: $actualDwarfsCommit" }
         # The C++ reader shares the application's CRT and allocator. Upstream's
         # Windows defaults use the static CRT; set the two explicit overrides
         # to match the selected dynamic-CRT dependency triplet.
