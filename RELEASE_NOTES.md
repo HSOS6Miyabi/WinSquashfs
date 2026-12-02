@@ -1,6 +1,6 @@
-# WinArchiveFSPro 0.2.1
+# WinArchiveFSPro 0.2.2
 
-- Responsive archive browser, creation workspace and settings pages, including compact-window layouts.
-- Full-width advanced compression controls and clear source selection, with creation enabled when source and output are specified.
-- Consistent WinArchiveFSPro installer branding, high-DPI artwork and localized installer fonts.
-- Read-only and writable connections can coexist in the unified UNC namespace. Existing archive and remote filesystem paths remain compatible.
+- Adds the tested optional WinFsp 2.2 source extension for standard `FSCTL_OFFLOAD_READ` and `FSCTL_OFFLOAD_WRITE` on writable ArchiveFS disk mounts.
+- Preserves cache coherency before offloaded transfers and declines unsafe partial-range, locked, oplocked, image-mapped and read-only requests.
+- Validates Windows `CopyFileW` offload on ARM64 with S3 conditional server-side copy while retaining the ordinary copy path for the custom UNC namespace.
+- Keeps the production packages on the signed WinFsp 2.2 runtime. The optional ODX kernel extension remains a separately tested source integration until a production driver completes Microsoft signing.
