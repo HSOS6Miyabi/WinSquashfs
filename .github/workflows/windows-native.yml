@@ -178,6 +178,10 @@ jobs:
           $runtime=([xml](Get-Content Directory.Build.props -Raw)).Project.PropertyGroup.WinFspRuntimeVersion
           & $nsis "/DPRODUCT_VERSION=$version" "/DWINFSP_MIN_VERSION=$runtime.0" installer/WinArchiveFSPro.nsi
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
+      - name: Capture localized installer welcome pages
+        shell: powershell
+        timeout-minutes: 5
+        run: ./tests/installer-visual.ps1 -Setup artifacts/WinArchiveFSPro-Setup-x64.exe
       - name: Verify installed application
         timeout-minutes: 50
         shell: pwsh

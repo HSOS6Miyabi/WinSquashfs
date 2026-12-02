@@ -170,7 +170,8 @@ void test_s3_mount(RemoteConnection c){
     struct Cleanup{fs::path path;~Cleanup(){std::error_code ec;fs::remove_all(path,ec);}} cleanup{cache};
     auto remote=make_remote_transport(c);
     auto counted=std::make_shared<CountingRemote>(make_remote_transport(c));
-    auto p=remote_projection(RemoteProtocol::s3,{c},cache,{},[&](RemoteConnection){return counted;});
+    auto read_only=c;read_only.name="readonly";read_only.read_only=true;
+    auto p=remote_projection(RemoteProtocol::s3,{c,read_only},cache,{},[&](RemoteConnection){return counted;});
     auto ns=namespace_projection();ns->replace_routes({{u"s3",p}});
     NativeMount share(p,u"",u"\\$sfs\\s3");
     NativeMount root(ns,u"",u"\\$sfs\\root");
@@ -196,6 +197,29 @@ void test_s3_mount(RemoteConnection c){
     check(WriteFile(file.value,"0123456789",10,&done,nullptr)&&done==10,"S3 mounted write");
     check(FlushFileBuffers(file.value)!=0,"S3 mounted flush");
     check(read(*remote,"/empty/file +.txt")=="0123456789","S3 uploaded bytes");
+    {
+        const fs::path ro(L"\\\\$sfs\\root\\s3\\readonly\\empty");
+        const auto existing=ro/L"file +.txt";
+        constexpr DWORD sharing=FILE_SHARE_READ|FILE_SHARE_WRITE|FILE_SHARE_DELETE;
+        auto attr=GetFileAttributesW(existing.c_str());
+        check(attr!=INVALID_FILE_ATTRIBUTES&&(attr&FILE_ATTRIBUTE_READONLY),"read-only profile advertises read-only files");
+        attr=GetFileAttributesW((alias/L"empty"/L"file +.txt").c_str());
+        check(attr!=INVALID_FILE_ATTRIBUTES&&!(attr&FILE_ATTRIBUTE_READONLY),"writable profile advertises writable files");
+        Handle read_handle{CreateFileW(existing.c_str(),GENERIC_READ,sharing,nullptr,OPEN_EXISTING,FILE_ATTRIBUTE_NORMAL,nullptr)};
+        check(read_handle.value!=INVALID_HANDLE_VALUE,"open read-only profile for reading");
+        char content[10]{};
+        check(ReadFile(read_handle.value,content,10,&done,nullptr)&&done==10&&!std::memcmp(content,"0123456789",10),"read-only profile reads data");
+        read_handle.close();
+        Handle write_handle{CreateFileW(existing.c_str(),GENERIC_WRITE,sharing,nullptr,OPEN_EXISTING,FILE_ATTRIBUTE_NORMAL,nullptr)};
+        check(write_handle.value==INVALID_HANDLE_VALUE,"deny writable open through read-only profile");
+        Handle create_handle{CreateFileW((ro/L"forbidden.txt").c_str(),GENERIC_WRITE,sharing,nullptr,CREATE_NEW,FILE_ATTRIBUTE_NORMAL,nullptr)};
+        check(create_handle.value==INVALID_HANDLE_VALUE,"deny file creation through read-only profile");
+        check(!CreateDirectoryW((ro/L"forbidden-directory").c_str(),nullptr),"deny directory creation through read-only profile");
+        check(!DeleteFileW(existing.c_str()),"deny deletion through read-only profile");
+        check(!MoveFileExW(existing.c_str(),(ro/L"forbidden-rename.txt").c_str(),0),"deny rename through read-only profile");
+        check(read(*remote,"/empty/file +.txt")=="0123456789","read-only operations preserve remote file");
+        std::cout<<"PASS mixed read-only and writable profiles on one WinFsp namespace\n";
+    }
     seek(file.value,3);
     check(WriteFile(file.value,"AB",2,&done,nullptr)&&done==2,"S3 mounted random write");
     seek(file.value,2);char data[4]{};

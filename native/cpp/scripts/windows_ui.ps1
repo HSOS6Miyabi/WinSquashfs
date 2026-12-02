@@ -54,6 +54,21 @@ function Window($process,[string]$id){
     throw
   }
 }
+function Assert-ControlWithinWindow($w,[string]$id,[bool]$visible=$true){
+  $element=Control $w $id $false
+  $r=$element.Current.BoundingRectangle
+  $bounds=$w.Current.BoundingRectangle
+  if(($visible -and $element.Current.IsOffscreen) -or $r.Width -le 0 -or $r.Height -le 0 -or $r.Left -lt $bounds.Left-3 -or $r.Right -gt $bounds.Right+3){
+    throw "Control is clipped or outside the window: $id ($r)"
+  }
+  return $r
+}
+function Assert-AdvancedLayout($w){
+  $exp=Assert-ControlWithinWindow $w 'AdvancedParameters' $false
+  $scroll=Assert-ControlWithinWindow $w 'PageScroll'
+  if($exp.Width -lt $scroll.Width*0.8){throw "Advanced options width $($exp.Width) is too small for viewport $($scroll.Width)"}
+  Write-Host "PASS responsive advanced options width: $($exp.Width)"
+}
 function Invoke-Control($w,[string]$id){(Control $w $id).GetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern).Invoke()}
 function Set-Value($w,[string]$id,[string]$value){(Control $w $id).GetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern).SetValue($value)}
 function Value($w,[string]$id){(Control $w $id $false).GetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern).Current.Value}
@@ -438,6 +453,11 @@ try{
   $null=Wait-Until {(Items $w 'SourceList').Count -eq 2} 'two selected sources'
   $expected=if($Language -eq 'zh-CN'){'创建镜像'}else{'Create image'}
   if((Control $w 'CreateImage').Current.Name -ne $expected){throw ('Incorrect localized creation label: expected {0}; actual {1}' -f $expected,(Control $w 'CreateImage').Current.Name)}
+  $oldOutput=Value $w 'PackOutput'
+  Set-Value $w 'PackOutput' ''
+  $null=Wait-Until {!(Control $w 'CreateImage' $false).Current.IsEnabled} 'creation disabled without output'
+  Set-Value $w 'PackOutput' $oldOutput
+  $null=Control $w 'CreateImage'
   $images=@()
   foreach($format in @('SquashFS','DwarFS','EROFS')){
     Choose $w 'ImageFormat' $format
@@ -450,6 +470,10 @@ try{
       Choose $w 'PackCodec' 'xz'
       Choose $w 'PackCodec' 'gzip'
       Save-WindowScreenshot $p 'create-SquashFS-advanced'
+      Assert-AdvancedLayout $w
+      Save-WindowScreenshot $p 'create-advanced-compact' 820 560
+      $null=Assert-ControlWithinWindow $w 'CreateImage'
+      Save-WindowScreenshot $p 'create-advanced-restored'
       $advanced.Collapse()
     }
     Save-WindowScreenshot $p ('create-'+$format)
@@ -539,6 +563,11 @@ try{
   if((Control $w 'OpenMountedImage' $false).Current.IsEnabled){throw 'Open mount enabled without selection'}
   Save-WindowScreenshot $p 'mount-empty'
   Navigate $w 'NavTools'
+  Save-WindowScreenshot $p 'settings-light'
+  $null=Assert-ControlWithinWindow $w 'ExplorerIntegrationDescription'
+  Save-WindowScreenshot $p 'settings-compact' 820 560
+  $null=Assert-ControlWithinWindow $w 'ExplorerIntegrationDescription'
+  Save-WindowScreenshot $p 'settings-restored'
   Invoke-Control $w 'ThemeDark'
   $null=Wait-Until {(Get-Content $settings -Raw|ConvertFrom-Json).Theme -eq 'dark'} 'dark theme preference'
   Navigate $w 'NavBrowse'

@@ -6,3 +6,5 @@ artifacts/
 *.user
 *.squashfs
 *.sqfs
+installer/assets/header.bmp
+installer/assets/wizard.bmp
