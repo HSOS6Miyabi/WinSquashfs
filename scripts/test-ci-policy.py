@@ -69,6 +69,16 @@ require(
 if "ci-dependencies-v1" in bundle:
     raise SystemExit("legacy dependency prerelease cache policy returned")
 require(
+    native,
+    "Reject stale main publication before scheduling expensive jobs",
+    "main publication must reject stale source before expensive jobs",
+)
+require(
+    native,
+    "main_commit=\"$(git ls-remote origin refs/heads/main",
+    "mode must compare publication source with the current remote main head",
+)
+require(
     release,
     "git ls-remote origin refs/heads/main",
     "main-branch publication must verify the current remote head",
