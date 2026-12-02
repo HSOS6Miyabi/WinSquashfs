@@ -19,6 +19,8 @@ for arch in x64 x86 arm64; do
 done
 bash scripts/package-release.sh "$root/input" "$root/release" "$version"
 test "$(wc -l < "$root/release/SHA256SUMS.txt")" -eq 6
+test "$(find "$root/release" -maxdepth 1 -type f | wc -l)" -eq 7
+test -z "$(find "$root/release" -maxdepth 1 -type f -name 'archivefs-dependency-*' -print -quit)"
 for arch in x64 x86 arm64; do
   [[ "$(unzip -p "$root/release/WinArchiveFSPro-portable-$arch.zip" archivefs.exe)" == "$arch archivefs.exe" ]]
 done
@@ -28,4 +30,4 @@ if bash scripts/package-release.sh "$root/input" "$root/incomplete" "$version"; 
   exit 1
 fi
 test ! -e "$root/incomplete/SHA256SUMS.txt"
-echo "PASS three native distributions, SHA-256 checksums, archive integrity and rejection of incomplete builds"
+echo "PASS three native distributions, exact seven-file release set, SHA-256 checksums, archive integrity and rejection of incomplete builds"
