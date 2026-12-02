@@ -30,9 +30,9 @@
 ## 当前主分支验证
 
 - 当前 v0.2.3 候选源代码提交：`76076029c24772dfc36b37db6fa1098e10bd1bb3`
-- 当前完整验证已由该提交触发；GitHub Actions API 暂未返回本次运行编号。
+- 当前完整验证：GitHub Actions [46935575321](https://github.com/HSOS6Miyabi/WinSquashfs/actions/runs/46935575321)，正在运行；前置发布策略、Windows 核心、远程协议和 x86 架构兼容已通过。
 - UNC 过滤器专项复测：[46935392351](https://github.com/HSOS6Miyabi/WinSquashfs/actions/runs/46935392351) 已通过，覆盖 x64、x86 与 `x64_arm64` MSVC 环境及三架构驱动构建。
-- ARM64 WinFsp ODX 专项复测：[46935392352](https://github.com/HSOS6Miyabi/WinSquashfs/actions/runs/46935392352) 正在执行；已越过本地 MSVC 环境初始化和编译阶段。
+- ARM64 WinFsp ODX 专项复测：[46935392352](https://github.com/HSOS6Miyabi/WinSquashfs/actions/runs/46935392352) 已通过，验证本地 MSVC Action、实际驱动、标准 ODX 和 S3 条件服务器端复制。
 - 当前完整验证通过前，涉及 `afr$` / `afw$`、WinUI、Explorer、NSIS、远程文件系统、UNC 内核组件、三架构发行测试和长期依赖缓存的项目均保持“待测试”。
 - 既有拆分命名空间 ODX 完整验证：[46930422549](https://github.com/HSOS6Miyabi/WinSquashfs/actions/runs/46930422549) 已通过。
 - 既有四种原生依赖包的三架构长期缓存恢复验证：[46926205442](https://github.com/HSOS6Miyabi/WinSquashfs/actions/runs/46926205442) 已通过。
