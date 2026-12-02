@@ -30,4 +30,19 @@ SectionEnd
     $p = Start-Process -FilePath $setup -ArgumentList '/S' -Wait -PassThru
     if ($p.ExitCode -ne 0) { throw "NSIS test installer failed: $($p.ExitCode)" }
     Write-Host 'PASS NSIS compiler, required headers and generated installer'
-} finally { Remove-Item -LiteralPath $work -Recurse -Force }
+} finally {
+    # Antivirus scanning and installer shutdown can retain temporary handles.
+    for ($attempt = 0; $attempt -lt 20; $attempt++) {
+        if (!(Test-Path -LiteralPath $work)) { break }
+        try {
+            Remove-Item -LiteralPath $work -Recurse -Force -ErrorAction Stop
+            break
+        } catch {
+            if ($attempt -eq 19) {
+                Write-Warning "Temporary NSIS test files remain in RUNNER_TEMP: $($_.Exception.Message)"
+            } else {
+                Start-Sleep -Milliseconds 500
+            }
+        }
+    }
+}
