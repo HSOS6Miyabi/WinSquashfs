@@ -147,7 +147,7 @@ try {
     $alias='dist-'+[guid]::NewGuid().ToString('N').Substring(0,8)
     $settings=@{Root=$root;Alias=$alias;IncludeDrives=$false;IdleSeconds=0;MaxIdleImages=0;StartAtLogin=$false}
     [IO.File]::WriteAllText($settingsFile,($settings|ConvertTo-Json -Compress))
-    $unc='\\sfs$\'+$alias+'\测试镜像.squashfs\测试.txt'
+    $unc='\\afr$\'+$alias+'\测试镜像.squashfs\测试.txt'
     foreach($language in @('zh-CN','en-US')){
         $other=if($language -eq 'zh-CN'){'en-US'}else{'zh-CN'}
         [IO.File]::WriteAllText($languageFile,$language)
@@ -175,7 +175,7 @@ try {
     $agentStarted=$true
     Invoke-Cli unc-start|Out-Null
     if([ArchiveFSTray]::FindWindow('WinArchiveFSPro.Unc.Tray','WinArchiveFSPro UNC') -ne [IntPtr]::Zero){throw 'Disabled notification area window exists'}
-    if([Convert]::ToHexString([IO.File]::ReadAllBytes('\\sfs$\extra-dist\测试镜像.squashfs\测试.txt')) -ne '0001027FFF'){throw 'Additional directory alias read mismatch'}
+    if([Convert]::ToHexString([IO.File]::ReadAllBytes('\\afr$\extra-dist\测试镜像.squashfs\测试.txt')) -ne '0001027FFF'){throw 'Additional directory alias read mismatch'}
     $letter=$null
     foreach($c in [char[]]'ZYXWVUTSRQPONMLKJIHGFED'){if(![IO.Directory]::Exists(([string]$c+':\'))){$letter=[string]$c;break}}
     if(!$letter){throw 'No free letter for drive mapping test'}
