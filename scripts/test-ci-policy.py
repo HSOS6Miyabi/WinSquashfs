@@ -38,6 +38,11 @@ require(
 )
 require(
     native,
+    "if: ${{ always() && needs.publish-dependency-bundles.result == 'success' }}",
+    "published dependency verification must survive a deliberately skipped release job",
+)
+require(
+    native,
     "!(github.ref == 'refs/heads/main' &&",
     "release-candidate must exclude formal main-branch publication",
 )
