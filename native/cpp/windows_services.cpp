@@ -437,10 +437,18 @@ int run_agent(){
     std::vector<std::pair<std::u16string,std::shared_ptr<Projection>>> archive_routes;
     for(auto protocol:{RemoteProtocol::dav,RemoteProtocol::s3,RemoteProtocol::ftp,RemoteProtocol::ftps,RemoteProtocol::sftp,RemoteProtocol::scp}){
         auto kind=to_utf16(std::string(remote_protocol_name(protocol)));
-        auto projection=remote_projection(protocol,remote_connections,settings_directory()/L"remote-cache",
-            [notifications,kind](std::string_view error){notifications->error(kind+u" remote filesystem",to_utf16(error));});
-        add_route(kind,projection);
-        archive_routes.emplace_back(kind,projection);
+        auto report=[notifications,kind](std::string_view error){notifications->error(kind+u" remote filesystem",to_utf16(error));};
+        auto archive_projection=remote_projection(protocol,remote_connections,settings_directory()/L"remote-archive-cache",report);
+        archive_routes.emplace_back(kind,std::move(archive_projection));
+        for(bool read_only:{true,false}){
+            std::vector<RemoteConnection> selected;
+            for(auto const& connection:remote_connections)
+                if(connection.protocol==protocol&&connection.read_only==read_only)selected.push_back(connection);
+            if(selected.empty())continue;
+            auto cache=read_only?settings_directory()/L"remote-read-cache":settings_directory()/L"remote-cache";
+            auto projection=remote_projection(protocol,std::move(selected),cache,report);
+            add_route(kind,projection);
+        }
     }
     auto archive_namespace=namespace_projection();
     archive_namespace->replace_routes(std::move(archive_routes));

@@ -3,6 +3,7 @@
 #include "MainWindow.xaml.h"
 #include "archive_file_source.hpp"
 #include "remote_recovery.hpp"
+#include "../unc_alias_policy.hpp"
 #if __has_include("MainWindow.g.cpp")
 #include "MainWindow.g.cpp"
 #endif
@@ -88,7 +89,7 @@ hstring remote_protocol_title(RemoteProtocol protocol){
     return L"";
 }
 std::u16string remote_unc(const RemoteConnection& p){
-    return u"\\\\$sfs\\"+to_utf16(remote_protocol_name(p.protocol))+u"\\"+to_utf16(p.name);
+    return u"\\\\"+std::u16string(archive_namespace_host(!p.read_only))+u"\\"+to_utf16(remote_protocol_name(p.protocol))+u"\\"+to_utf16(p.name);
 }
 void remote_grid_columns(Grid const& grid,unsigned count){
     if(grid.ColumnDefinitions().Size()==count)return;
@@ -572,7 +573,7 @@ void MainWindow::unc_page(){auto children=body_.Children();children.Append(label
     extra_actions.Children().Append(button(tr(L"Remove alias",L"删除别名"),[extra,list,refresh]{auto i=list.SelectedIndex();if(i>=0&&static_cast<std::size_t>(i)<extra->size()){extra->erase(extra->begin()+i);refresh();}},L"RemoveExtraShare"));alias_editor.Children().Append(extra_actions);
     auto alias_expander=identify(Expander(),L"ExtraShareEditor");alias_expander.Header(box_value(tr(L"Additional directory aliases",L"其他目录别名")));alias_expander.Content(alias_editor);children.Append(alias_expander);
 Grid limits;limits.ColumnSpacing(12);for(int i=0;i<3;++i){ColumnDefinition col;col.Width(GridLength{1,GridUnitType::Star});limits.ColumnDefinitions().Append(col);}limits.Children().Append(idle);Grid::SetColumn(max,1);limits.Children().Append(max);Grid::SetColumn(memory,2);limits.Children().Append(memory);children.Append(limits);children.Append(total_memory);children.Append(drives);children.Append(login);children.Append(tray);children.Append(language);
-    identify(root,L"UncRoot");identify(alias,L"UncAlias");identify(drives,L"UncDrives");identify(login,L"UncLogin");identify(language,L"LanguageChoice");auto row=panel(true);row.Children().Append(button(tr(L"Save and apply",L"保存并应用"),[=,this]{try{auto s=settings_;s.root=fs::path(u16(root.Text()));s.alias=u16(alias.Text());s.idle_seconds=number(idle,86400);s.max_idle_images=number(max,1024);s.cache_mib=number(memory,4096);s.total_cache_mib=number(total_memory,4096);s.include_drives=checked(drives);s.start_at_login=checked(login);s.show_tray_icon=checked(tray);s.language=selected_text(language);s.extra_shares=*extra;run([this,s,state](std::stop_token t){bool running=agent_running();s.save();if(running){stop_agent(t);start_agent(t);}return [this,s,state]{settings_=s;state.Text(agent_running()?tr(L"Running",L"运行中"):tr(L"Stopped",L"已停止"));};},tr(L"Applying settings",L"正在应用设置"));}catch(...){report(std::current_exception());}},L"ApplyUnc"));row.Children().Append(button(tr(L"Start",L"启动"),[this,state]{run([this,state](std::stop_token t){start_agent(t);return [this,state]{state.Text(tr(L"Running",L"运行中"));};},tr(L"Starting UNC agent",L"正在启动后台进程"));},L"StartUnc"));row.Children().Append(button(tr(L"Stop",L"停止"),[this,state]{run([this,state](std::stop_token t){stop_agent(t);return [this,state]{state.Text(tr(L"Stopped",L"已停止"));};},tr(L"Stopping UNC agent",L"正在停止后台进程"));},L"StopUnc"));page_actions_.Children().Append(row);children.Append(label(L"\\\\sfs$\\path\\image.squashfs\n\\\\sfs$\\UNC\\server\\share\\image.dwarfs\n\\\\sfs.localhost\\C\\image.erofs"));}
+    identify(root,L"UncRoot");identify(alias,L"UncAlias");identify(drives,L"UncDrives");identify(login,L"UncLogin");identify(language,L"LanguageChoice");auto row=panel(true);row.Children().Append(button(tr(L"Save and apply",L"保存并应用"),[=,this]{try{auto s=settings_;s.root=fs::path(u16(root.Text()));s.alias=u16(alias.Text());s.idle_seconds=number(idle,86400);s.max_idle_images=number(max,1024);s.cache_mib=number(memory,4096);s.total_cache_mib=number(total_memory,4096);s.include_drives=checked(drives);s.start_at_login=checked(login);s.show_tray_icon=checked(tray);s.language=selected_text(language);s.extra_shares=*extra;run([this,s,state](std::stop_token t){bool running=agent_running();s.save();if(running){stop_agent(t);start_agent(t);}return [this,s,state]{settings_=s;state.Text(agent_running()?tr(L"Running",L"运行中"):tr(L"Stopped",L"已停止"));};},tr(L"Applying settings",L"正在应用设置"));}catch(...){report(std::current_exception());}},L"ApplyUnc"));row.Children().Append(button(tr(L"Start",L"启动"),[this,state]{run([this,state](std::stop_token t){start_agent(t);return [this,state]{state.Text(tr(L"Running",L"运行中"));};},tr(L"Starting UNC agent",L"正在启动后台进程"));},L"StartUnc"));row.Children().Append(button(tr(L"Stop",L"停止"),[this,state]{run([this,state](std::stop_token t){stop_agent(t);return [this,state]{state.Text(tr(L"Stopped",L"已停止"));};},tr(L"Stopping UNC agent",L"正在停止后台进程"));},L"StopUnc"));page_actions_.Children().Append(row);children.Append(label(L"\\\\afr$\\path\\image.squashfs\n\\\\afr$\\UNC\\server\\share\\image.dwarfs\n\\\\afr$\\C\\image.erofs"));}
 void MainWindow::device_page(){
     auto children=body_.Children();children.Append(label(tr(L"Connected devices",L"设备管理"),24));
     try{settings_=Settings::load();}catch(...){report(std::current_exception());}
@@ -598,7 +599,7 @@ void MainWindow::device_page(){
     refresh_button.Click([refresh](auto const&,auto const&){refresh();});
     auto root_buttons=panel(true);
     for(auto const& kind:{std::u16string(u"mtp"),std::u16string(u"adb"),std::u16string(u"adb.r")}){
-        auto path=u"\\\\sfs$\\"+kind;
+        auto path=u"\\\\afr$\\"+kind;
         root_buttons.Children().Append(button(text(kind),[this,path]{
             run([path](std::stop_token token){start_agent(token);open_in_explorer(path);return std::function<void()>{};},tr(L"Opening device namespace",L"正在打开设备目录"));
         },kind==u"mtp"?L"OpenMtp":kind==u"adb"?L"OpenAdb":L"OpenAdbRoot"));
@@ -637,7 +638,7 @@ fire_and_forget MainWindow::refresh_devices(Settings settings,ListView list,std:
                 auto devices=list_connected_devices(provider);
                 if(devices.empty())result.emplace_back(kind+u": "+(chinese?u"没有连接的设备":u"No connected devices"),u"");
                 for(auto& d:devices){
-                    auto path=u"\\\\sfs$\\"+kind+u"\\"+d.component;
+                    auto path=u"\\\\afr$\\"+kind+u"\\"+d.component;
                     result.emplace_back(path+u"  ·  "+to_utf16(d.device.state),path);
                 }
             }catch(const std::exception& e){
@@ -750,11 +751,14 @@ void MainWindow::remote_page(){
     children.Append(label(tr(L"Manage saved storage connections and open their files in File Explorer. Passwords and tokens are encrypted for this Windows user.",L"管理已保存的存储连接，并在资源管理器中访问文件。密码和令牌使用当前 Windows 用户的凭据加密。")));
     auto profiles=std::make_shared<std::vector<RemoteConnection>>(load_remote_connections());
     auto new_button=button(tr(L"New connection",L"新建连接"),[this,profiles]{try{remote_editor(*profiles,-1);}catch(...){report(std::current_exception());}},L"RemoteNew");accent(new_button);
-    auto open_root=button(tr(L"Open namespace root",L"打开统一根目录"),[this]{
-        run([](std::stop_token stop){start_agent(stop);open_in_explorer(u"\\\\$sfs\\root");return std::function<void()>{};},tr(L"Opening namespace",L"正在打开统一目录"));
-    },L"RemoteOpenRoot");
+    auto open_read_root=button(tr(L"Open read-only root",L"打开只读根目录"),[this]{
+        run([](std::stop_token stop){start_agent(stop);open_in_explorer(u"\\\\afr$\\root");return std::function<void()>{};},tr(L"Opening read-only namespace",L"正在打开只读目录"));
+    },L"RemoteOpenReadRoot");
+    auto open_write_root=button(tr(L"Open writable root",L"打开可写根目录"),[this]{
+        run([](std::stop_token stop){start_agent(stop);open_in_explorer(u"\\\\afw$\\root");return std::function<void()>{};},tr(L"Opening writable namespace",L"正在打开可写目录"));
+    },L"RemoteOpenWriteRoot");
     page_actions_.Orientation(Orientation::Vertical);
-    page_actions_.Children().Append(remote_grid({new_button,open_root},2,168));
+    page_actions_.Children().Append(remote_grid({new_button,open_read_root,open_write_root},3,168));
     auto saved=panel();saved.Children().Append(label(tr(L"Saved connections",L"已保存的连接"),18));
     auto list=identify(ListView(),L"RemoteConnections");
     list.SelectionMode(ListViewSelectionMode::Single);
@@ -1029,7 +1033,7 @@ void MainWindow::remote_editor(std::vector<RemoteConnection> profiles,int index)
         auto error=validate();validation.Text(error);validation.Visibility(error.empty()?Visibility::Collapsed:Visibility::Visible);save.IsEnabled(error.empty());test.IsEnabled(error.empty());
         probe.IsEnabled(ssh_protocol&&!endpoint.Text().empty()&&!user.Text().empty());
         if(name.Text().empty())unc.Text(tr(L"The UNC path will appear here.",L"将在此处显示 UNC 路径。"));
-        else unc.Text(tr(L"UNC path: ",L"UNC 路径：")+text(u"\\\\$sfs\\"+to_utf16(remote_protocol_name(p))+u"\\"+u16(name.Text())));
+        else unc.Text(tr(L"UNC path: ",L"UNC 路径：")+text(u"\\\\"+std::u16string(archive_namespace_host(!ro))+u"\\"+to_utf16(remote_protocol_name(p))+u"\\"+u16(name.Text())));
         // ValueChanged can be raised while a number editor commits its text.
         // Retain the result for an unchanged profile and identify stale results.
         if(*tested_profile){

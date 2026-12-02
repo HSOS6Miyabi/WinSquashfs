@@ -184,7 +184,7 @@ int cli(std::vector<std::u16string> args) {
         return 0;
     }
     if(command==u"doctor"&&args.size()==1){std::cout<<winfsp_runtime_info()<<'\n';return 0;}
-    if(command==u"unc-start"&&args.size()==1){ConsoleCancellation c;start_agent(c.stop.get_token());auto cfg=Settings::load();for(auto& s:cfg.shares())std::cout<<to_utf8(u"\\\\"+s.server+u"\\"+s.name)<<'\n';for(auto& kind:enabled_device_shares(cfg))std::cout<<to_utf8(u"\\\\sfs$\\"+kind)<<'\n';return 0;}
+    if(command==u"unc-start"&&args.size()==1){ConsoleCancellation c;start_agent(c.stop.get_token());auto cfg=Settings::load();for(auto& s:cfg.shares())std::cout<<to_utf8(u"\\\\"+s.server+u"\\"+s.name)<<'\n';for(auto& kind:enabled_device_shares(cfg))std::cout<<to_utf8(u"\\\\afr$\\"+kind)<<'\n';return 0;}
     if(command==u"remote-copy"&&(args.size()==5||args.size()==6)){
         copy_remote_file(to_utf8(args[1]),to_utf8(args[2]),to_utf8(args[3]),to_utf8(args[4]),args.size()==6&&args[5]==u"--replace");return 0;
     }
