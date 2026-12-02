@@ -60,11 +60,13 @@ jobs:
                   raise SystemExit("Dependency producer has not passed its tests: " + name)
           require("erofs-native", ["Prepare erofs-x64 dependency bundle"])
           require("windows", ["Verify x64 native tool files", "Prepare native-x64 dependency bundle",
+                              "Prepare dwarfs-x64 dependency bundle",
                               "Build and test native applications", "Test real archives and mounted filesystem"])
           for arch, runner, compiler in [("x86", "windows-2025", "MINGW32"), ("arm64", "windows-11-arm", "CLANGARM64")]:
               match = f"alternate-distributions / native-readers ({runner}, {arch}, {compiler},"
               producer = next(j["name"] for j in jobs if j["name"].startswith(match))
-              require(producer, ["Test actual decoders and architecture", f"Prepare decoders-{arch} dependency bundle"])
+              require(producer, ["Test actual decoders and architecture", f"Prepare decoders-{arch} dependency bundle",
+                                 f"Prepare dwarfs-{arch} dependency bundle"])
           with open(os.environ["GITHUB_OUTPUT"], "a") as out:
               print(f"run_id={run_id}", file=out)
               print(f"commit={sha}", file=out)
@@ -89,14 +91,17 @@ jobs:
                     "native/cpp/scripts/erofs_binary.py", "native/cpp/erofs_abi.c",
                     "scripts/build-native.sh", "native/cpp/squashfs_parallel.c",
                     "native/cpp/shell.cpp", "native/tests/pack-shell.cpp",
-                    "scripts/build-alternate-readers.sh",
+                    "scripts/build-alternate-readers.sh", "native/cpp/scripts/build.ps1",
                     "native/cpp/scripts/squashfs_creator_patch.py",
                     "native/cpp/tests/getsubopt_compat.c"]
           # Compare Git blobs, independent of Windows checkout line endings.
           subprocess.run(["git", "diff", "--quiet", source, "HEAD", "--", *inputs], check=True)
           expected = {"erofs-x64": "archivefs-erofs-", "native-x64": "archivefs-native-x64-v2-",
                       "decoders-x86": "archivefs-native-decoders-v1-x86-windows-2025-",
-                      "decoders-arm64": "archivefs-native-decoders-v1-arm64-windows-11-arm-"}
+                      "decoders-arm64": "archivefs-native-decoders-v1-arm64-windows-11-arm-",
+                      "dwarfs-x64": "archivefs-dwarfs-complete-v3-x64-",
+                      "dwarfs-x86": "archivefs-dwarfs-complete-v3-x86-",
+                      "dwarfs-arm64": "archivefs-dwarfs-complete-v3-arm64-"}
           found = set()
           for path in Path("artifacts/dependency-bundles").glob("*.zip"):
               with zipfile.ZipFile(path) as z:
@@ -163,6 +168,17 @@ jobs:
         run: |
           python scripts/ci-dependency-bundle.py restore decoders-${{ matrix.arch }} $env:CACHE_KEY --root artifacts/cache-check
           if($LASTEXITCODE -or !(Test-Path artifacts/cache-check/decoder-cache-${{ matrix.arch }}/winsqfs-erofs.dll)){throw 'Native decoder bundle restore failed'}
+      - name: Restore DwarFS and vcpkg build cache from latest Release
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+          DWARFS_KEY: archivefs-dwarfs-complete-v3-${{ matrix.arch }}-${{ hashFiles('native/cpp/scripts/build.ps1') }}
+        run: |
+          python scripts/ci-dependency-bundle.py restore dwarfs-${{ matrix.arch }} $env:DWARFS_KEY --root artifacts/dwarfs-cache-check
+          if($LASTEXITCODE -or !(Test-Path artifacts/dwarfs-cache-check/dwarfs-install/bin/mkdwarfs.exe)){throw 'DwarFS Release cache restore failed'}
+          if(!(Get-ChildItem artifacts/dwarfs-cache-check/vcpkg-installed -File -Recurse | Select-Object -First 1)){throw 'vcpkg Release cache restore is empty'}
+          & artifacts/dwarfs-cache-check/dwarfs-install/bin/mkdwarfs.exe --version
+          if($LASTEXITCODE){throw 'Restored mkdwarfs executable failed'}
       - uses: actions/download-artifact@v4
         with:
           github-token: ${{ github.token }}

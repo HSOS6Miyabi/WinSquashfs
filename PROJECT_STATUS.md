@@ -20,7 +20,7 @@
 | Linux Sanitizer 与模糊测试 | 已完成 | GitHub Actions `46919123213` 的 Linux Sanitizer 与模糊测试任务通过 |
 | CI 开发快速验证与依赖缓存 | 已完成 | 主分支快速验证 `46924104001` 与独立 ODX 集成 `46924104167` 已通过；普通开发提交不会触发三架构发行测试 |
 | CI 三架构发行测试并行化 | 待测试 | 已拆分 x86、ARM64 构建、安装、便携版和资源管理器验证；仍需通过合并后的完整发行测试 |
-| CI 最新 Release 原生依赖缓存 | 待测试 | 已实现从最新正式 Release 恢复依赖包并校验 SHA-256、清单和解压结果；仍需完成本次三架构实际恢复与运行验证 |
+| CI 最新 Release 构建缓存 | 待测试 | 已覆盖原生工具、EROFS、x86/ARM64 解码器及三架构 DwarFS/vcpkg；发布后会在 x64、x86、ARM64 上重新下载并执行实际存档和 WinFsp 文件系统测试 |
 | WinFsp 标准 ODX、缓存一致性与 S3 条件服务器端复制 | 已完成 | GitHub Actions `46899279386`：ARM64 实际驱动、标准 ODX 控制、盘符 CopyFileW ODX、S3 条件服务器端复制及 UNC 普通复制均通过 |
 | Windows 实体 MTP/PTP、设备通知与多显示器混合 DPI | 待测试 | 需要带交互桌面、不同 DPI 显示器和真实便携设备的专用 Windows 测试机 |
 | Android 实体设备与 Root 管理器 | 待测试 | 需要已授权 Android 实体设备以及 Magisk 或 KernelSU 环境 |
