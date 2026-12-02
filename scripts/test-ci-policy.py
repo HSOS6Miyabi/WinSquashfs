@@ -18,8 +18,8 @@ release = read("scripts/release.sh")
 
 require(
     native,
-    "native-windows-core-${{ github.ref }}-${{ needs.mode.outputs.full == 'true' && format('full-{0}', github.run_id) || 'quick' }}",
-    "windows-core must isolate full validation from quick validation",
+    "native-windows-core-${{ github.head_ref || github.ref_name }}-${{ needs.mode.outputs.full == 'true' && format('full-{0}', github.run_id) || 'quick' }}",
+    "windows-core must share quick validation by source branch while isolating full validation",
 )
 require(
     native,

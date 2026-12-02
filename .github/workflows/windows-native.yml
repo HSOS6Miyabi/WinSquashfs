@@ -378,7 +378,7 @@ jobs:
   windows-core:
     needs: mode
     concurrency:
-      group: native-windows-core-${{ github.ref }}-${{ needs.mode.outputs.full == 'true' && format('full-{0}', github.run_id) || 'quick' }}
+      group: native-windows-core-${{ github.head_ref || github.ref_name }}-${{ needs.mode.outputs.full == 'true' && format('full-{0}', github.run_id) || 'quick' }}
       cancel-in-progress: ${{ needs.mode.outputs.full != 'true' }}
     runs-on: windows-2025
     timeout-minutes: 45
