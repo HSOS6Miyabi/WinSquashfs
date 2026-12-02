@@ -18,7 +18,7 @@ import zipfile
 
 MANIFEST = "bundle-info/manifest.json"
 META = ("bundle-info/LICENSE", "bundle-info/THIRD-PARTY.md")
-LIMIT = 1024 ** 3
+LIMIT = 2 * 1024 ** 3
 MAX_FILES = 5000
 SPECS = {
     "erofs-x64": ("archivefs-erofs-", {
@@ -41,6 +41,13 @@ for arch in ("x86", "arm64"):
                 "tools/sqfsdiff.exe", "tools/mkfs.erofs.exe",
                 "tools/fsck.erofs.exe", "licenses/erofs-utils.txt",
                 "licenses/erofs-utils-commit.txt")})
+for arch in ("x64", "x86", "arm64"):
+    SPECS["dwarfs-" + arch] = (
+        "archivefs-dwarfs-complete-v3-" + arch + "-", {
+            "dwarfs-install": (
+                "bin/mkdwarfs.exe", "lib/cmake/dwarfs/dwarfs-config.cmake",
+                "licenses/dwarfs.txt"),
+            "vcpkg-installed": ()})
 
 def asset_name(kind, key):
     prefix, _ = SPECS[kind]
@@ -65,6 +72,8 @@ def required_files(kind, files):
     required = set(META)
     for folder, names in SPECS[kind][1].items():
         required.update(folder + "/" + name for name in names)
+        if not any(name.startswith(folder + "/") for name in files):
+            raise ValueError("Missing dependency component: " + folder)
     if not required.issubset(files) or any(
             files[name]["size"] <= 0 for name in required):
         raise ValueError("Missing or empty dependency component")

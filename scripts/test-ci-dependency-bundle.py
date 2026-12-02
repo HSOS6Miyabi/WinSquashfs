@@ -30,6 +30,10 @@ class BundleTests(unittest.TestCase):
         key = prefix + "a" * 64
         root = self.root / ("input-" + kind)
         for folder, names in directories.items():
+            if not names:
+                marker = root / folder / ".bundle-test"
+                marker.parent.mkdir(parents=True, exist_ok=True)
+                marker.write_bytes(folder.encode())
             for name in names:
                 path = root / folder / name
                 path.parent.mkdir(parents=True, exist_ok=True)
