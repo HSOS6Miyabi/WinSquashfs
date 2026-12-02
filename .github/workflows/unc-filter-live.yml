@@ -21,7 +21,7 @@ jobs:
     runs-on: [self-hosted, Windows, X64, archivefs-kernel]
     timeout-minutes: 15
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - name: Validate source run
         shell: pwsh
         env:
@@ -34,13 +34,13 @@ jobs:
           if((Get-Process -Id $PID).SessionId -eq 0 -or ![Environment]::UserInteractive){throw 'Use an interactive dedicated Windows test computer'}
           fltmc instances -f ArchiveFsUncFilter
           if($LASTEXITCODE){throw 'Install and load the Microsoft-signed driver before testing'}
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v8
         with:
           name: WinArchiveFSPro-windows-x64
           path: artifacts/kernel-test
           run-id: ${{ inputs.run_id }}
           github-token: ${{ github.token }}
-      - uses: actions/setup-python@v5
+      - uses: actions/setup-python@v7
         with:
           python-version: '3.12'
       - name: Test real first-access aliases and unload
