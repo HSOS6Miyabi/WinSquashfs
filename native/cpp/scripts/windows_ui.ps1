@@ -166,9 +166,18 @@ function Invoke-DialogAction($w,[string]$id,[bool]$primary){
         $dialog=Find-Id $w $id
         if($dialog){$candidate=Find-Id $dialog $part}
       }
-      if($candidate -and $candidate.Current.IsEnabled){return $candidate}
+      if($candidate -and $candidate.Current.IsEnabled -and !$candidate.Current.IsOffscreen){return $candidate}
     } "dialog button $target"
-    $element.GetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern).Invoke()
+    if(!(Activate-TestWindow $p)){throw 'Cannot activate the application for dialog interaction'}
+    $point=$element.GetClickablePoint()
+    $hit=[System.Windows.Automation.AutomationElement]::FromPoint($point)
+    $matches=$false
+    while($hit -and $hit.Current.ProcessId -eq $p.Id){
+      if([System.Windows.Automation.Automation]::Compare($hit,$element)){$matches=$true;break}
+      $hit=[System.Windows.Automation.TreeWalker]::RawViewWalker.GetParent($hit)
+    }
+    if(!$matches -or [WindowCapture]::ForegroundProcessId() -ne $p.Id){throw "Dialog button $target is not accessible by pointer"}
+    [WindowCapture]::Click([int]$point.X,[int]$point.Y)
   }catch{
     # Print only accessibility metadata, never password contents.
     $all=$w.FindAll([System.Windows.Automation.TreeScope]::Descendants,[System.Windows.Automation.Condition]::TrueCondition)
@@ -255,15 +264,21 @@ function Assert-RemoteEnabled($w,[string]$id,[bool]$expected){
 function Remote-DialogButton($w,[string]$id,[string]$name){
   $primary=($name -in @('Discard changes','放弃修改','Remove','删除'))
   Invoke-DialogAction $w $id $primary
-  $null=Wait-Until {
-    if(Find-Id $w $id){return $false}
-    if($id -eq 'RemoteDiscardDialog' -and !$primary){
-      $action=Find-Id $w 'RemoteCancel'
-    }else{
-      $action=Find-Id $w 'RemoteNew'
-    }
-    return ($action -and $action.Current.IsEnabled)
-  } "completed dialog action $id"
+  try{
+    $null=Wait-Until {
+      $dialog=Find-Id $w $id
+      if($dialog -and !$dialog.Current.IsOffscreen){return $false}
+      if($id -eq 'RemoteDiscardDialog' -and !$primary){
+        $action=Find-Id $w 'RemoteCancel'
+      }else{
+        $action=Find-Id $w 'RemoteNew'
+      }
+      return ($action -and $action.Current.IsEnabled -and !$action.Current.IsOffscreen)
+    } "completed dialog action $id ($name)"
+  }catch{
+    if($p -and !$p.HasExited){Save-WindowScreenshot $p "dialog-$id-completion-failure"}
+    throw
+  }
 }
 function Expand-Remote($w,[string]$id){
   $element=Show-Control $w $id
