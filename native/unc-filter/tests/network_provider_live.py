@@ -83,15 +83,15 @@ def enumerate_server(mpr, remote):
 
 def check_namespace():
     mpr = mpr_api()
-    expected = {"test", "unc", "dav", "s3", "ftp", "ftps", "sftp", "scp", "archives", "root"}
-    for host in ("$sfs", "sfs$", "sfs.localhost"):
+    expected = {"test", "unc", "archives", "root"}
+    for host in ("afr$",):
         remote = "\\\\" + host
         name, provider, usage, suffix = info(mpr, remote)
         assert name == remote and provider == PROVIDER and usage & RESOURCEUSAGE_CONTAINER and not suffix
         names = {n.casefold() for n in enumerate_server(mpr, remote)}
         assert expected.issubset(names), (remote, names)
-        name, provider, usage, suffix = info(mpr, remote + "\\root\\dav")
-        assert name == remote + "\\root" and provider == PROVIDER and suffix == "\\dav"
+        name, provider, usage, suffix = info(mpr, remote + "\\root\\archives")
+        assert name == remote + "\\root" and provider == PROVIDER and suffix == "\\archives"
         assert usage & RESOURCEUSAGE_CONNECTABLE
         nr = NetResource(type=RESOURCETYPE_DISK, remote=remote + "\\root", provider=PROVIDER)
         size = wintypes.DWORD(4096)

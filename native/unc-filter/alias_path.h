@@ -27,6 +27,7 @@ typedef struct ArchiveFsAlias {
     size_t share_begin;
     size_t target_length;
     int namespace_root;
+    int writable_namespace;
 } ArchiveFsAlias;
 
 static inline ArchiveFsChar ArchiveFsLower(ArchiveFsChar ch)
@@ -50,7 +51,8 @@ static inline int ArchiveFsHostValid(const ArchiveFsChar *s, size_t n)
     if (!n || n > 253 || s[0] == '.' || s[n - 1] == '.')
         return 0;
     /* The reserved namespace must not be used as a recursive source host. */
-    if (n >= 4 && ArchiveFsAsciiEqual(s, 4, "sfs."))
+    if (n >= 4 && (ArchiveFsAsciiEqual(s, 4, "afr.") ||
+                   ArchiveFsAsciiEqual(s, 4, "afw.")))
         return 0;
     for (i = 0; i < n; ++i) {
         ArchiveFsChar ch = ArchiveFsLower(s[i]);
@@ -97,9 +99,10 @@ static inline int ArchiveFsPathValid(const ArchiveFsChar *s, size_t n)
     return 1;
 }
 
-#define ARCHIVEFS_ALIAS_TARGET "\\Device\\Mup\\sfs$\\UNC\\"
+#define ARCHIVEFS_ALIAS_TARGET "\\Device\\Mup\\afr$\\UNC\\"
 #define ARCHIVEFS_ALIAS_TARGET_LENGTH (sizeof(ARCHIVEFS_ALIAS_TARGET) - 1u)
-#define ARCHIVEFS_NAMESPACE_ROOT "\\Device\\Mup\\$sfs\\root"
+#define ARCHIVEFS_READ_NAMESPACE_ROOT "\\Device\\Mup\\afr$\\root"
+#define ARCHIVEFS_WRITE_NAMESPACE_ROOT "\\Device\\Mup\\afw$\\root"
 
 static inline ArchiveFsAliasResult ArchiveFsParseAlias(const ArchiveFsChar *name, size_t n,
                                                         int include_unqualified,
@@ -114,20 +117,22 @@ static inline ArchiveFsAliasResult ArchiveFsParseAlias(const ArchiveFsChar *name
     {
         size_t end = n;
         if (end > begin && name[end - 1] == '\\') --end;
-        if (ArchiveFsAsciiEqual(name + begin, end - begin, "$sfs") ||
-            ArchiveFsAsciiEqual(name + begin, end - begin, "sfs$") ||
-            ArchiveFsAsciiEqual(name + begin, end - begin, "sfs.localhost")) {
+        int writable = ArchiveFsAsciiEqual(name + begin, end - begin, "afw$");
+        if (writable || ArchiveFsAsciiEqual(name + begin, end - begin, "afr$")) {
             result->host_begin = result->host_length = result->share_begin = 0;
-            result->target_length = sizeof(ARCHIVEFS_NAMESPACE_ROOT) - 1u;
+            result->target_length = writable ?
+                sizeof(ARCHIVEFS_WRITE_NAMESPACE_ROOT) - 1u :
+                sizeof(ARCHIVEFS_READ_NAMESPACE_ROOT) - 1u;
             result->namespace_root = 1;
+            result->writable_namespace = writable;
             return ArchiveFsAliasMatched;
         }
     }
-    if (n - begin < 4 || !ArchiveFsAsciiEqual(name + begin, 4, "sfs."))
+    if (n - begin < 4 || !ArchiveFsAsciiEqual(name + begin, 4, "afr."))
         return ArchiveFsAliasUnrelated;
     server_end = begin;
     while (server_end < n && name[server_end] != '\\') ++server_end;
-    if (ArchiveFsAsciiEqual(name + begin, server_end - begin, "sfs.localhost"))
+    if (ArchiveFsAsciiEqual(name + begin, server_end - begin, "afr.localhost"))
         return ArchiveFsAliasUnrelated;
     host_begin = begin + 4;
     host_end = server_end;
@@ -148,6 +153,7 @@ static inline ArchiveFsAliasResult ArchiveFsParseAlias(const ArchiveFsChar *name
     result->share_begin = share;
     result->target_length = total;
     result->namespace_root = 0;
+    result->writable_namespace = 0;
     return ArchiveFsAliasMatched;
 }
 
@@ -156,9 +162,14 @@ static inline void ArchiveFsMakeAlias(const ArchiveFsChar *name, size_t n,
 {
     size_t i, pos = 0;
     const char prefix[] = ARCHIVEFS_ALIAS_TARGET;
-    const char root[] = ARCHIVEFS_NAMESPACE_ROOT;
+    const char read_root[] = ARCHIVEFS_READ_NAMESPACE_ROOT;
+    const char write_root[] = ARCHIVEFS_WRITE_NAMESPACE_ROOT;
     if (alias->namespace_root) {
-        for (i = 0; i < sizeof(root) - 1; ++i) target[i] = (ArchiveFsChar)(unsigned char)root[i];
+        if (alias->writable_namespace) {
+            for (i = 0; i < sizeof(write_root) - 1; ++i) target[i] = (ArchiveFsChar)(unsigned char)write_root[i];
+        } else {
+            for (i = 0; i < sizeof(read_root) - 1; ++i) target[i] = (ArchiveFsChar)(unsigned char)read_root[i];
+        }
         return;
     }
     for (i = 0; i < sizeof(prefix) - 1; ++i) target[pos++] = (ArchiveFsChar)(unsigned char)prefix[i];
