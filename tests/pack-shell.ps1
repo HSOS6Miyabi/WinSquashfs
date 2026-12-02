@@ -56,7 +56,8 @@ try{
     $portFile=Join-Path $root 'server-port.txt'
     $secret='shell-test-'+[guid]::NewGuid().ToString('N')
     $scriptPath=(Resolve-Path (Join-Path $PSScriptRoot '../native/cpp/tests/remote_webdav.py')).Path
-    $python=(Get-Command python -CommandType Application -ErrorAction Stop).Source
+    $python=if($env:pythonLocation){Join-Path $env:pythonLocation 'python.exe'}else{(Get-Command python.exe -CommandType Application -ErrorAction Stop|Select-Object -First 1).Path}
+    if(!(Test-Path -LiteralPath $python -PathType Leaf)){throw "Python executable unavailable: $python"}
     $stdout=Join-Path $root 'server.stdout.log'
     $stderr=Join-Path $root 'server.stderr.log'
     $server=Start-Process -FilePath $python -ArgumentList @('-u',('"' + $scriptPath + '"'),'--serve',('"' + $portFile + '"'),$secret) -WindowStyle Hidden -RedirectStandardOutput $stdout -RedirectStandardError $stderr -PassThru
