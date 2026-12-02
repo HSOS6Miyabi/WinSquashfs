@@ -3,7 +3,10 @@
 #define NOMINMAX
 #include <windows.h>
 #include <winnetwk.h>
+extern "C" {
 #include <npapi.h>
+}
+#include <cstddef>
 #include <algorithm>
 #include <cstdint>
 #include <cstring>
