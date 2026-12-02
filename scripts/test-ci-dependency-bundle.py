@@ -3,6 +3,7 @@
 import hashlib
 import importlib.util
 import io
+import os
 from pathlib import Path
 import tempfile
 import unittest
@@ -122,6 +123,25 @@ class BundleTests(unittest.TestCase):
         with patch.object(bundle, "api_json", side_effect=[release, [asset]]):
             with self.assertRaises(ValueError):
                 bundle.find_asset("owner/repo", name)
+
+    def test_publish_downloads_and_restores_asset(self):
+        _, _, _, path = self.make()
+        data = path.read_bytes()
+        repo = "owner/repo"
+        asset = {"browser_download_url": "https://github.com/" + repo +
+                 "/releases/download/" + bundle.TAG + "/" + path.name,
+                 "size": len(data), "digest": "sha256:" + hashlib.sha256(data).hexdigest()}
+        with patch.dict(os.environ, {"GITHUB_REF": "refs/heads/main"}), \
+                patch.object(bundle, "get_release", return_value={"id": 123}), \
+                patch.object(bundle, "find_asset", side_effect=[None, asset]), \
+                patch.object(bundle.subprocess, "run") as gh, \
+                patch.object(bundle, "urlopen", return_value=io.BytesIO(data)):
+            bundle.publish(self.root, repo, "b" * 40)
+            gh.assert_called_once_with(["gh", "release", "upload", bundle.TAG,
+                                        str(path), "--repo", repo], check=True)
+        with patch.dict(os.environ, {"GITHUB_REF": "refs/heads/feature"}):
+            with self.assertRaisesRegex(ValueError, "main-branch"):
+                bundle.publish(self.root, repo, "b" * 40)
 
 if __name__ == "__main__":
     unittest.main()

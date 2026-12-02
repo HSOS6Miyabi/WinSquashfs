@@ -239,6 +239,7 @@ def verify(path):
         raise ValueError("Incorrect dependency bundle filename")
     with tempfile.TemporaryDirectory() as tmp:
         unpack(path, Path(tmp), kind, key)
+    return kind, key
 
 def publish(directory, repo, commit):
     if os.environ.get("GITHUB_REF") != "refs/heads/main":
@@ -247,8 +248,7 @@ def publish(directory, repo, commit):
     if not paths:
         print("No new dependency bundles")
         return
-    for path in paths:
-        verify(path)
+    verified = {path: verify(path) for path in paths}
     def gh(*args):
         subprocess.run(["gh", *args, "--repo", repo], check=True)
     if get_release(repo) is None:
@@ -258,16 +258,21 @@ def publish(directory, repo, commit):
            "Each archive includes its source commit, license files and SHA-256 manifest.")
     if get_release(repo) is None:
         raise ValueError("Dependency prerelease was not created")
-    for path in paths:
-        if find_asset(repo, path.name):
-            print("Keeping existing dependency bundle:", path.name)
-            continue
-        gh("release", "upload", TAG, str(path))
+    for path, (kind, key) in verified.items():
         asset = find_asset(repo, path.name)
-        if (asset is None or asset["size"] != path.stat().st_size or
-                asset["digest"] != "sha256:" + digest_file(path)):
-            raise ValueError("Published dependency bundle failed verification")
-        print("Published and verified", path.name)
+        if asset is None:
+            gh("release", "upload", TAG, str(path))
+            asset = find_asset(repo, path.name)
+            if (asset is None or asset["size"] != path.stat().st_size or
+                    asset["digest"] != "sha256:" + digest_file(path)):
+                raise ValueError("Published dependency bundle failed verification")
+        else:
+            print("Keeping existing dependency bundle:", path.name)
+        with tempfile.TemporaryDirectory() as tmp:
+            restored = Path(tmp) / path.name
+            download(repo, path.name, asset, restored)
+            unpack(restored, Path(tmp) / "restored", kind, key)
+        print("Published dependency bundle verified by download and restoration:", path.name)
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
