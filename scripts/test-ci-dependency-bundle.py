@@ -99,7 +99,7 @@ class BundleTests(unittest.TestCase):
         name = "cache.zip"
         repo = "owner/repo"
         asset = {"browser_download_url": "https://github.com/owner/repo/releases/download/"
-                 + bundle.TAG + "/" + name, "size": len(data),
+                 "v1.2.3/" + name, "size": len(data),
                  "digest": "sha256:" + hashlib.sha256(data).hexdigest()}
         target = self.root / name
         with patch.object(bundle, "urlopen", return_value=io.BytesIO(data)):
@@ -111,8 +111,8 @@ class BundleTests(unittest.TestCase):
 
     def test_release_metadata(self):
         name = "cache.zip"
-        release = {"tag_name": bundle.TAG, "id": 123,
-                   "draft": False, "prerelease": True}
+        release = {"tag_name": "v1.2.3", "id": 123,
+                   "draft": False, "prerelease": False}
         asset = {"name": name, "state": "uploaded", "size": 10,
                  "digest": "sha256:" + "a" * 64}
         with patch.object(bundle, "api_json", side_effect=[release, [asset]]):
@@ -129,19 +129,20 @@ class BundleTests(unittest.TestCase):
         data = path.read_bytes()
         repo = "owner/repo"
         asset = {"browser_download_url": "https://github.com/" + repo +
-                 "/releases/download/" + bundle.TAG + "/" + path.name,
+                 "/releases/download/v1.2.3/" + path.name,
                  "size": len(data), "digest": "sha256:" + hashlib.sha256(data).hexdigest()}
         with patch.dict(os.environ, {"GITHUB_REF": "refs/heads/main"}), \
-                patch.object(bundle, "get_release", return_value={"id": 123}), \
+                patch.object(bundle, "get_release", return_value={"id": 123, "tag_name": "v1.2.3",
+                                                                  "draft": False, "prerelease": False}), \
                 patch.object(bundle, "find_asset", side_effect=[None, asset]), \
                 patch.object(bundle.subprocess, "run") as gh, \
                 patch.object(bundle, "urlopen", return_value=io.BytesIO(data)):
-            bundle.publish(self.root, repo, "b" * 40)
-            gh.assert_called_once_with(["gh", "release", "upload", bundle.TAG,
+            bundle.publish(self.root, repo)
+            gh.assert_called_once_with(["gh", "release", "upload", "v1.2.3",
                                         str(path), "--repo", repo], check=True)
         with patch.dict(os.environ, {"GITHUB_REF": "refs/heads/feature"}):
             with self.assertRaisesRegex(ValueError, "main-branch"):
-                bundle.publish(self.root, repo, "b" * 40)
+                bundle.publish(self.root, repo)
 
 if __name__ == "__main__":
     unittest.main()
