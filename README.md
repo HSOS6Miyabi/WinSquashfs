@@ -30,7 +30,7 @@ Archive creation remains available for SquashFS, DwarFS and EROFS. The reader su
 
 Windows 10 1809 or newer, with native x64, x86 and ARM64 packages. Choose the installer for the operating system's architecture. Mounting and UNC access require WinFsp 2.2.26323 or a compatible newer 2.x version. The installer installs or upgrades WinFsp; the portable distribution includes its MSI in prerequisites. No .NET runtime is required.
 
-[Releases](https://github.com/HSOS6Miyabi/WinSquashfs/releases) · [Builds](https://github.com/HSOS6Miyabi/WinSquashfs/actions) · [Project validation status](PROJECT_STATUS.md)
+[Releases](https://github.com/HSOS6Miyabi/WinSquashfs/releases) · [Builds](https://github.com/HSOS6Miyabi/WinSquashfs/actions) · [Project validation status](PROJECT_STATUS.md) · [CI and hardware validation](docs/CI.md)
 
 ## UNC access
 

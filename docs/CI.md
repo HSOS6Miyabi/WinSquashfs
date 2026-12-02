@@ -25,3 +25,17 @@ The separate `ci-dependencies-v1` prerelease stores tested x64 native tools, x64
 A successful complete main-branch validation publishes missing bundles, then downloads and restores the published archives to verify their contents. Existing assets are retained; the dependency prerelease does not replace the latest product release. DwarFS, vcpkg, NuGet and compiler caches continue to use GitHub Actions caching.
 
 The **Seed persistent native dependency cache** workflow can initialize the prerelease directly from a previously tested native build. Supply its workflow run ID. The workflow accepts only a source commit already included in `main`, verifies the producer test results, verifies the original build input files against the current Git tree, and downloads and verifies the published archives. The workflow then restores each architecture's binaries directly from the Release on Windows and exercises real archive creation, reading, extraction, and mounted filesystems using the tested application artifacts. It does not rebuild the application or publish a product release.
+
+
+## Dedicated physical and signing validation
+
+The following manually dispatched workflows complement hosted CI. Their self-hosted runner labels identify isolated test environments. Use a successful native integration run containing the appropriate distribution artifacts for the exact checked-out source commit when a workflow requests a run ID. A quick development run is not sufficient.
+
+| Workflow | Runner and prerequisites | Required inputs |
+| --- | --- | --- |
+| Physical Windows device and desktop integration | `archivefs-hardware`, interactive x64 Windows account, WinFsp, Windows SDK and vcpkg; Windows 10 build 17763 or later for desktop notification and mixed-DPI testing; connected MTP/PTP device for device testing | `run_id`, `mode`; for MTP/PTP, `shell_path`, `projected_path`, `size`, `sha256` describing the same preloaded test file |
+| Physical Android device integration | `archivefs-android`, Linux runner, authorized dedicated Android device with Magisk or KernelSU and an existing local ADB server | `serial`, `manager`, `port` |
+| Signed UNC filter live integration | `archivefs-kernel`, interactive x64 Windows test computer with the Microsoft-signed UNC filter installed and loaded | `run_id`, `require_unqualified` |
+| Authenticode signing of tested distributions | `archivefs-signing`, Windows x64 runner, NSIS toolchain, approved `code-signing` environment, and an accessible signing certificate identified by the `ARCHIVEFS_SIGNING_CERT_SHA1` environment variable configured for the workflow | `run_id`; optional `alternate_run_id` for the tested x86 and ARM64 packages |
+
+Use the repository's Actions interface to select the workflow and its source ref. Keep physical-device and production-signing items pending in `PROJECT_STATUS.md` until the corresponding workflow has actually succeeded.
