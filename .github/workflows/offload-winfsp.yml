@@ -11,8 +11,8 @@ jobs:
     runs-on: windows-2025
     timeout-minutes: 45
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
         with:
           python-version: '3.12'
       - uses: ./.github/actions/install-winfsp
@@ -33,7 +33,7 @@ jobs:
             'CMAKE_C_COMPILER_LAUNCHER=sccache' >> $env:GITHUB_ENV
             'CMAKE_CXX_COMPILER_LAUNCHER=sccache' >> $env:GITHUB_ENV
           }
-      - uses: actions/cache/restore@v4
+      - uses: actions/cache/restore@v6
         id: core-cache
         with:
           path: .deps/vcpkg-installed
@@ -47,7 +47,7 @@ jobs:
           $ports=Join-Path $PWD '.deps/vcpkg-installed'
           & "$vcpkg/vcpkg.exe" install 'libarchive[core,bzip2,lz4,lzma,zstd]' nlohmann-json xxhash 'curl[core,ssl]' 'libxml2[core]' 'libssh2[core,zlib]' --classic --recurse --triplet=x64-windows-static-md "--x-install-root=$ports"
           if($LASTEXITCODE){exit $LASTEXITCODE}
-      - uses: actions/cache/save@v4
+      - uses: actions/cache/save@v6
         if: steps.core-cache.outputs.cache-hit != 'true'
         with:
           path: .deps/vcpkg-installed
