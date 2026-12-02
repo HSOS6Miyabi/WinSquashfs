@@ -20,7 +20,7 @@
 | Linux Sanitizer 与模糊测试 | 已完成 | GitHub Actions `46919123213` 的 Linux Sanitizer 与模糊测试任务通过 |
 | CI 开发快速验证 | 已完成 | 主分支快速验证 `46924104001` 已通过；普通开发提交不会触发三架构发行测试，开发完整验证与正式发布使用独立调度组 |
 | CI 三架构发行测试并行化 | 待测试 | 已拆分 x86、ARM64 构建、安装、便携版和资源管理器验证；仍需通过合并后的完整发行测试 |
-| CI 最新正式 Release 构建缓存 | 待测试 | 已改为从 GitHub 最新正式 Release 恢复原生工具、EROFS、x86/ARM64 解码器及三架构 DwarFS/vcpkg；正式发布后会从新 Release 在 x64、x86、ARM64 上重新下载并执行实际存档和 WinFsp 文件系统测试 |
+| CI 长期依赖预发行版缓存 | 待测试 | 使用独立 `ci-dependencies-v1` 预发行版保存原生工具、EROFS、x86/ARM64 解码器及三架构 DwarFS/vcpkg；发布后会在 x64、x86、ARM64 上重新下载并执行实际存档和 WinFsp 文件系统测试 |
 | WinFsp 标准 ODX、缓存一致性与 S3 条件服务器端复制 | 已完成 | GitHub Actions `46930422549`：`afr$` / `afw$` 命名空间及 WinFsp Prefix 规范化后的 ARM64 实际驱动、标准 ODX、S3 条件服务器端复制及 UNC 复制流程通过 |
 | Windows 实体 MTP/PTP、设备通知与多显示器混合 DPI | 待测试 | 需要带交互桌面、不同 DPI 显示器和真实便携设备的专用 Windows 测试机 |
 | Android 实体设备与 Root 管理器 | 待测试 | 需要已授权 Android 实体设备以及 Magisk 或 KernelSU 环境 |
@@ -29,14 +29,15 @@
 
 ## 当前主分支验证
 
-- 当前功能代码候选提交：`c0fb93e89c08051253b64ef42755e01e3986fdf2`
-- 当前完整验证：GitHub Actions [46935392378](https://github.com/HSOS6Miyabi/WinSquashfs/actions/runs/46935392378)，前置缓存/发布脚本检查已通过，Windows 核心、三架构发行构建、远程协议、Linux Sanitizer 与托管 UNC 流程正在运行。
-- UNC 三架构驱动复测：[46935392351](https://github.com/HSOS6Miyabi/WinSquashfs/actions/runs/46935392351)；WinFsp ODX 复测：[46935392352](https://github.com/HSOS6Miyabi/WinSquashfs/actions/runs/46935392352)。
+- 当前 v0.2.3 候选源代码提交：`76076029c24772dfc36b37db6fa1098e10bd1bb3`
+- 当前完整验证已由该提交触发；GitHub Actions API 暂未返回本次运行编号。
+- UNC 过滤器专项复测：[46935392351](https://github.com/HSOS6Miyabi/WinSquashfs/actions/runs/46935392351) 已通过，覆盖 x64、x86 与 `x64_arm64` MSVC 环境及三架构驱动构建。
+- ARM64 WinFsp ODX 专项复测：[46935392352](https://github.com/HSOS6Miyabi/WinSquashfs/actions/runs/46935392352) 正在执行；已越过本地 MSVC 环境初始化和编译阶段。
 - 当前完整验证通过前，涉及 `afr$` / `afw$`、WinUI、Explorer、NSIS、远程文件系统、UNC 内核组件、三架构发行测试和长期依赖缓存的项目均保持“待测试”。
-- WinFsp 拆分命名空间 ODX 独立验证：[46930422549](https://github.com/HSOS6Miyabi/WinSquashfs/actions/runs/46930422549) 已通过。
+- 既有拆分命名空间 ODX 完整验证：[46930422549](https://github.com/HSOS6Miyabi/WinSquashfs/actions/runs/46930422549) 已通过。
 - 既有四种原生依赖包的三架构长期缓存恢复验证：[46926205442](https://github.com/HSOS6Miyabi/WinSquashfs/actions/runs/46926205442) 已通过。
-- 构建缓存已改为附加到最新正式产品 Release；当前最新 Release 恢复、v0.2.3 发布后重新下载及三架构运行验证保持“待测试”。
-- 正式产品 Release 必须包含三架构安装版、三架构便携版和 `SHA256SUMS.txt` 共 7 个用户文件；经校验的 `archivefs-dependency-*.zip` 构建缓存可附加到同一最新 Release。
+- `ci-dependencies-v1` 预发行版继续保存内部依赖缓存；新增 DwarFS/vcpkg 及完整三架构恢复流程保持“待测试”。
+- 正式产品 Release 仅允许三架构安装版、三架构便携版和 `SHA256SUMS.txt` 共 7 个用户文件；内部 CI 缓存不会进入产品下载列表。
 
 ## 最近一次正式发行验证
 
