@@ -183,32 +183,7 @@ try {
     try{
         & subst.exe $mapping $root
         if($LASTEXITCODE){throw 'Cannot create drive mapping'}
-        foreach($server in @('afr{
-            $mapped='\\'+$server+'\'+$letter+'\测试镜像.squashfs\测试.txt'
-            $deadline=[DateTime]::UtcNow.AddSeconds(25)
-            while(![IO.File]::Exists($mapped) -and [DateTime]::UtcNow -lt $deadline){Start-Sleep -Milliseconds 300}
-            if([Convert]::ToHexString([IO.File]::ReadAllBytes($mapped)) -ne '0001027FFF'){throw 'Dynamically registered drive read mismatch'}
-        }
-    }finally{
-        & subst.exe $mapping /D
-    }
-    $deadline=[DateTime]::UtcNow.AddSeconds(25)
-    while([IO.File]::Exists($mapped) -and [DateTime]::UtcNow -lt $deadline){Start-Sleep -Milliseconds 300}
-    if([IO.File]::Exists($mapped)){throw 'Removed drive remains accessible'}
-    if([Convert]::ToHexString([IO.File]::ReadAllBytes($unc)) -ne '0001027FFF'){throw 'Existing alias stopped after drive removal'}
-    Invoke-Cli unc-stop|Out-Null
-    $agentStarted=$false
-    Write-Host "PASS packaged applications $Version, Unicode paths, CLI validation, multiple aliases, dynamic drive mapping and cross-language UNC lifecycle"
-}
-finally {
-    if($agentStarted){try {Invoke-Cli --lang en-US unc-stop|Out-Null}catch{Write-Warning $_.Exception.Message}}
-    foreach($file in @($settingsFile,$languageFile)){
-        if($backup.ContainsKey($file)){[IO.File]::WriteAllBytes($file,$backup[$file])}
-        elseif(Test-Path $file){Remove-Item -LiteralPath $file -Force}
-    }
-    if(Test-Path $root){Remove-Item -LiteralPath $root -Recurse -Force}
-}
-)){
+        foreach($server in @('afr$')){
             $mapped='\\'+$server+'\'+$letter+'\测试镜像.squashfs\测试.txt'
             $deadline=[DateTime]::UtcNow.AddSeconds(25)
             while(![IO.File]::Exists($mapped) -and [DateTime]::UtcNow -lt $deadline){Start-Sleep -Milliseconds 300}
