@@ -806,7 +806,7 @@ try{
     $null=Wait-Until {(Control $w 'RemoteUncPreview').Current.Name.Contains($readOnlyPrefix)} 'read-only UNC preview' 10
   }catch{
     $actual=(Control $w 'RemoteUncPreview').Current.Name
-    throw "Read-only connection did not use afr$: $actual"
+    throw ('Read-only connection did not use afr$: '+$actual)
   }
   $toggle.Toggle()
   Assert-RemoteEnabled $w 'RemoteCacheMode' $true
@@ -815,7 +815,7 @@ try{
     $null=Wait-Until {(Control $w 'RemoteUncPreview').Current.Name.Contains($writablePrefix)} 'writable UNC preview' 10
   }catch{
     $actual=(Control $w 'RemoteUncPreview').Current.Name
-    throw "Writable connection did not use afw$: $actual"
+    throw ('Writable connection did not use afw$: '+$actual)
   }
   Set-RemoteNumber $w 'RemoteCacheMiB' 43
   Set-RemoteNumber $w 'RemoteReadCacheMiB' 8
