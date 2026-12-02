@@ -52,5 +52,21 @@ for name in "${assets_to_publish[@]}"; do
     'any(.[]; .name == $name and .state == "uploaded" and .size == $size and ((.digest // "") == "" or .digest == $digest))' \
     <<< "$assets" >/dev/null
 done
+actual_count="$(jq 'length' <<< "$assets")"
+[[ "$actual_count" -eq "${#assets_to_publish[@]}" ]] || {
+  echo "Product release contains $actual_count assets; expected ${#assets_to_publish[@]}" >&2
+  jq -r '.[].name' <<< "$assets" >&2
+  exit 1
+}
+while IFS= read -r actual; do
+  allowed=false
+  for expected in "${assets_to_publish[@]}"; do
+    if [[ "$actual" == "$expected" ]]; then allowed=true; break; fi
+  done
+  [[ "$allowed" == true ]] || {
+    echo "Unexpected product release asset: $actual" >&2
+    exit 1
+  }
+done < <(jq -r '.[].name' <<< "$assets")
 gh release edit "$tag" --repo "$GITHUB_REPOSITORY" --draft=false --latest
 gh release view "$tag" --repo "$GITHUB_REPOSITORY" --json isDraft,isPrerelease,tagName,url,assets --jq '{tagName,isDraft,isPrerelease,url,assets:[.assets[].name]}'
