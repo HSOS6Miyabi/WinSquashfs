@@ -48,8 +48,79 @@ function Invoke-Control($w,[string]$id){(Control $w $id).GetCurrentPattern([Syst
 function Set-Value($w,[string]$id,[string]$value){(Control $w $id).GetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern).SetValue($value)}
 function Value($w,[string]$id){(Control $w $id $false).GetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern).Current.Value}
 function Navigate($w,[string]$id){$e=Control $w $id;$pat=$null;if($e.TryGetCurrentPattern([System.Windows.Automation.SelectionItemPattern]::Pattern,[ref]$pat)){$pat.Select()}else{$e.GetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern).Invoke()}}
-function Choose($w,[string]$id,[string]$name){$e=Control $w $id;$e.GetCurrentPattern([System.Windows.Automation.ExpandCollapsePattern]::Pattern).Expand();$cond=New-Object System.Windows.Automation.PropertyCondition([System.Windows.Automation.AutomationElement]::NameProperty,$name);$item=Wait-Until {$i=$e.FindFirst([System.Windows.Automation.TreeScope]::Descendants,$cond);if(!$i){$i=$w.FindFirst([System.Windows.Automation.TreeScope]::Descendants,$cond)};if($i){return $i}} "combo option $name";$item.GetCurrentPattern([System.Windows.Automation.SelectionItemPattern]::Pattern).Select();try{$e.GetCurrentPattern([System.Windows.Automation.ExpandCollapsePattern]::Pattern).Collapse()}catch{}}
+function Find-ComboOption($w,$combo,[string]$name){
+  $condition=New-Object System.Windows.Automation.PropertyCondition([System.Windows.Automation.AutomationElement]::NameProperty,$name)
+  $roots=@($combo,$w)
+  $desktop=[System.Windows.Automation.AutomationElement]::RootElement
+  $pidCondition=New-Object System.Windows.Automation.PropertyCondition([System.Windows.Automation.AutomationElement]::ProcessIdProperty,$p.Id)
+  foreach($window in $desktop.FindAll([System.Windows.Automation.TreeScope]::Children,$pidCondition)){$roots+=@($window)}
+  foreach($root in $roots){
+    foreach($item in $root.FindAll([System.Windows.Automation.TreeScope]::Descendants,$condition)){
+      $selection=$null
+      if($item.Current.IsEnabled -and $item.TryGetCurrentPattern([System.Windows.Automation.SelectionItemPattern]::Pattern,[ref]$selection)){
+        $container=$selection.Current.SelectionContainer
+        if($container -and [System.Windows.Automation.Automation]::Compare($container,$combo)){return $item}
+        if($root -eq $combo -or $item.Current.ControlType -eq [System.Windows.Automation.ControlType]::ListItem){return $item}
+      }
+    }
+  }
+}
+function Current-ComboSelection($element){
+  $pattern=$null
+  if($element.TryGetCurrentPattern([System.Windows.Automation.SelectionPattern]::Pattern,[ref]$pattern)){
+    $selection=$pattern.GetCurrentSelection()
+    if($selection.Length){return $selection[0].Current.Name}
+  }
+}
+function Choose($w,[string]$id,[string]$name){
+  $element=Control $w $id
+  if((Current-ComboSelection $element) -eq $name){return}
+  $expand=$element.GetCurrentPattern([System.Windows.Automation.ExpandCollapsePattern]::Pattern)
+  for($attempt=0;$attempt -lt 3;$attempt++){
+    try{
+      if($expand.Current.ExpandCollapseState -ne [System.Windows.Automation.ExpandCollapseState]::Expanded){$expand.Expand()}
+      $item=Wait-Until {Find-ComboOption $w $element $name} "combo option $name" 3
+      $item.GetCurrentPattern([System.Windows.Automation.SelectionItemPattern]::Pattern).Select()
+      if($expand.Current.ExpandCollapseState -eq [System.Windows.Automation.ExpandCollapseState]::Expanded){$expand.Collapse()}
+      return
+    }catch{
+      try{$expand.Collapse()}catch{}
+    }
+  }
+  $choices=switch($id){
+    'RemoteProtocol' {@('WebDAV','S3','FTP','FTPS','SFTP','SCP')}
+    'RemoteCacheMode' {if($Language -eq 'zh-CN'){@('自动','写回','直接')}else{@('Automatic','Write back','Direct')}}
+    default {@()}
+  }
+  $index=[Array]::IndexOf([object[]]@($choices),$name)
+  if($index -lt 0){throw "Cannot select combo option $name"}
+  # Exercise the native keyboard selector when the popup is hosted in a
+  # separate accessibility tree. Confirm the resulting selection.
+  $element=Show-Control $w $id
+  $point=$element.GetClickablePoint()
+  $p.Refresh()
+  [WindowCapture]::SetForegroundWindow($p.MainWindowHandle)|Out-Null
+  [WindowCapture]::Click([int]$point.X,[int]$point.Y)
+  if([WindowCapture]::ForegroundProcessId() -ne $p.Id){throw 'Combo keyboard input would target a different process'}
+  [System.Windows.Forms.SendKeys]::SendWait('{HOME}'+('{DOWN}'*$index)+'{ENTER}')
+  $null=Wait-Until {(Current-ComboSelection (Control $w $id)) -eq $name} "keyboard combo selection $name" 10
+}
 function Items($w,[string]$id){$list=Control $w $id;$cond=New-Object System.Windows.Automation.PropertyCondition([System.Windows.Automation.AutomationElement]::ControlTypeProperty,[System.Windows.Automation.ControlType]::ListItem);$list.FindAll([System.Windows.Automation.TreeScope]::Descendants,$cond)}
+function Send-LiteralText([string]$value){
+  $builder=New-Object System.Text.StringBuilder
+  foreach($character in $value.ToCharArray()){
+    if('+^%~(){}[]'.Contains([string]$character)){
+      [void]$builder.Append('{').Append($character).Append('}')
+    }else{[void]$builder.Append($character)}
+  }
+  [System.Windows.Forms.SendKeys]::SendWait($builder.ToString())
+}
+function Read-SavedRemoteProfiles {
+  if(Test-Path -LiteralPath $remoteSettings){
+    $decoded=Get-Content -LiteralPath $remoteSettings -Raw|ConvertFrom-Json
+    foreach($entry in $decoded){Write-Output $entry}
+  }
+}
 function Set-ArchivePassword($w,[string]$secret){
   $input=Control $w 'ArchivePassword'
   $pattern=$null
@@ -58,7 +129,7 @@ function Set-ArchivePassword($w,[string]$secret){
   }
   $input.SetFocus()
   [System.Windows.Forms.SendKeys]::SendWait('^a')
-  [System.Windows.Forms.SendKeys]::SendWait($secret)
+  Send-LiteralText $secret
 }
 function Invoke-DialogAction($w,[string]$id,[bool]$primary){
   $part=if($primary){'PrimaryButton'}else{'CloseButton'}
@@ -133,7 +204,7 @@ function Set-RemotePassword($w,[string]$id,[string]$secret){
   }
   $element.SetFocus()
   [System.Windows.Forms.SendKeys]::SendWait('^a')
-  [System.Windows.Forms.SendKeys]::SendWait($secret)
+  Send-LiteralText $secret
 }
 function Select-RemoteProfile($w,[string]$name){
   $item=Wait-Until {
@@ -211,7 +282,15 @@ try{
   if($LASTEXITCODE){throw 'Cannot start UNC agent for password test'}
   $unc='\\$sfs\'+$alias+'\encrypted.zip'
   $existing=@(Get-Process WinArchiveFSPro -ErrorAction SilentlyContinue|ForEach-Object Id)
-  if([IO.Directory]::Exists($unc)){throw 'Locked UNC archive opened before password entry'}
+  $verify=Start-Process $cli -ArgumentList @('verify',('"'+$encrypted+'"')) -Wait -PassThru -NoNewWindow
+  if($verify.ExitCode -eq 0){throw 'Forgotten archive password is still usable'}
+  # The parent directory can advertise an archive as a directory without
+  # authenticating it. Test actual member access rather than that metadata.
+  $denied=$false
+  try{$null=[IO.File]::ReadAllBytes($unc+'\foo.txt')}
+  catch [UnauthorizedAccessException]{$denied=$true}
+  catch [IO.IOException]{$denied=$true}
+  if(!$denied){throw 'Locked UNC archive exposed file content before password entry'}
   $p=Wait-Until {Get-Process WinArchiveFSPro -ErrorAction SilentlyContinue|Where-Object {$_.Id -notin $existing}|Select-Object -First 1} 'automatic UNC password dialog'
   $w=Window $p 'ArchivePassword'
   $dialog=Find-Id $w 'ArchivePasswordDialog'
@@ -469,7 +548,7 @@ try{
   Invoke-Control $w 'RemoteSave'
   $null=Wait-Until {
     if(Test-Path $remoteSettings){
-      $row=@((Get-Content $remoteSettings -Raw|ConvertFrom-Json)|Where-Object {$_.name -eq $remoteName})
+      $row=@(Read-SavedRemoteProfiles|Where-Object {$_.name -eq $remoteName})
       $row.Count -eq 1 -and $row[0].cache_mode -eq 'writeback' -and $row[0].root -eq '/dav' -and
       $row[0].cache_mib -eq 17 -and $row[0].read_cache_mib -eq 0 -and $row[0].metadata_seconds -eq 0
     }
@@ -542,15 +621,22 @@ try{
   }
   Save-WindowScreenshot $p 'remote-s3-connected'
   Invoke-Control $w 'RemoteSave'
-  $null=Wait-Until {
-    $rows=@(Get-Content $remoteSettings -Raw|ConvertFrom-Json)
-    $s3=@($rows|Where-Object {$_.name -eq $s3Name})
-    $dav=@($rows|Where-Object {$_.name -eq $remoteName})
-    $s3.Count -eq 1 -and $dav.Count -eq 1 -and $s3[0].protocol -eq 's3' -and $s3[0].root -eq '/documents/projects' -and
-    $s3[0].bucket -eq 'ui-test-bucket' -and $s3[0].cache_mode -eq 'auto' -and
-    $s3[0].cache_mib -eq 43 -and $s3[0].read_cache_mib -eq 8 -and $s3[0].metadata_seconds -eq 23 -and
-    $dav[0].cache_mode -eq 'writeback' -and $dav[0].cache_mib -eq 17 -and $dav[0].read_cache_mib -eq 0
-  } 'S3 configuration and separate per-connection caches'
+  try{
+    $null=Wait-Until {
+      $rows=@(Read-SavedRemoteProfiles)
+      $s3=@($rows|Where-Object {$_.name -eq $s3Name})
+      $dav=@($rows|Where-Object {$_.name -eq $remoteName})
+      $s3.Count -eq 1 -and $dav.Count -eq 1 -and $s3[0].protocol -eq 's3' -and $s3[0].root -eq '/documents/projects' -and
+      $s3[0].bucket -eq 'ui-test-bucket' -and $s3[0].cache_mode -eq 'auto' -and
+      $s3[0].cache_mib -eq 43 -and $s3[0].read_cache_mib -eq 8 -and $s3[0].metadata_seconds -eq 23 -and
+      $dav[0].cache_mode -eq 'writeback' -and $dav[0].cache_mib -eq 17 -and $dav[0].read_cache_mib -eq 0
+    } 'S3 configuration and separate per-connection caches'
+  }catch{
+    Read-SavedRemoteProfiles|Select-Object name,protocol,root,bucket,cache_mode,cache_mib,read_cache_mib,metadata_seconds|Format-Table|Out-String|Write-Host
+    Write-Host ("Save status: "+(Control $w 'StatusText' $false).Current.Name)
+    Save-WindowScreenshot $p 'remote-save-failure'
+    throw
+  }
   $stored=Get-Content $remoteSettings -Raw
   if($stored.Contains($s3Secret) -or $stored.Contains($s3Token)){throw 'S3 credentials persisted in plaintext'}
   Select-RemoteProfile $w $s3Name
@@ -583,7 +669,7 @@ try{
   Select-RemoteProfile $w $s3Name
   Invoke-Control $w 'RemoteRemove'
   Remote-DialogButton $w 'RemoteRemoveDialog' $removeLabel
-  $null=Wait-Until {@((Get-Content $remoteSettings -Raw|ConvertFrom-Json)|Where-Object {$_.name -eq $s3Name}).Count -eq 0} 'removed S3 connection'
+  $null=Wait-Until {@(Read-SavedRemoteProfiles|Where-Object {$_.name -eq $s3Name}).Count -eq 0} 'removed S3 connection'
   Select-RemoteProfile $w $remoteName
   Invoke-Control $w 'RemoteEdit'
   if((Value $w 'RemoteName') -ne $remoteName){throw 'Incorrect selected WebDAV connection'}
@@ -608,7 +694,7 @@ try{
   Select-RemoteProfile $w $remoteName
   Invoke-Control $w 'RemoteRemove'
   Remote-DialogButton $w 'RemoteRemoveDialog' $removeLabel
-  $null=Wait-Until {@((Get-Content $remoteSettings -Raw|ConvertFrom-Json)|Where-Object {$_.name -eq $remoteName}).Count -eq 0} 'removed WebDAV connection'
+  $null=Wait-Until {@(Read-SavedRemoteProfiles|Where-Object {$_.name -eq $remoteName}).Count -eq 0} 'removed WebDAV connection'
   $null=Wait-Until {!([IO.Directory]::Exists($remotePath))} 'removed mounted profile'
   Write-Host 'PASS remote overview and editor, S3 endpoint and prefix, per-connection caches, credential storage, UNC reads, validation, compact layout, discard and removal'
   }

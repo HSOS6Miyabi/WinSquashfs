@@ -132,6 +132,13 @@ jobs:
       - name: Compile and package WinUI
         shell: pwsh
         run: ./native/cpp/scripts/build.ps1 -Stage Gui
+      - uses: actions/upload-artifact@v4
+        if: github.ref == 'refs/heads/refactor/native-cpp-validation'
+        with:
+          name: WinArchiveFSPro-test-build-x64
+          path: artifacts/dist/
+          retention-days: 2
+          if-no-files-found: error
       - name: Install S3 UI test server
         run: python -m pip install 'moto[server]' boto3
       - name: Remote connection interaction and localization

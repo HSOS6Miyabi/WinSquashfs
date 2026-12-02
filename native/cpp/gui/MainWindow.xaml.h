@@ -28,6 +28,7 @@ private:
     Microsoft::UI::Xaml::Controls::NavigationView nav_host_{nullptr};
     std::array<Microsoft::UI::Xaml::Controls::NavigationViewItem,7> nav_items_{{nullptr,nullptr,nullptr,nullptr,nullptr,nullptr,nullptr}};
     Microsoft::UI::Xaml::Controls::ScrollViewer scroll_{nullptr};
+    Microsoft::UI::Xaml::Controls::ContentControl page_actions_host_{nullptr};
     Microsoft::UI::Dispatching::DispatcherQueueTimer mount_timer_{nullptr};
     Microsoft::UI::Xaml::Controls::TextBlock status_{nullptr};
     Microsoft::UI::Xaml::Controls::ProgressRing progress_{nullptr};

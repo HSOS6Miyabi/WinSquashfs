@@ -10,6 +10,16 @@ public static class WindowCapture {
     [DllImport("user32.dll")] public static extern bool GetWindowRect(IntPtr h, out Rect r);
     [DllImport("user32.dll")] public static extern bool SetWindowPos(IntPtr h, IntPtr after, int x, int y, int w, int height, uint flags);
     [DllImport("user32.dll")] public static extern bool SetForegroundWindow(IntPtr h);
+    [DllImport("user32.dll")] private static extern IntPtr GetForegroundWindow();
+    [DllImport("user32.dll")] private static extern uint GetWindowThreadProcessId(IntPtr h, out uint pid);
+    [DllImport("user32.dll")] private static extern bool SetCursorPos(int x,int y);
+    [DllImport("user32.dll")] private static extern void mouse_event(uint flags,uint dx,uint dy,uint data,UIntPtr info);
+    public static uint ForegroundProcessId(){uint pid;GetWindowThreadProcessId(GetForegroundWindow(),out pid);return pid;}
+    public static void Click(int x,int y){
+        if(!SetCursorPos(x,y))throw new InvalidOperationException("Cannot position mouse");
+        mouse_event(0x0002,0,0,0,UIntPtr.Zero);
+        mouse_event(0x0004,0,0,0,UIntPtr.Zero);
+    }
     [DllImport("user32.dll")] public static extern IntPtr SetThreadDpiAwarenessContext(IntPtr context);
     [DllImport("user32.dll")] public static extern IntPtr GetWindowDpiAwarenessContext(IntPtr h);
     [DllImport("user32.dll")] public static extern bool AreDpiAwarenessContextsEqual(IntPtr first, IntPtr second);

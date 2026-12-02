@@ -213,6 +213,13 @@ jobs:
       - name: Assemble architecture-native application
         shell: pwsh
         run: ./native/cpp/scripts/package_alternate.ps1 -Architecture ${{ matrix.arch }}
+      - uses: actions/upload-artifact@v4
+        if: github.ref == 'refs/heads/refactor/native-cpp-validation'
+        with:
+          name: WinArchiveFSPro-test-build-${{ matrix.arch }}
+          path: artifacts/dist-${{ matrix.arch }}/
+          retention-days: 2
+          if-no-files-found: error
       - name: Verify portable distribution and real filesystem operations
         shell: pwsh
         timeout-minutes: 30
