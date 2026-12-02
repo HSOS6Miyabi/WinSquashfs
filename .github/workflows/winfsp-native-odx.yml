@@ -1,8 +1,22 @@
 name: WinFsp native ODX integration
 on:
   workflow_dispatch:
+  push:
+    paths:
+      - '.github/workflows/winfsp-native-odx.yml'
+      - 'Directory.Build.props'
+      - 'scripts/install-winfsp.ps1'
+      - 'native/winfsp-odx/**'
+      - 'native/cpp/CMakeLists.txt'
+      - 'native/cpp/winfsp_native.*'
+      - 'native/cpp/projection.*'
+      - 'native/cpp/remote_*'
+      - 'native/cpp/tests/remote_server.cpp'
 permissions:
   contents: read
+concurrency:
+  group: winfsp-native-odx-${{ github.ref }}
+  cancel-in-progress: true
 jobs:
   kernel:
     runs-on: windows-11-arm
