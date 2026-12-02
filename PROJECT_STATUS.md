@@ -20,7 +20,7 @@
 | Linux Sanitizer 与模糊测试 | 已完成 | GitHub Actions `46919123213` 的 Linux Sanitizer 与模糊测试任务通过 |
 | CI 开发快速验证与依赖缓存 | 已完成 | 主分支快速验证 `46924104001` 与独立 ODX 集成 `46924104167` 已通过；普通开发提交不会触发三架构发行测试 |
 | CI 三架构发行测试并行化 | 待测试 | 已拆分 x86、ARM64 构建、安装、便携版和资源管理器验证；仍需通过合并后的完整发行测试 |
-| CI 最新 Release 构建缓存 | 待测试 | 已覆盖原生工具、EROFS、x86/ARM64 解码器及三架构 DwarFS/vcpkg；发布后会在 x64、x86、ARM64 上重新下载并执行实际存档和 WinFsp 文件系统测试 |
+| CI 长期依赖预发行版缓存 | 待测试 | 使用独立 `ci-dependencies-v1` 预发行版保存原生工具、EROFS、x86/ARM64 解码器及三架构 DwarFS/vcpkg；发布后会在 x64、x86、ARM64 上重新下载并执行实际存档和 WinFsp 文件系统测试 |
 | WinFsp 标准 ODX、缓存一致性与 S3 条件服务器端复制 | 已完成 | GitHub Actions `46930422549`：`afr$` / `afw$` 命名空间及 WinFsp Prefix 规范化后的 ARM64 实际驱动、标准 ODX、S3 条件服务器端复制及 UNC 复制流程通过 |
 | Windows 实体 MTP/PTP、设备通知与多显示器混合 DPI | 待测试 | 需要带交互桌面、不同 DPI 显示器和真实便携设备的专用 Windows 测试机 |
 | Android 实体设备与 Root 管理器 | 待测试 | 需要已授权 Android 实体设备以及 Magisk 或 KernelSU 环境 |
@@ -35,10 +35,11 @@
 - 快速开发验证：独立分支的 GitHub Actions [46921682459](https://github.com/HSOS6Miyabi/WinSquashfs/actions/runs/46921682459) 已通过；正式发行所需任务按预期跳过。
 - WinFsp 依赖缓存按运行时版本及 SHA-256 区分；拆分命名空间后的独立 ODX 工作流 [46930422549](https://github.com/HSOS6Miyabi/WinSquashfs/actions/runs/46930422549) 已通过。
 - 主分支快速验证：[46924104001](https://github.com/HSOS6Miyabi/WinSquashfs/actions/runs/46924104001) 已通过。
-- 既有四种原生依赖包的三架构 Release 恢复验证：[46926205442](https://github.com/HSOS6Miyabi/WinSquashfs/actions/runs/46926205442)，x64、x86、ARM64 的实际存档及文件系统集成测试通过。
-- 当前“最新正式 Release + DwarFS/vcpkg”缓存流程仍保持“待测试”，以本次修改后的完整流程结果更新状态。
+- 既有四种原生依赖包的三架构长期缓存恢复验证：[46926205442](https://github.com/HSOS6Miyabi/WinSquashfs/actions/runs/46926205442)，x64、x86、ARM64 的实际存档及文件系统集成测试通过。
+- `ci-dependencies-v1` 预发行版已存在并保存经过验证的内部依赖包；新增 DwarFS/vcpkg 及完整三架构恢复流程保持“待测试”，以本次完整流程结果更新状态。
+- 正式产品 Release 继续只包含安装版、便携版和 `SHA256SUMS.txt`，内部 CI 缓存不会混入用户下载列表。
 - 并行发行测试保持“待测试”，需完成资源管理器交互及合并后的完整发行验证。
-- 依赖包打包、SHA-256 校验和安全解压机制已在 [46925765262](https://github.com/HSOS6Miyabi/WinSquashfs/actions/runs/46925765262) 中实际验证；当前最新正式 Release 恢复流程保持“待测试”。
+- 依赖包打包、SHA-256 校验和安全解压机制已在 [46925765262](https://github.com/HSOS6Miyabi/WinSquashfs/actions/runs/46925765262) 中实际验证；扩展后的长期缓存恢复流程保持“待测试”。
 - ARM64 安装与 Shell 集成验证：[46925248881](https://github.com/HSOS6Miyabi/WinSquashfs/actions/runs/46925248881)，安装、COM 多选、WebDAV 服务端复制和卸载测试通过。
 
 ## 最近一次正式发行验证
