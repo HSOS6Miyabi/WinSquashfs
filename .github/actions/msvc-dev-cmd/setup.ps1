@@ -7,10 +7,10 @@ $ErrorActionPreference='Stop'
 
 $requested=$Architecture.ToLowerInvariant()
 switch($requested){
-    'x64' {$target='x64';$host='x64'}
-    'x86' {$target='x86';$host='x64'}
-    'arm64' {$target='arm64';$host='x64'}
-    'x64_arm64' {$target='arm64';$host='x64'}
+    'x64' {$target='x64';$hostArch='x64'}
+    'x86' {$target='x86';$hostArch='x64'}
+    'arm64' {$target='arm64';$hostArch='x64'}
+    'x64_arm64' {$target='arm64';$hostArch='x64'}
 }
 
 $vswhere=Join-Path ([Environment]::GetFolderPath('ProgramFilesX86')) 'Microsoft Visual Studio\Installer\vswhere.exe'
@@ -26,7 +26,7 @@ $cmd=Join-Path $env:RUNNER_TEMP ('archivefs-vsdevcmd-'+[guid]::NewGuid().ToStrin
 try{
     @(
         '@echo off',
-        ('call "'+$vsdevcmd+'" -no_logo -arch='+$target+' -host_arch='+$host),
+        ('call "'+$vsdevcmd+'" -no_logo -arch='+$target+' -host_arch='+$hostArch),
         'if errorlevel 1 exit /b %errorlevel%',
         'set'
     ) | Set-Content -LiteralPath $cmd -Encoding ascii
