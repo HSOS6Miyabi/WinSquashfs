@@ -17,7 +17,12 @@ sq="$deps/squashfs-ng"
 er="$deps/erofs-utils"
 prefix="$deps/squashfs-install"
 mkdir -p "$deps" "$out/tools" "$out/licenses"
+sq_commit=667faf69cc35215e33e747b4bffdcba3643c2629
 git clone --depth 1 --branch v1.3.2 https://github.com/AgentD/squashfs-tools-ng.git "$sq"
+[[ "$(git -C "$sq" rev-parse HEAD)" == "$sq_commit" ]] || {
+  echo "Unexpected squashfs-tools-ng v1.3.2 source commit" >&2
+  exit 1
+}
 (
   cd "$sq"
   # Explicitly declare wctype() with both MinGW CRT header variants.
