@@ -6,19 +6,19 @@
 
 | 项目 | 状态 | 当前验证情况 |
 | --- | --- | --- |
-| Windows 核心归档读取、校验与提取 | 已完成 | GitHub Actions `46911372378` 的 Windows 核心任务通过 |
-| SquashFS、DwarFS、EROFS 创建与读取 | 已完成 | GitHub Actions `46911372378` 的实际镜像创建、读取、校验和提取测试通过 |
-| WinFsp 盘符挂载 | 已完成 | GitHub Actions `46911372378` 的实际盘符挂载、并发随机读取、只读检查和弹出流程通过 |
+| Windows 核心归档读取、校验与提取 | 已完成 | GitHub Actions `46919123213` 的 Windows 核心任务通过 |
+| SquashFS、DwarFS、EROFS 创建与读取 | 已完成 | GitHub Actions `46919123213` 的实际镜像创建、读取、校验和提取测试通过 |
+| WinFsp 盘符挂载 | 已完成 | GitHub Actions `46919123213` 的实际盘符挂载、并发随机读取、只读检查和弹出流程通过 |
 | 统一 UNC 命名空间与混合读写权限 | 已完成 | Windows 集成测试已验证同一 WinFsp 命名空间中的只读与可读写连接 |
-| WebDAV、S3、FTP、FTPS、SFTP、SCP | 已完成 | GitHub Actions `46911372378` 的协议服务器集成测试通过 |
-| 远程缓存、恢复与服务器端复制 | 已完成 | GitHub Actions `46911372378` 的远程文件系统集成测试通过 |
+| WebDAV、S3、FTP、FTPS、SFTP、SCP | 已完成 | GitHub Actions `46919123213` 的协议服务器集成测试通过 |
+| 远程缓存、恢复与服务器端复制 | 已完成 | GitHub Actions `46919123213` 的远程文件系统集成测试通过 |
 | ADB 协议与 UNC 集成 | 已完成 | 无设备、模拟设备、Unicode、Root 路径、并发读取和嵌套镜像测试通过 |
-| WinUI 中英文界面与常规 DPI | 已完成 | GitHub Actions `46911372378` 的 x64、x86、ARM64 中英文交互及截图检查通过 |
-| Windows 11 资源管理器一级菜单 | 已完成 | GitHub Actions `46911372378` 的 ARM64 实际一级菜单点击、应用程序启动、挂载和文件读取通过 |
-| NSIS 安装、升级、卸载与发行包 | 待测试 | v0.2.1 已通过；版本号已准备更新为 v0.2.2，需完成本次正式发行流程测试 |
-| UNC 内核组件 | 已完成 | GitHub Actions `46911372378` 的托管 ARM64 内核集成测试通过 |
-| Linux Sanitizer 与模糊测试 | 已完成 | GitHub Actions `46911372378` 的 Linux Sanitizer 与模糊测试任务通过 |
-| CI 开发快速验证与依赖缓存 | 待测试 | 已开始拆分普通 main 快速验证与正式发布完整流程，并改为按依赖版本复用 WinFsp、原生解码器等缓存；需完成一次完整发布流程和一次普通 main 快速流程后确认 |
+| WinUI 中英文界面与常规 DPI | 已完成 | GitHub Actions `46919123213` 的 x64、x86、ARM64 中英文交互及截图检查通过 |
+| Windows 11 资源管理器一级菜单 | 已完成 | GitHub Actions `46919123213` 的 ARM64 实际一级菜单点击、应用程序启动、挂载和文件读取通过 |
+| NSIS 安装、升级、卸载与发行包 | 已完成 | v0.2.2 的三架构发行包、全新安装、升级、卸载及 SHA-256 校验全部通过 |
+| UNC 内核组件 | 已完成 | GitHub Actions `46919123213` 的托管 ARM64 内核集成测试通过 |
+| Linux Sanitizer 与模糊测试 | 已完成 | GitHub Actions `46919123213` 的 Linux Sanitizer 与模糊测试任务通过 |
+| CI 开发快速验证与依赖缓存 | 待测试 | 独立分支的快速 Windows 核心测试、WinUI 编译及 WinFsp ODX 集成测试已通过；主分支快速验证及并行完整发行验证尚需完成 |
 | WinFsp 标准 ODX、缓存一致性与 S3 条件服务器端复制 | 已完成 | GitHub Actions `46899279386`：ARM64 实际驱动、标准 ODX 控制、盘符 CopyFileW ODX、S3 条件服务器端复制及 UNC 普通复制均通过 |
 | Windows 实体 MTP/PTP、设备通知与多显示器混合 DPI | 待测试 | 需要带交互桌面、不同 DPI 显示器和真实便携设备的专用 Windows 测试机 |
 | Android 实体设备与 Root 管理器 | 待测试 | 需要已授权 Android 实体设备以及 Magisk 或 KernelSU 环境 |
@@ -27,21 +27,20 @@
 
 ## 当前主分支验证
 
-- 已验证源代码提交：`6dde0bbdd53f221b0340d7d26e95d1a125516d34`
-- GitHub Actions：`46911372378`
-- 结果：14 个构建、集成、安装及发行候选任务通过；正式发布任务因本次运行未请求发布而跳过
-- x86 远程连接界面的 S3 协议选择：通过
-- ARM64 Windows 11 一级菜单的实际点击、应用程序启动、挂载及文件读取：通过
-- 发行候选文件：x64、x86、ARM64 安装版和便携版及 SHA-256 校验文件已成功组装
-- 本次发布准备：版本号更新为 v0.2.2；正式发行流程完成前，发行包项目保持“待测试”
-- CI 性能优化：实现完成前保持“待测试”；普通开发提交将仅执行快速 Windows 核心与 WinUI 编译检查，发布提交和显式完整验证继续执行全部发行测试
+- 最近一次完整验证的源代码提交：`2591305e4d8cf5380b0d794796e2c4711894b6bd`
+- GitHub Actions：[46919123213](https://github.com/HSOS6Miyabi/WinSquashfs/actions/runs/46919123213)
+- 结果：16 个任务全部通过，包括三架构发行包、实际挂载、中英文界面、安装与升级、远程协议、UNC 内核组件、Linux Sanitizer 与正式发布。
+- 快速开发验证：独立分支的 GitHub Actions [46921682459](https://github.com/HSOS6Miyabi/WinSquashfs/actions/runs/46921682459) 已通过；正式发行所需任务按预期跳过。
+- WinFsp 依赖缓存按运行时版本及 SHA-256 区分；独立 ODX 工作流 [46921682619](https://github.com/HSOS6Miyabi/WinSquashfs/actions/runs/46921682619) 已通过。
+- 主分支快速验证及进一步的发行任务并行化保持“待测试”，以实际运行结果更新状态。
 
 ## 最近一次正式发行验证
 
-- 版本：v0.2.1
-- 源代码提交：`eb27c1a8228fd20bb8174fa0cc8aa09b8c137d1f`
-- GitHub Actions：`46890323101`
-- 结果：15 个任务全部通过，7 个发行文件已发布
+- 版本：[v0.2.2](https://github.com/HSOS6Miyabi/WinSquashfs/releases/tag/v0.2.2)
+- 源代码提交：`2591305e4d8cf5380b0d794796e2c4711894b6bd`
+- GitHub Actions：`46919123213`
+- 结果：16 个任务全部通过，7 个发行文件已发布。
+- 发行文件：x64、x86、ARM64 安装版与便携版，以及 SHA256SUMS.txt。
 
 ## WinFsp ODX 完整流程验证
 
