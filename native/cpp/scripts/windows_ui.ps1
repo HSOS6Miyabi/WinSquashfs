@@ -102,7 +102,7 @@ function Test-ComboSelection($w,[string]$id,[string]$name){
     $fieldsReady=$true
     foreach($field in @('RemoteBucket','RemoteRegion','RemoteSessionToken')){
       $control=Find-Id $w $field
-      if(!$control -or !$control.Current.IsEnabled){$fieldsReady=$false;break}
+      if(!$control -or !$control.Current.IsEnabled -or $control.Current.IsOffscreen){$fieldsReady=$false;break}
     }
     if($fieldsReady){return $true}
   }
@@ -112,10 +112,27 @@ function Test-ComboSelection($w,[string]$id,[string]$name){
 function Confirm-ComboSelection($w,[string]$id,[string]$name){
   $script:comboStableSince=$null
   $null=Wait-Until {
+    if(!(Test-ComboSelection $w $id $name)){
+      $script:comboStableSince=$null
+      return $false
+    }
     $combo=Find-Id $w $id
-    if(!$combo){$script:comboStableSince=$null;return $false}
-    $state=$combo.GetCurrentPattern([System.Windows.Automation.ExpandCollapsePattern]::Pattern).Current.ExpandCollapseState
-    if($state -ne [System.Windows.Automation.ExpandCollapseState]::Collapsed -or !(Test-ComboSelection $w $id $name)){
+    if($combo){
+      try{
+        $state=$combo.GetCurrentPattern([System.Windows.Automation.ExpandCollapsePattern]::Pattern).Current.ExpandCollapseState
+        if($state -ne [System.Windows.Automation.ExpandCollapseState]::Collapsed){
+          $script:comboStableSince=$null
+          return $false
+        }
+      }catch{
+        # Protocol selection can rebuild the editor's UI Automation subtree.
+        # S3-specific visible fields are sufficient to confirm the new state.
+        if($id -ne 'RemoteProtocol' -or $name -ne 'S3'){
+          $script:comboStableSince=$null
+          return $false
+        }
+      }
+    }elseif($id -ne 'RemoteProtocol' -or $name -ne 'S3'){
       $script:comboStableSince=$null
       return $false
     }
