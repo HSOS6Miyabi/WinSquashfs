@@ -35,7 +35,11 @@ verify_asset_names(){
     }
   done
   while IFS= read -r actual; do
-    if [[ "$actual" =~ ^archivefs-dependency-[a-z0-9-]+-[0-9a-f]{64}\.zip$ ]]; then
+    if [[ "$actual" =~ ^archivefs-dependency-archivefs-erofs-[0-9a-f]{64}\.zip$ ||
+          "$actual" =~ ^archivefs-dependency-archivefs-native-x64-v2-[0-9a-f]{64}\.zip$ ||
+          "$actual" =~ ^archivefs-dependency-archivefs-native-decoders-v1-x86-windows-2025-[0-9a-f]{64}\.zip$ ||
+          "$actual" =~ ^archivefs-dependency-archivefs-native-decoders-v1-arm64-windows-11-arm-[0-9a-f]{64}\.zip$ ||
+          "$actual" =~ ^archivefs-dependency-archivefs-dwarfs-complete-v3-(x64|x86|arm64)-[0-9a-f]{64}\.zip$ ]]; then
       state="$(jq -r --arg name "$actual" '.[] | select(.name == $name) | .state' <<< "$json")"
       size="$(jq -r --arg name "$actual" '.[] | select(.name == $name) | .size' <<< "$json")"
       digest="$(jq -r --arg name "$actual" '.[] | select(.name == $name) | (.digest // "")' <<< "$json")"
