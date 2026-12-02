@@ -43,7 +43,7 @@ jobs:
         uses: actions/cache@v4
         with:
           path: artifacts/winfsp.msi
-          key: archivefs-winfsp-msi-v1-${{ hashFiles('Directory.Build.props') }}
+          key: archivefs-winfsp-msi-v2-2.2.26323-36CE01F9EEDBBE68
       - name: Install WinFsp SDK and driver
         shell: pwsh
         run: ./scripts/install-winfsp.ps1 -Architecture ${{ matrix.arch }}
