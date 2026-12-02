@@ -30,6 +30,18 @@ jobs:
       full: ${{ steps.select.outputs.full }}
     steps:
       - uses: actions/checkout@v7
+      - name: Reject stale main publication before scheduling expensive jobs
+        if: >-
+          github.ref == 'refs/heads/main' &&
+          ((github.event_name == 'push' && contains(github.event.head_commit.message, '[release]')) ||
+           (github.event_name == 'workflow_dispatch' && inputs.publish))
+        shell: bash
+        run: |
+          main_commit="$(git ls-remote origin refs/heads/main | awk 'NR==1 {print $1}')"
+          [[ -n "$main_commit" && "$main_commit" == "$GITHUB_SHA" ]] || {
+            echo "Main branch advanced after this publication run started"
+            exit 1
+          }
       - name: Test dependency bundle integrity
         run: python3 scripts/test-ci-dependency-bundle.py
       - name: Test product release publication policy
