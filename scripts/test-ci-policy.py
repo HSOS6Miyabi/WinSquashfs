@@ -23,6 +23,16 @@ require(
 )
 require(
     native,
+    "'publication' || format('run-{0}', github.run_id)",
+    "only formal publications may share a workflow-level concurrency group",
+)
+require(
+    native,
+    "cancel-in-progress: ${{ startsWith(github.ref, 'refs/tags/v') || (github.ref == 'refs/heads/main'",
+    "a newer formal publication must cancel the older publication",
+)
+require(
+    native,
     "cancel-in-progress: ${{ needs.mode.outputs.full != 'true' }}",
     "only quick windows-core validation may cancel an older run",
 )

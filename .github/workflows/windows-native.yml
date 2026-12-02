@@ -23,6 +23,9 @@ on:
         default: false
 permissions:
   contents: read
+concurrency:
+  group: native-build-${{ github.ref }}-${{ (startsWith(github.ref, 'refs/tags/v') || (github.ref == 'refs/heads/main' && ((github.event_name == 'push' && contains(github.event.head_commit.message, '[release]')) || (github.event_name == 'workflow_dispatch' && inputs.publish)))) && 'publication' || format('run-{0}', github.run_id) }}
+  cancel-in-progress: ${{ startsWith(github.ref, 'refs/tags/v') || (github.ref == 'refs/heads/main' && ((github.event_name == 'push' && contains(github.event.head_commit.message, '[release]')) || (github.event_name == 'workflow_dispatch' && inputs.publish))) }}
 jobs:
   mode:
     runs-on: ubuntu-latest
