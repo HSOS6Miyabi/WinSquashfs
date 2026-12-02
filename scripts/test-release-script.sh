@@ -84,8 +84,18 @@ for name in names:
     assets.append({"name":name,"state":"uploaded","size":len(data),
                    "digest":"sha256:"+hashlib.sha256(data).hexdigest()})
 if os.environ.get("MOCK_CACHE_ASSET")=="1":
-    assets.append({"name":"archivefs-dependency-archivefs-erofs-"+"a"*64+".zip",
-                   "state":"uploaded","size":1,"digest":"sha256:"+"0"*64})
+    cache_names=[
+      "archivefs-dependency-archivefs-erofs-"+"a"*64+".zip",
+      "archivefs-dependency-archivefs-native-x64-v2-"+"b"*64+".zip",
+      "archivefs-dependency-archivefs-native-decoders-v1-x86-windows-2025-"+"c"*64+".zip",
+      "archivefs-dependency-archivefs-native-decoders-v1-arm64-windows-11-arm-"+"d"*64+".zip",
+      "archivefs-dependency-archivefs-dwarfs-complete-v3-x64-"+"e"*64+".zip",
+      "archivefs-dependency-archivefs-dwarfs-complete-v3-x86-"+"f"*64+".zip",
+      "archivefs-dependency-archivefs-dwarfs-complete-v3-arm64-"+"0"*64+".zip",
+    ]
+    for name in cache_names:
+        assets.append({"name":name,"state":"uploaded","size":1,
+                       "digest":"sha256:"+"0"*64})
 if os.environ.get("MOCK_INVALID_CACHE_ASSET")=="1":
     assets.append({"name":"archivefs-dependency-archivefs-unknown-"+"a"*64+".zip",
                    "state":"uploaded","size":1,"digest":"sha256:"+"0"*64})
@@ -174,4 +184,4 @@ if run_case 0 0 0 1 false 2222222222222222222222222222222222222222; then
   exit 1
 fi
 
-echo "PASS product release requires seven user assets, accepts only known dependency cache kinds and rejects unrelated files"
+echo "PASS product release requires seven user assets, accepts all seven known dependency cache kinds and rejects unknown or unrelated files"
