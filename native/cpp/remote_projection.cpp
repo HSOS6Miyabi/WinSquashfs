@@ -341,6 +341,16 @@ ProjectedNodePtr node_for(std::shared_ptr<RemoteFileState> s,std::u16string path
     auto node=std::make_shared<ProjectedNode>();node->name=std::move(name);node->path=std::move(path);
     node->info=info_of(*s);node->remote=std::move(s);return node;
 }
+bool versioned_etag(std::string_view value){
+    return value.size()>=2&&value.front()=='"'&&value.back()=='"'&&value.find_first_of("\r\n")==value.npos;
+}
+struct RemoteOffloadSource final:OffloadSource {
+    RemoteOffloadSource(const std::shared_ptr<RemoteFileState>& value)
+        :OffloadSource(value->meta.size),state(value),path(value->path),revision(value->meta.revision),epoch(value->epoch){}
+    std::shared_ptr<RemoteFileState> state;
+    std::string path,revision;
+    std::uint64_t epoch;
+};
 class RemoteProjection final:public Projection{
 public:
     RemoteProjection(RemoteProtocol protocol,std::vector<RemoteConnection> connections,const fs::path& directory,
@@ -533,6 +543,50 @@ public:
         auto m=owner(node);std::lock_guard lock(m->mutex);
         if(m->config.read_only)fail(RemoteError::permission,"Remote connection is read-only");
         m->recover(*node->remote,discard);
+    }
+    OffloadSourcePtr prepare_offload(const ProjectedNodePtr& node,std::uint64_t offset,std::uint64_t length)override{
+        if(!node||!node->remote||offset||!length)return {};
+        auto m=owner(node);std::lock_guard lock(m->mutex);auto& s=*node->remote;
+        if(s.deleted||s.dirty||s.damaged||s.meta.directory||!m->transport->supports_versioned_copy())return {};
+        // Bypass the metadata cache: tokens are tied to the server revision.
+        auto current=m->transport->stat(s.path);
+        if(current.directory||current.size!=length||!versioned_etag(current.revision))return {};
+        if(current.revision!=s.meta.revision||current.size!=s.meta.size)++s.epoch;
+        s.meta=std::move(current);s.checked=Clock::now();
+        return std::make_shared<RemoteOffloadSource>(node->remote);
+    }
+    bool write_offload(const ProjectedNodePtr& node,const OffloadSourcePtr& ticket,
+        std::uint64_t offset,std::uint64_t transfer_offset,std::uint64_t length)override{
+        if(!node||!node->remote||offset||transfer_offset||!ticket||length!=ticket->length)return false;
+        auto source=std::dynamic_pointer_cast<const RemoteOffloadSource>(ticket);
+        if(!source)return false;
+        auto m=owner(node),origin=source->state->owner.lock();
+        if(m!=origin||source->state==node->remote)return false;
+        std::lock_guard lock(m->mutex);auto& target=*node->remote;auto& from=*source->state;
+        if(!m->transport->supports_versioned_copy()||m->config.read_only||target.deleted||target.meta.directory||
+           target.recovery_required||target.damaged||from.deleted||from.dirty||from.damaged||
+           from.path!=source->path||from.epoch!=source->epoch||!versioned_etag(target.meta.revision))return false;
+        m->check_writable(target);
+        // A full-file write is safe to an empty file or a same-sized
+        // preallocated destination. Partial writes retain their normal path.
+        if(target.meta.size!=0&&target.meta.size!=length)return false;
+        if(target.dirty&&target.meta.size!=length)return false;
+        auto original=m->transport->stat(target.path);
+        if(original.directory||original.revision!=target.meta.revision||
+           original.size!=(target.dirty?target.base_size:target.meta.size))
+            fail(RemoteError::conflict,"Offload destination version changed");
+        if(target.dirty)m->journal(target,"uploading");
+        bool copied=false;
+        try{
+            copied=m->transport->copy_versioned(source->path,source->revision,length,target.path,target.meta.revision);
+        }catch(...){
+            if(target.dirty)target.recovery_required=true;
+            else{target.checked={};++target.epoch;m->invalidate(target.path);}
+            throw;
+        }
+        if(!copied){if(target.dirty)m->journal(target,"ready");return false;}
+        if(target.dirty)m->complete(target,length);else m->changed(target,length);
+        return true;
     }
     bool server_copy(const ProjectedNodePtr& node,std::u16string_view path,bool replace)override{
         auto m=owner(node);

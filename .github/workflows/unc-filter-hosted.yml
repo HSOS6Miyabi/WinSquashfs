@@ -1,0 +1,88 @@
+name: Hosted Windows UNC filter live integration
+on:
+  push:
+    branches: ['test/unc-filter-kernel-live']
+    paths: ['native/unc-filter/**', 'native/network-provider/**', 'native/cpp/**', '.github/workflows/unc-filter-hosted.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: unc-filter-hosted-${{ github.ref }}
+  cancel-in-progress: false
+jobs:
+  kernel-arm64:
+    runs-on: windows-11-arm
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Check disposable runner boot policy
+        shell: pwsh
+        run: |
+          $boot=bcdedit.exe /enum '{current}' | Out-String
+          if($LASTEXITCODE -or $boot -notmatch '(?im)^\s*testsigning\s+Yes\s*$'){throw 'The hosted test requires existing test-signing mode'}
+      - uses: actions/cache@v4
+        with:
+          path: artifacts/winfsp.msi
+          key: archivefs-winfsp-msi-v1-${{ hashFiles('Directory.Build.props') }}
+      - name: Install WinFsp
+        shell: pwsh
+        run: ./scripts/install-winfsp.ps1 -Architecture arm64
+      - uses: ilammy/msvc-dev-cmd@v1
+        with:
+          arch: arm64
+      - uses: mozilla-actions/sccache-action@v0.0.11
+        continue-on-error: true
+        with:
+          version: v0.18.0
+      - uses: actions/cache@v4
+        with:
+          path: .deps/vcpkg-installed
+          key: archivefs-core-static-md-v2-arm64-windows-11-arm
+      - name: Build UNC agent and CLI
+        shell: pwsh
+        run: |
+          $vcpkg=$env:VCPKG_INSTALLATION_ROOT
+          if(!$vcpkg){$vcpkg=$env:VCPKG_ROOT}
+          if(!$vcpkg){throw 'vcpkg not found'}
+          $ports=Join-Path $PWD '.deps/vcpkg-installed'
+          & "$vcpkg/vcpkg.exe" install 'libarchive[core,bzip2,lz4,lzma,zstd]' nlohmann-json xxhash 'curl[core,ssl]' 'libxml2[core]' 'libssh2[core,zlib]' --classic --recurse --triplet=arm64-windows-static-md "--x-install-root=$ports"
+          if($LASTEXITCODE){exit $LASTEXITCODE}
+          if(Get-Command sccache -ErrorAction SilentlyContinue){
+            $env:CMAKE_C_COMPILER_LAUNCHER='sccache'
+            $env:CMAKE_CXX_COMPILER_LAUNCHER='sccache'
+            $env:SCCACHE_GHA_ENABLED='true'
+            $env:SCCACHE_IGNORE_SERVER_IO_ERROR='1'
+          }
+          cmake -S native/cpp -B build/kernel-live -G Ninja -DCMAKE_BUILD_TYPE=Release "-DCMAKE_TOOLCHAIN_FILE=$vcpkg/scripts/buildsystems/vcpkg.cmake" "-DVCPKG_TARGET_TRIPLET=arm64-windows-static-md" "-DVCPKG_INSTALLED_DIR=$ports" -DCMAKE_MSVC_RUNTIME_LIBRARY=MultiThreadedDLL -DARCHIVEFS_WITH_DWARFS=OFF -DBUILD_TESTING=OFF -DVCPKG_MANIFEST_MODE=OFF
+          if($LASTEXITCODE){exit $LASTEXITCODE}
+          cmake --build build/kernel-live --target archivefs-read WinArchiveFSPro.Unc --parallel 4
+          if($LASTEXITCODE){exit $LASTEXITCODE}
+          Copy-Item build/kernel-live/archivefs-read.exe build/kernel-live/archivefs.exe
+          & build/kernel-live/archivefs.exe doctor
+          if($LASTEXITCODE){exit $LASTEXITCODE}
+      - uses: actions/cache@v4
+        with:
+          path: .deps/unc-wdk
+          key: unc-wdk-arm64-26100.6584
+      - name: Restore official WDK
+        shell: pwsh
+        run: |
+          nuget install Microsoft.Windows.WDK.ARM64 -Version 10.0.26100.6584 -ExcludeVersion -NonInteractive -OutputDirectory .deps/unc-wdk -Source https://api.nuget.org/v3/index.json
+          if($LASTEXITCODE){exit $LASTEXITCODE}
+      - name: Compile minifilter and run kernel integration
+        shell: pwsh
+        run: |
+          ./native/unc-filter/build.ps1 -Architecture arm64 -KitRoot .deps/unc-wdk -OutputDirectory artifacts/kernel-test
+          if($LASTEXITCODE){exit $LASTEXITCODE}
+          ./native/unc-filter/tests/ci-test-unc-filter.ps1 -Driver artifacts/kernel-test/ArchiveFsUncFilter.sys -AppDirectory build/kernel-live
+      - name: Collect live diagnostics
+        if: always()
+        shell: pwsh
+        run: |
+          fltmc.exe filters
+          fltmc.exe instances
+          Get-WinEvent -LogName Microsoft-Windows-CodeIntegrity/Operational -MaxEvents 20 -ErrorAction SilentlyContinue | Format-List TimeCreated,Id,Message
+          Get-Content "$env:LOCALAPPDATA/WinArchiveFSPro/unc.log" -ErrorAction SilentlyContinue

@@ -58,6 +58,13 @@ public:
         p->rename(n->routed,rest,replace);
     }
     void recover(const ProjectedNodePtr& n,bool discard)override{require(n);n->route->recover(n->routed,discard);}
+    OffloadSourcePtr prepare_offload(const ProjectedNodePtr& n,std::uint64_t offset,std::uint64_t length)override{
+        return n&&n->route?n->route->prepare_offload(n->routed,offset,length):OffloadSourcePtr{};
+    }
+    bool write_offload(const ProjectedNodePtr& n,const OffloadSourcePtr& source,std::uint64_t offset,
+                       std::uint64_t transfer_offset,std::uint64_t length)override{
+        return n&&n->route&&n->route->write_offload(n->routed,source,offset,transfer_offset,length);
+    }
     bool server_copy(const ProjectedNodePtr& n,std::u16string_view path,bool replace)override{
         require(n);auto [name,p,rest]=resolve(path);(void)name;
         return p==n->route&&rest!=u"\\"&&p->server_copy(n->routed,rest,replace);

@@ -68,6 +68,12 @@ struct ProjectedNode {
     std::shared_ptr<const ProjectedNode> routed;
 };
 using ProjectedNodePtr=std::shared_ptr<const ProjectedNode>;
+struct OffloadSource {
+    explicit OffloadSource(std::uint64_t size):length(size){}
+    virtual ~OffloadSource()=default;
+    const std::uint64_t length;
+};
+using OffloadSourcePtr=std::shared_ptr<const OffloadSource>;
 class Projection {
 public:
     virtual ~Projection()=default;
@@ -88,6 +94,11 @@ public:
     virtual void remove(const ProjectedNodePtr&){throw std::runtime_error("read-only projection");}
     virtual void rename(const ProjectedNodePtr&,std::u16string_view,bool){throw std::runtime_error("read-only projection");}
     virtual bool server_copy(const ProjectedNodePtr&,std::u16string_view,bool){return false;}
+    // A ticket describes immutable data from an already authorized source
+    // handle. Unsupported ranges may fall back to ordinary reads and writes.
+    virtual OffloadSourcePtr prepare_offload(const ProjectedNodePtr&,std::uint64_t,std::uint64_t){return {};}
+    virtual bool write_offload(const ProjectedNodePtr&,const OffloadSourcePtr&,
+        std::uint64_t,std::uint64_t,std::uint64_t){return false;}
     virtual void recover(const ProjectedNodePtr&,bool){throw std::runtime_error("Recovery is unavailable");}
     virtual void operation_error(std::string_view)noexcept{}
 };

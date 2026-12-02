@@ -69,6 +69,7 @@ def main():
     parser.add_argument("--app-directory", type=Path, required=True)
     parser.add_argument("--require-unqualified", action="store_true")
     parser.add_argument("--check-unload", action="store_true")
+    parser.add_argument("--network-provider", action="store_true")
     args = parser.parse_args()
     cli = args.app_directory.resolve() / "archivefs.exe"
     def invoke(*args):
@@ -112,28 +113,70 @@ def main():
                                             "StartAtLogin": False, "ShowTrayIcon": False,
                                             "IdleSeconds": 1, "Language": "en-US"}), encoding="utf-8")
             invoke("unc-start")
-            # No unc-alias call or generic-path access is made before these opens.
-            for alias in ([qualified, bare] if unqualified else [qualified]):
-                execute([sys.executable, __file__, "--worker", alias / filename,
-                         remote / filename, digest, len(data)], timeout=90)
-                print("PASS first UNC alias access, query open, enumeration and concurrent random reads", alias, flush=True)
-            assert hashlib.sha256((generic / filename).read_bytes()).hexdigest() == digest
-            assert hashlib.sha256((remote / filename).read_bytes()).hexdigest() == digest
-            path = invoke("unc-alias", str(remote / archive.name))
-            expected = str(bare if unqualified else qualified)
-            assert path.casefold() == expected.casefold(), (path, expected)
-            assert (requests.read_bytes() if requests.exists() else None) == before_requests, "Per-share alias registration changed"
-            print("PASS CLI dynamic aliases without persistent registration and ordinary SMB access", flush=True)
-            if args.check_unload:
-                execute(["fltmc.exe", "unload", "ArchiveFsUncFilter"])
-                loaded = False
+            failures = []
+            try:
+                # No unc-alias call or generic-path access is made before these opens.
+                for alias in ([qualified, bare] if unqualified else [qualified]):
+                    execute([sys.executable, __file__, "--worker", alias / filename,
+                             remote / filename, digest, len(data)], timeout=90)
+                    print("PASS first UNC alias access, query open, enumeration and concurrent random reads", alias, flush=True)
+            except Exception as exc:
+                failures.append(("first access and random reads", repr(exc)))
+                print("FAIL first access and random reads:", repr(exc), flush=True)
+            try:
                 assert hashlib.sha256((generic / filename).read_bytes()).hexdigest() == digest
                 assert hashlib.sha256((remote / filename).read_bytes()).hexdigest() == digest
-                execute(["fltmc.exe", "load", "ArchiveFsUncFilter"])
-                loaded = True
-                execute([sys.executable, __file__, "--worker", qualified / filename,
-                         remote / filename, digest, len(data)], timeout=90)
-                print("PASS unload and reload without disrupting generic UNC or SMB", flush=True)
+                path = invoke("unc-alias", str(remote / archive.name))
+                expected = str(bare if unqualified else qualified)
+                assert path.casefold() == expected.casefold(), (path, expected)
+                assert (requests.read_bytes() if requests.exists() else None) == before_requests, "Per-share alias registration changed"
+                print("PASS CLI dynamic aliases without persistent registration and ordinary SMB access", flush=True)
+            except Exception as exc:
+                failures.append(("ordinary SMB and CLI dynamic aliases", repr(exc)))
+                print("FAIL ordinary SMB and CLI dynamic aliases:", repr(exc), flush=True)
+            try:
+                if args.check_unload:
+                    execute(["fltmc.exe", "unload", "ArchiveFsUncFilter"])
+                    loaded = False
+                    assert hashlib.sha256((generic / filename).read_bytes()).hexdigest() == digest
+                    assert hashlib.sha256((remote / filename).read_bytes()).hexdigest() == digest
+                    execute(["fltmc.exe", "load", "ArchiveFsUncFilter"])
+                    loaded = True
+                    execute([sys.executable, __file__, "--worker", qualified / filename,
+                             remote / filename, digest, len(data)], timeout=90)
+                    print("PASS unload and reload without disrupting generic UNC or SMB", flush=True)
+            except Exception as exc:
+                failures.append(("unload and reload", repr(exc)))
+                print("FAIL unload and reload:", repr(exc), flush=True)
+                if not loaded:
+                    execute(["fltmc.exe", "load", "ArchiveFsUncFilter"])
+                    loaded = True
+            try:
+                # Server-only UNC names use network resource enumeration.
+                # File APIs continue to enumerate the root share directly.
+                expected = {"test", "unc", "dav", "s3", "ftp", "ftps", "sftp", "scp", "archives"}
+                for host in ("$sfs", "sfs$", "sfs.localhost"):
+                    share_path = "\\\\" + host + "\\root"
+                    names = {entry.name.casefold() for entry in os.scandir(share_path)}
+                    assert expected.issubset(names), (share_path, names)
+                if args.network_provider:
+                    from network_provider_live import check_namespace
+                    check_namespace()
+                print("PASS UNC root share enumeration", flush=True)
+                if args.network_provider:
+                    # Native file API behavior is reported independently of MPR.
+                    for host in ("$sfs", "sfs$", "sfs.localhost"):
+                        server_path = "\\\\" + host + "\\"
+                        try:
+                            entries = list(os.scandir(server_path))
+                            print("File API server-root entries:", host, len(entries), flush=True)
+                        except OSError as exc:
+                            print("File API server-root result:", host, exc.winerror, flush=True)
+            except Exception as exc:
+                failures.append(("UNC namespace enumeration", repr(exc)))
+                print("FAIL UNC namespace enumeration:", repr(exc), flush=True)
+            if failures:
+                raise AssertionError(f"UNC live integration failures: {failures}")
         finally:
             try:
                 invoke("unc-stop")

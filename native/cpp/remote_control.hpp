@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 #pragma once
 #include <algorithm>
+#include <array>
 #include <cstddef>
 #include <cstdint>
 #include <span>
@@ -12,6 +13,31 @@ namespace archivefs {
 // Private METHOD_BUFFERED control code, requiring a read-access source handle.
 // WinFsp forwards only customer-defined device controls, not native ODX FSCTLs.
 inline constexpr std::uint32_t remote_control_code=(0x8000u<<16)|(1u<<14)|(0x901u<<2);
+// These private controls use the fixed-width offload request layout. They
+// exercise the same handler on stock WinFsp without modifying its driver.
+inline constexpr std::uint32_t remote_offload_read_control=(0x8000u<<16)|(1u<<14)|(0x902u<<2);
+inline constexpr std::uint32_t remote_offload_write_control=(0x8000u<<16)|(2u<<14)|(0x903u<<2);
+using RemoteOffloadToken=std::array<std::uint8_t,512>;
+struct alignas(8) RemoteOffloadReadInput {
+    std::uint32_t size=32,flags=0,ttl_ms=0,reserved=0;
+    std::uint64_t offset=0,length=0;
+};
+struct alignas(8) RemoteOffloadReadOutput {
+    std::uint32_t size=528,flags=0;
+    std::uint64_t length=0;
+    RemoteOffloadToken token{};
+};
+struct alignas(8) RemoteOffloadWriteInput {
+    std::uint32_t size=544,flags=0;
+    std::uint64_t offset=0,length=0,transfer_offset=0;
+    RemoteOffloadToken token{};
+};
+struct alignas(8) RemoteOffloadWriteOutput {
+    std::uint32_t size=16,flags=0;
+    std::uint64_t length=0;
+};
+static_assert(sizeof(RemoteOffloadReadInput)==32&&sizeof(RemoteOffloadReadOutput)==528);
+static_assert(sizeof(RemoteOffloadWriteInput)==544&&sizeof(RemoteOffloadWriteOutput)==16);
 enum class RemoteCommand : std::uint32_t { copy=1,retry=2,discard=3 };
 struct RemoteControl {
     RemoteCommand command;

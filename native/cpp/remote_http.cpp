@@ -466,6 +466,22 @@ public:
         prune_parent_marker(to);
         return true;
     }
+    bool supports_versioned_copy()const noexcept override{return is_s3()&&!c_.read_only;}
+    bool copy_versioned(std::string_view from,std::string_view source_revision,std::uint64_t length,
+                        std::string_view to,std::string_view target_revision)override{
+        if(!supports_versioned_copy()||!length||!strong_etag(source_revision)||!strong_etag(target_revision))return false;
+        validate_remote_path(from);validate_remote_path(to);
+        if(from=="/"||to=="/"||from==to)throw std::invalid_argument("Invalid offload paths");
+        std::lock_guard mutation(s3_mutations_);
+        auto current=stat(from);
+        if(current.directory||current.size!=length||current.revision!=source_revision)
+            failure(RemoteError::conflict,"Offload source version changed");
+        S3Object source{physical(from).substr(1),std::string(source_revision),length};
+        // UploadPartCopy conditions each source read; completion checks the
+        // destination ETag atomically. A concurrent change cannot be lost.
+        multipart(url(to),length,{},&source,target_revision,false);
+        prune_parent_marker(to);return true;
+    }
 private:
     RemoteConnection c_;
     std::string base_;
