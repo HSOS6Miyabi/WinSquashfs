@@ -67,6 +67,7 @@ jobs:
         id: prepare-erofs
         env:
           GH_TOKEN: ${{ github.token }}
+          ARCHIVEFS_FORCE_DEPENDENCY_BUNDLE: ${{ startsWith(github.ref, 'refs/tags/v') || (github.ref == 'refs/heads/main' && ((github.event_name == 'push' && contains(github.event.head_commit.message, '[release]')) || (github.event_name == 'workflow_dispatch' && inputs.publish))) }}
         run: python3 scripts/ci-dependency-bundle.py prepare erofs-x64 "${{ steps.erofs.outputs.cache-primary-key }}"
       - uses: actions/upload-artifact@v4
         if: steps.prepare-erofs.outputs.bundle != ''
@@ -149,6 +150,7 @@ jobs:
         id: prepare-native-x64
         env:
           GH_TOKEN: ${{ github.token }}
+          ARCHIVEFS_FORCE_DEPENDENCY_BUNDLE: ${{ startsWith(github.ref, 'refs/tags/v') || (github.ref == 'refs/heads/main' && ((github.event_name == 'push' && contains(github.event.head_commit.message, '[release]')) || (github.event_name == 'workflow_dispatch' && inputs.publish))) }}
         shell: pwsh
         run: python scripts/ci-dependency-bundle.py prepare native-x64 "${{ steps.native-x64.outputs.cache-primary-key }}"
       - uses: actions/upload-artifact@v4
@@ -504,13 +506,27 @@ jobs:
     needs: mode
     if: needs.mode.outputs.full == 'true'
     uses: ./.github/workflows/windows-native-decoders.yml
+    with:
+      force_dependency_bundle: ${{ startsWith(github.ref, 'refs/tags/v') || (github.ref == 'refs/heads/main' && ((github.event_name == 'push' && contains(github.event.head_commit.message, '[release]')) || (github.event_name == 'workflow_dispatch' && inputs.publish))) }}
   unc-kernel-live:
     needs: mode
     if: needs.mode.outputs.full == 'true'
     uses: ./.github/workflows/unc-filter-hosted.yml
   publish-dependency-bundles:
-    if: needs.mode.outputs.full == 'true' && github.ref == 'refs/heads/main'
-    needs: [mode, windows, windows-core, installer-runtime, product-upgrade, linux-sanitizers, architecture-compatibility, remote-protocols, alternate-distributions, unc-kernel-live]
+    if: ${{ always() &&
+      needs.mode.outputs.full == 'true' &&
+      (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/v')) &&
+      needs.windows.result == 'success' &&
+      needs.windows-core.result == 'success' &&
+      needs.installer-runtime.result == 'success' &&
+      needs.product-upgrade.result == 'success' &&
+      needs.linux-sanitizers.result == 'success' &&
+      needs.architecture-compatibility.result == 'success' &&
+      needs.remote-protocols.result == 'success' &&
+      needs.alternate-distributions.result == 'success' &&
+      needs.unc-kernel-live.result == 'success' &&
+      (needs.release.result == 'success' || needs.release.result == 'skipped') }}
+    needs: [mode, windows, windows-core, installer-runtime, product-upgrade, linux-sanitizers, architecture-compatibility, remote-protocols, alternate-distributions, unc-kernel-live, release]
     runs-on: ubuntu-latest
     permissions:
       contents: write

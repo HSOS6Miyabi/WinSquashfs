@@ -2,6 +2,10 @@ name: Native Windows production decoders
 on:
   workflow_dispatch:
   workflow_call:
+    inputs:
+      force_dependency_bundle:
+        type: boolean
+        default: false
 permissions:
   contents: read
 jobs:
@@ -217,6 +221,7 @@ jobs:
         id: prepare-decoder
         env:
           GH_TOKEN: ${{ github.token }}
+          ARCHIVEFS_FORCE_DEPENDENCY_BUNDLE: ${{ inputs.force_dependency_bundle || false }}
         shell: pwsh
         run: python scripts/ci-dependency-bundle.py prepare decoders-${{ matrix.arch }} "${{ steps.native-decoders.outputs.cache-primary-key }}"
       - uses: actions/upload-artifact@v4
