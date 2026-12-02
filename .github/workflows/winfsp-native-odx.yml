@@ -4,6 +4,7 @@ on:
   push:
     paths:
       - '.github/workflows/winfsp-native-odx.yml'
+      - '.github/actions/msvc-dev-cmd/**'
       - 'Directory.Build.props'
       - 'scripts/install-winfsp.ps1'
       - 'native/winfsp-odx/**'
