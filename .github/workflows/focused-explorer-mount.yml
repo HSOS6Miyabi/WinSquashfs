@@ -11,7 +11,7 @@ jobs:
     runs-on: windows-11-arm
     timeout-minutes: 15
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - uses: ilammy/msvc-dev-cmd@v1
         with:
           arch: arm64
@@ -49,7 +49,7 @@ jobs:
         run: |
           powershell.exe -NoLogo -NoProfile -STA -ExecutionPolicy Bypass -File ./tests/focused-explorer-package.ps1 -BuildDirectory artifacts/modern-build
           if($LASTEXITCODE){throw "Windows 11 package verification failed: $LASTEXITCODE"}
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         if: always()
         with:
           name: focused-explorer-results
