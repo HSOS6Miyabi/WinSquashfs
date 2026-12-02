@@ -133,6 +133,29 @@ class BundleTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "latest published product Release"):
                 bundle.get_release("owner/repo")
 
+    def test_release_target_must_precede_dependency_source(self):
+        target = "c" * 40
+        source = "d" * 40
+        release = {"target_commitish": target}
+        with patch.object(bundle, "api_json", return_value={"status": "ahead"}) as api:
+            bundle.validate_release_sources("owner/repo", release, {source})
+            api.assert_called_once_with(
+                "repos/owner/repo/compare/" + target + "..." + source)
+        with patch.object(bundle, "api_json", return_value={"status": "identical"}):
+            bundle.validate_release_sources("owner/repo",
+                                            {"target_commitish": source},
+                                            {source})
+        with patch.object(bundle, "api_json", return_value={"status": "behind"}):
+            with self.assertRaisesRegex(ValueError, "predates"):
+                bundle.validate_release_sources("owner/repo", release, {source})
+        with self.assertRaisesRegex(ValueError, "one source commit"):
+            bundle.validate_release_sources("owner/repo", release,
+                                            {source, "e" * 40})
+        with self.assertRaisesRegex(ValueError, "full source commit"):
+            bundle.validate_release_sources("owner/repo",
+                                            {"target_commitish": "main"},
+                                            {source})
+
     def test_publish_requires_published_product_release(self):
         _, _, _, _ = self.make()
         with patch.dict(os.environ, {"GITHUB_REF": "refs/heads/main"}), \
@@ -151,9 +174,11 @@ class BundleTests(unittest.TestCase):
                 patch.object(bundle, "get_release", return_value={"id": 123, "tag_name": "v1.2.3",
                                                                   "draft": False, "prerelease": False}), \
                 patch.object(bundle, "find_asset", side_effect=[None, asset]), \
+                patch.object(bundle, "validate_release_sources") as validate, \
                 patch.object(bundle.subprocess, "run") as gh, \
                 patch.object(bundle, "urlopen", return_value=io.BytesIO(data)):
             bundle.publish(self.root, repo)
+            validate.assert_called_once()
             gh.assert_called_once_with(["gh", "release", "upload", "v1.2.3",
                                         str(path), "--repo", repo], check=True)
         with patch.dict(os.environ, {"GITHUB_REF": "refs/heads/feature"}):
