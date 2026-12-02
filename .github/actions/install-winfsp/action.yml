@@ -19,7 +19,7 @@ runs:
         "version=$version" >> $env:GITHUB_OUTPUT
         "sha256=$digest" >> $env:GITHUB_OUTPUT
     - name: Restore WinFsp installer
-      uses: actions/cache@v4
+      uses: actions/cache@v6
       with:
         path: artifacts/winfsp.msi
         key: archivefs-winfsp-msi-v3-${{ steps.version.outputs.version }}-${{ steps.version.outputs.sha256 }}
