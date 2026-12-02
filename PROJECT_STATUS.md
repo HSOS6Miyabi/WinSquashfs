@@ -29,14 +29,15 @@
 
 ## 当前主分支验证
 
-- 当前 v0.2.3 候选代码提交：`63d9908d8a9852fd1f901a8f69ef968ec119b351`。
-- 当前完整验证：GitHub Actions [46936667170](https://github.com/HSOS6Miyabi/WinSquashfs/actions/runs/46936667170)，正在运行。前置缓存与发布策略检查、Windows 核心、WebDAV/S3/FTP/FTPS/SFTP/SCP 协议服务器测试、x86 与 ARM64 架构兼容、托管 ARM64 UNC 内核集成均已通过。
-- 本次运行已生成七类构建缓存产物：x64 原生工具、x64 EROFS、x64/x86/ARM64 DwarFS+vcpkg、x86/ARM64 解码器。完整流程结束前，`CI 最新正式 Release 构建缓存` 继续保持“待测试”。
+- 当前 v0.2.3 功能候选提交：`45bcaa1eddad3a99a0b7d43c4e4a685a88f5e9f5`；其后的 `c4fece45cddebef79c1eb607e8a86a15d45d816c` 仅删除未使用的 CI 触发桥接工作流。
+- 上一轮完整验证 [46936667170](https://github.com/HSOS6Miyabi/WinSquashfs/actions/runs/46936667170) 已完成 Windows 核心、Linux Sanitizer、六种远程协议、x86/ARM64 架构兼容、托管 ARM64 UNC、x86/ARM64 原生发行构建等流程；x64 安装后验证在资源管理器“在服务器上粘贴副本”上下文菜单初始化阶段失败，因此相关项目继续保持“待测试”。
+- 已修复 WinFsp 网络目录背景菜单的 Shell PIDL 路径解析：现有文件系统路径和 Shell 解析名称失败时，再读取 `PKEY_ParsingPath` / `PKEY_ItemPathDisplay` 获取真实 UNC。修复后的完整验证：[46940326892](https://github.com/HSOS6Miyabi/WinSquashfs/actions/runs/46940326892)，正在运行。
+- 修复后的完整验证已经重新生成内容关联的依赖缓存；最终流程通过前，`afr$` / `afw$`、WinUI、Explorer、NSIS、远程文件系统、三架构发行测试和最新 Release 构建缓存仍保持“待测试”。
 - UNC 过滤器专项复测：[46935392351](https://github.com/HSOS6Miyabi/WinSquashfs/actions/runs/46935392351) 已通过，覆盖别名解析以及 x64、x86、ARM64 三架构驱动构建。
 - ARM64 WinFsp ODX 专项复测：[46935392352](https://github.com/HSOS6Miyabi/WinSquashfs/actions/runs/46935392352) 已通过。
-- 普通快速验证只在 `windows-core` 任务内按分支互相替换；完整验证使用按运行编号区分的任务组，不再由后续快速验证取消。
-- 当前完整验证全部通过前，涉及 `afr$` / `afw$`、WinUI、Explorer、NSIS、远程文件系统、三架构发行测试和最新 Release 构建缓存的项目均保持“待测试”。
-- 正式产品 Release 必须包含三架构安装版、三架构便携版和 `SHA256SUMS.txt` 共 7 个用户文件；经校验的 `archivefs-dependency-*.zip` 构建缓存可以附加到同一个最新 Release。
+- 正式发布运行 [46940328007](https://github.com/HSOS6Miyabi/WinSquashfs/actions/runs/46940328007) 基于 Shell 修复前的提交 `b38ab476a4cbf00492f426167d61175c789fd1bb`，不得作为最终 v0.2.3 发行验证结果。完成状态以 Shell 修复后的完整验证和后续正式发布为准。
+- 本项目的持久构建缓存从 GitHub 最新正式产品 Release 恢复；正式发布会先创建新 Release，再附加七类经校验的 `archivefs-dependency-*.zip` 缓存，并在 x64、x86、ARM64 上重新下载执行实际存档和 WinFsp 文件系统测试。
+- 正式产品 Release 必须包含三架构安装版、三架构便携版和 `SHA256SUMS.txt` 共 7 个用户文件；只允许七类已定义的构建缓存作为附加资产。
 
 ## 最近一次正式发行验证
 
