@@ -227,7 +227,14 @@ function Set-RemotePassword($w,[string]$id,[string]$secret){
   if($element.TryGetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern,[ref]$pattern)){
     try{$pattern.SetValue($secret);return}catch{}
   }
+  if(!(Activate-TestWindow $p)){throw 'Cannot activate application for password entry'}
   $element.SetFocus()
+  $null=Wait-Until {
+    $focused=[System.Windows.Automation.AutomationElement]::FocusedElement
+    $focused -and $focused.Current.ProcessId -eq $p.Id -and
+    [System.Windows.Automation.Automation]::Compare($focused,$element) -and
+    [WindowCapture]::ForegroundProcessId() -eq $p.Id
+  } "password field focus $id" 5
   [System.Windows.Forms.SendKeys]::SendWait('^a')
   Send-LiteralText $secret
 }
@@ -594,12 +601,36 @@ try{
   Set-RemoteNumber $w 'RemoteCacheMiB' 17
   Set-RemoteNumber $w 'RemoteReadCacheMiB' 0
   Set-RemoteNumber $w 'RemoteMetadataSeconds' 0
-  Invoke-Control $w 'RemoteTest'
+  # Commit the final NumberBox edit before reading the profile for the test.
+  (Control $w 'RemoteTest').SetFocus()
   $null=Wait-Until {
-    (Control $w 'RemoteTest' $false).Current.IsEnabled -and
-    (Control $w 'StatusText' $false).Current.Name -eq $expectedComplete -and
-    (Control $w 'RemoteTestStatus' $false).Current.Name -match 'Connection successful|连接成功'
-  } 'successful WebDAV directory access'
+    (Read-RemoteNumber $w 'RemoteCacheMiB') -eq 17 -and
+    (Read-RemoteNumber $w 'RemoteReadCacheMiB') -eq 0 -and
+    (Read-RemoteNumber $w 'RemoteMetadataSeconds') -eq 0 -and
+    (Test-ComboSelection $w 'RemoteCacheMode' $writeback)
+  } 'committed WebDAV cache settings'
+  try{
+    Invoke-Control $w 'RemoteTest'
+    $null=Wait-Until {
+      (Control $w 'RemoteTest' $false).Current.IsEnabled -and
+      (Control $w 'StatusText' $false).Current.Name -eq $expectedComplete -and
+      (Control $w 'RemoteTestStatus' $false).Current.Name -match 'Connection successful|连接成功'
+    } 'successful WebDAV directory access'
+  }catch{
+    foreach($id in @('RemoteTest','RemoteTestStatus','StatusText','RemoteSave')){
+      try{
+        $control=Find-Id $w $id
+        if($control){
+          $description=$control.Current.Name.Replace($remotePassword,'[redacted]')
+          Write-Host "WebDAV UI: $id enabled=$($control.Current.IsEnabled) name=$description"
+        }
+      }catch{}
+    }
+    $remoteServer.Refresh()
+    Write-Host "WebDAV fixture running=$(!$remoteServer.HasExited)"
+    try{Save-WindowScreenshot $p 'remote-webdav-test-failure'}catch{Write-Host 'WebDAV failure screenshot unavailable'}
+    throw
+  }
   Save-WindowScreenshot $p 'remote-webdav-editor'
   Save-WindowScreenshot $p 'remote-editor-compact' 820 560
   foreach($id in @('RemoteSave','RemoteTest','RemoteCancel')){
