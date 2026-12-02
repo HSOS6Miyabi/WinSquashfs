@@ -28,12 +28,12 @@ jobs:
     timeout-minutes: 160
     steps:
       - run: git config --global core.autocrlf input
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
         with:
           python-version: '3.12'
       - name: Restore verified NSIS installer
-        uses: actions/cache@v4
+        uses: actions/cache@v6
         with:
           path: artifacts/nsis/nsis-3.13-setup.exe
           key: archivefs-nsis-3.13-DB9A1038BBC0E53FEF24F423FD609979BD578E942F1BE1198DB186D1C42652A3
@@ -42,7 +42,7 @@ jobs:
         run: ./scripts/test-nsis.ps1
       - name: Restore native decoder binaries
         id: native-decoders
-        uses: actions/cache/restore@v4
+        uses: actions/cache/restore@v6
         with:
           path: artifacts/decoder-cache-${{ matrix.arch }}
           key: archivefs-native-decoders-v1-${{ matrix.arch }}-${{ matrix.runner }}-${{ hashFiles('scripts/build-alternate-readers.sh', 'native/cpp/squashfs_parallel.c', 'native/erofs-reader.c', 'native/cpp/erofs_abi.c', 'native/cpp/scripts/erofs_binary.py', 'native/cpp/scripts/squashfs_creator_patch.py', 'native/cpp/tests/getsubopt_compat.c') }}
@@ -125,7 +125,7 @@ jobs:
             'CMAKE_C_COMPILER_LAUNCHER=sccache' >> $env:GITHUB_ENV
             'CMAKE_CXX_COMPILER_LAUNCHER=sccache' >> $env:GITHUB_ENV
           }
-      - uses: actions/cache/restore@v4
+      - uses: actions/cache/restore@v6
         id: dwarfs-cache
         with:
           path: |
@@ -139,7 +139,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         shell: pwsh
         run: python scripts/ci-dependency-bundle.py restore dwarfs-${{ matrix.arch }} "${{ steps.dwarfs-cache.outputs.cache-primary-key }}" --root ".deps/${{ matrix.arch }}"
-      - uses: actions/cache/restore@v4
+      - uses: actions/cache/restore@v6
         id: dwarfs-ports
         if: steps.dwarfs-cache.outputs.cache-hit != 'true' && steps.dwarfs-bundle.outputs.hit != 'true'
         with:
@@ -149,7 +149,7 @@ jobs:
         if: steps.dwarfs-cache.outputs.cache-hit != 'true' && steps.dwarfs-bundle.outputs.hit != 'true'
         shell: pwsh
         run: ./native/cpp/scripts/build.ps1 -Stage ConfigureDependencies -Architecture ${{ matrix.arch }}
-      - uses: actions/cache/save@v4
+      - uses: actions/cache/save@v6
         if: steps.dwarfs-cache.outputs.cache-hit != 'true' && steps.dwarfs-bundle.outputs.hit != 'true' && steps.dwarfs-ports.outputs.cache-hit != 'true'
         with:
           path: .deps/${{ matrix.arch }}/vcpkg-installed
@@ -162,7 +162,7 @@ jobs:
         if: steps.dwarfs-cache.outputs.cache-hit != 'true' && steps.dwarfs-bundle.outputs.hit != 'true'
         shell: pwsh
         run: ./native/cpp/scripts/build.ps1 -Stage CoreDependencies -Architecture ${{ matrix.arch }}
-      - uses: actions/cache/save@v4
+      - uses: actions/cache/save@v6
         if: steps.dwarfs-cache.outputs.cache-hit != 'true'
         with:
           path: |
@@ -176,7 +176,7 @@ jobs:
           ARCHIVEFS_FORCE_DEPENDENCY_BUNDLE: ${{ inputs.force_dependency_bundle || false }}
         shell: pwsh
         run: python scripts/ci-dependency-bundle.py prepare dwarfs-${{ matrix.arch }} "${{ steps.dwarfs-cache.outputs.cache-primary-key }}" --root ".deps/${{ matrix.arch }}"
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         if: steps.prepare-dwarfs.outputs.bundle != ''
         with:
           name: archivefs-dependency-bundle-dwarfs-${{ matrix.arch }}
@@ -231,7 +231,7 @@ jobs:
       - name: Test actual decoders and architecture
         run: python native/cpp/scripts/native_readers_test.py artifacts/readers-${{ matrix.arch }} ${{ matrix.arch }}
       - name: Save tested native decoders
-        uses: actions/cache/save@v4
+        uses: actions/cache/save@v6
         if: steps.native-decoders.outputs.cache-hit != 'true'
         with:
           path: artifacts/decoder-cache-${{ matrix.arch }}
@@ -243,7 +243,7 @@ jobs:
           ARCHIVEFS_FORCE_DEPENDENCY_BUNDLE: ${{ inputs.force_dependency_bundle || false }}
         shell: pwsh
         run: python scripts/ci-dependency-bundle.py prepare decoders-${{ matrix.arch }} "${{ steps.native-decoders.outputs.cache-primary-key }}"
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         if: steps.prepare-decoder.outputs.bundle != ''
         with:
           name: archivefs-dependency-bundle-decoders-${{ matrix.arch }}
@@ -251,14 +251,14 @@ jobs:
           compression-level: 0
           retention-days: 2
           if-no-files-found: error
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: WinArchiveFSPro-native-readers-${{ matrix.arch }}
           path: artifacts/readers-${{ matrix.arch }}
           if-no-files-found: error
 
       - name: Cache WinUI NuGet packages
-        uses: actions/cache@v4
+        uses: actions/cache@v6
         with:
           path: ~/.nuget/packages
           key: archivefs-winui-v1-${{ matrix.arch }}-${{ hashFiles('native/cpp/gui/WinArchiveFSPro.vcxproj') }}
@@ -266,7 +266,7 @@ jobs:
         id: assemble
         shell: pwsh
         run: ./native/cpp/scripts/package_alternate.ps1 -Architecture ${{ matrix.arch }}
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         if: github.ref == 'refs/heads/main'
         with:
           name: WinArchiveFSPro-test-build-${{ matrix.arch }}
@@ -290,14 +290,14 @@ jobs:
           New-Item -ItemType Directory -Force $out | Out-Null
           Copy-Item build/production/pack-shell.exe,build/production/archivefs-modern-mount-test.exe $out
       - name: Upload native shell integration test executables
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: WinArchiveFSPro-test-harness-${{ matrix.arch }}
           path: artifacts/test-harness-${{ matrix.arch }}/
           retention-days: 2
           if-no-files-found: error
       - name: Upload compiled distribution for validation
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: WinArchiveFSPro-windows-${{ matrix.arch }}
           path: |
@@ -318,11 +318,11 @@ jobs:
     timeout-minutes: 75
     steps:
       - run: git config --global core.autocrlf input
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
         with:
           python-version: '3.12'
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v8
         with:
           name: WinArchiveFSPro-windows-${{ matrix.arch }}
           path: artifacts
@@ -364,7 +364,7 @@ jobs:
           $out="artifacts/dist-${{ matrix.arch }}"
           ./native/cpp/scripts/windows_ui.ps1 -AppDirectory $out -Language en-US -Suite Archive
           ./native/cpp/scripts/windows_ui.ps1 -AppDirectory $out -Language zh-CN -Suite Archive
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         if: always()
         with:
           name: WinArchiveFSPro-screenshots-${{ matrix.arch }}
@@ -384,11 +384,11 @@ jobs:
     timeout-minutes: 45
     steps:
       - run: git config --global core.autocrlf input
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
         with:
           python-version: '3.12'
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v8
         with:
           name: WinArchiveFSPro-windows-${{ matrix.arch }}
           path: artifacts
@@ -398,7 +398,7 @@ jobs:
       - name: Prepare hosted interactive desktop
         shell: pwsh
         run: ./scripts/prepare-ci-desktop.ps1
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v8
         with:
           name: WinArchiveFSPro-test-harness-${{ matrix.arch }}
           path: build/production
@@ -438,7 +438,7 @@ jobs:
             if($registry.OpenSubKey('SOFTWARE\WinArchiveFSPro')){throw 'Application registry key remains after uninstall'}
             $registry.Dispose()
           }
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         if: always()
         with:
           name: WinArchiveFSPro-installer-screenshots-${{ matrix.arch }}
@@ -450,11 +450,11 @@ jobs:
     timeout-minutes: 45
     steps:
       - run: git config --global core.autocrlf input
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
         with:
           python-version: '3.12'
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v8
         with:
           name: WinArchiveFSPro-windows-arm64
           path: artifacts
@@ -464,7 +464,7 @@ jobs:
       - name: Prepare hosted interactive desktop
         shell: pwsh
         run: ./scripts/prepare-ci-desktop.ps1
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v8
         with:
           name: WinArchiveFSPro-test-harness-arm64
           path: build/production
@@ -473,7 +473,7 @@ jobs:
         run: |
           Copy-Item "artifacts/dist-arm64/*.dll" build/production -Force
       - name: Restore verified NSIS installer
-        uses: actions/cache@v4
+        uses: actions/cache@v6
         with:
           path: artifacts/nsis/nsis-3.13-setup.exe
           key: archivefs-nsis-3.13-DB9A1038BBC0E53FEF24F423FD609979BD578E942F1BE1198DB186D1C42652A3
@@ -490,7 +490,7 @@ jobs:
           $nsis=Join-Path ([Environment]::GetEnvironmentVariable('ProgramFiles(x86)')) 'NSIS\makensis.exe'
           powershell.exe -NoLogo -NoProfile -STA -ExecutionPolicy Bypass -File ./tests/modern-mount.ps1 -Distribution artifacts/dist-arm64 -Harness build/production/archivefs-modern-mount-test.exe -MakeNsis $nsis -Architecture arm64
           if($LASTEXITCODE){throw "Windows 11 Explorer package test failed: $LASTEXITCODE"}
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         if: always()
         with:
           name: WinArchiveFSPro-explorer-screenshots-arm64
