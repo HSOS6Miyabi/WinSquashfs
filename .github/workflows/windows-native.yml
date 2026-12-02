@@ -191,7 +191,7 @@ jobs:
           name: erofs-native
           path: artifacts/native
       - uses: ./.github/actions/install-winfsp
-      - uses: ilammy/msvc-dev-cmd@v1
+      - uses: ./.github/actions/msvc-dev-cmd
       - name: Restore compiler cache
         id: compiler-cache
         uses: mozilla-actions/sccache-action@v0.0.11
@@ -386,7 +386,7 @@ jobs:
         with:
           python-version: '3.12'
       - uses: ./.github/actions/install-winfsp
-      - uses: ilammy/msvc-dev-cmd@v1
+      - uses: ./.github/actions/msvc-dev-cmd
       - name: Restore compiler cache
         id: compiler-cache
         uses: mozilla-actions/sccache-action@v0.0.11
