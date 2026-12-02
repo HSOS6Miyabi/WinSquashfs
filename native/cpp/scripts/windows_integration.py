@@ -200,8 +200,10 @@ with tempfile.TemporaryDirectory(prefix='WinArchiveFSPro-') as tmp:
     old_aliases = aliases_path.read_bytes() if aliases_path.exists() else None
     invoke('unc-stop')
     try:
-        subprocess.run(['powershell.exe','-NoProfile','-NonInteractive','-Command',
-            f"New-SmbShare -Name '{share_name}' -Path '{str(root).replace(chr(39), chr(39)*2)}' -FullAccess ([Security.Principal.WindowsIdentity]::GetCurrent().Name) -CachingMode None | Out-Null"], check=True, timeout=60)
+        account = subprocess.check_output(['whoami.exe'], timeout=30).decode('oem').strip()
+        subprocess.run(['net.exe', 'share', f'{share_name}={root}',
+                        f'/GRANT:{account},FULL', '/CACHE:None'],
+                       check=True, timeout=180, stdin=subprocess.DEVNULL)
         settings_path.parent.mkdir(parents=True,exist_ok=True)
         settings_path.write_text(json.dumps({'Root': str(root), 'Alias': 'path-test', 'IncludeDrives': False,
             'IdleSeconds': 1, 'MaxIdleImages': 2, 'StartAtLogin': False, 'Language': 'en-US'}),encoding='utf-8')
@@ -241,17 +243,21 @@ with tempfile.TemporaryDirectory(prefix='WinArchiveFSPro-') as tmp:
         alias_link.unlink()
         junction.rmdir()
     finally:
-        invoke('unc-stop')
-        subprocess.run(['powershell.exe','-NoProfile','-NonInteractive','-Command',
-            f"Remove-SmbShare -Name '{share_name}' -Force -Confirm:$false -ErrorAction SilentlyContinue"],timeout=60)
-        if old_aliases is not None:
-            aliases_path.write_bytes(old_aliases)
-        else:
-            aliases_path.unlink(missing_ok=True)
-        if old_settings is not None:
-            settings_path.write_bytes(old_settings)
-        else:
-            settings_path.unlink(missing_ok=True)
+        try:
+            invoke('unc-stop')
+        finally:
+            try:
+                subprocess.run(['net.exe', 'share', share_name, '/delete', '/y'],
+                               timeout=180, stdin=subprocess.DEVNULL)
+            finally:
+                if old_aliases is not None:
+                    aliases_path.write_bytes(old_aliases)
+                else:
+                    aliases_path.unlink(missing_ok=True)
+                if old_settings is not None:
+                    settings_path.write_bytes(old_settings)
+                else:
+                    settings_path.unlink(missing_ok=True)
     print('PASS SMB share, alias and source removal', flush=True)
     # Recursive archive projection never opens the agent's own UNC filesystem
     # as a decoder source; the inner images are read through their outer reader.

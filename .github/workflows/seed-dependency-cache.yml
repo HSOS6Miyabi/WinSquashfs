@@ -73,19 +73,26 @@ jobs:
           pattern: archivefs-dependency-bundle-*
           merge-multiple: true
           path: artifacts/dependency-bundles
-      - name: Verify bundle keys and source commit
+      - name: Verify bundle build inputs and source commit
         env:
           SOURCE_COMMIT: ${{ steps.source.outputs.commit }}
-          EROFS_KEY: archivefs-erofs-${{ hashFiles('native/erofs-reader.c', 'scripts/build-erofs.sh', 'native/cpp/scripts/erofs_binary.py', 'native/cpp/erofs_abi.c') }}
-          NATIVE_KEY: archivefs-native-x64-v2-${{ hashFiles('scripts/build-native.sh', 'native/cpp/squashfs_parallel.c', 'native/cpp/shell.cpp', 'native/tests/pack-shell.cpp') }}
-          DECODER_HASH: ${{ hashFiles('scripts/build-alternate-readers.sh', 'native/cpp/squashfs_parallel.c', 'native/erofs-reader.c', 'native/cpp/erofs_abi.c', 'native/cpp/scripts/erofs_binary.py', 'native/cpp/scripts/squashfs_creator_patch.py', 'native/cpp/tests/getsubopt_compat.c') }}
         run: |
           python3 - <<'PY'
-          import json, os, zipfile
+          import json, os, re, subprocess, zipfile
           from pathlib import Path
-          expected = {"erofs-x64": os.environ["EROFS_KEY"], "native-x64": os.environ["NATIVE_KEY"],
-                      "decoders-x86": "archivefs-native-decoders-v1-x86-windows-2025-" + os.environ["DECODER_HASH"],
-                      "decoders-arm64": "archivefs-native-decoders-v1-arm64-windows-11-arm-" + os.environ["DECODER_HASH"]}
+          source = os.environ["SOURCE_COMMIT"]
+          inputs = ["scripts/build-erofs.sh", "native/erofs-reader.c",
+                    "native/cpp/scripts/erofs_binary.py", "native/cpp/erofs_abi.c",
+                    "scripts/build-native.sh", "native/cpp/squashfs_parallel.c",
+                    "native/cpp/shell.cpp", "native/tests/pack-shell.cpp",
+                    "scripts/build-alternate-readers.sh",
+                    "native/cpp/scripts/squashfs_creator_patch.py",
+                    "native/cpp/tests/getsubopt_compat.c"]
+          # Compare Git blobs, independent of Windows checkout line endings.
+          subprocess.run(["git", "diff", "--quiet", source, "HEAD", "--", *inputs], check=True)
+          expected = {"erofs-x64": "archivefs-erofs-", "native-x64": "archivefs-native-x64-v2-",
+                      "decoders-x86": "archivefs-native-decoders-v1-x86-windows-2025-",
+                      "decoders-arm64": "archivefs-native-decoders-v1-arm64-windows-11-arm-"}
           found = set()
           for path in Path("artifacts/dependency-bundles").glob("*.zip"):
               with zipfile.ZipFile(path) as z:
@@ -94,8 +101,8 @@ jobs:
                       raise SystemExit("Invalid dependency bundle manifest")
                   manifest = json.loads(z.read(info))
               kind = manifest["kind"]
-              if (kind in found or manifest["key"] != expected[kind] or
-                      manifest["source_commit"] != os.environ["SOURCE_COMMIT"]):
+              if (kind in found or not re.fullmatch(re.escape(expected[kind]) + r"[0-9a-f]{64}", manifest["key"]) or
+                      manifest["source_commit"] != source):
                   raise SystemExit("Unexpected dependency bundle: " + str(path))
               found.add(kind)
           if found != set(expected):
