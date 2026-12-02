@@ -10,5 +10,5 @@ $exe=(Get-Command "$Program.exe" -CommandType Application -ErrorAction Stop|Sele
 if(!(Test-Path -LiteralPath $exe -PathType Leaf)){throw "Missing executable: $Program"}
 $name="WinArchiveFSPro-CI-Loopback-$Program"
 Get-NetFirewallRule -Name $name -ErrorAction SilentlyContinue|Remove-NetFirewallRule
-New-NetFirewallRule -Name $name -DisplayName "WinArchiveFSPro CI $Program loopback" -Direction Inbound -Action Allow -Program $exe -Protocol TCP -Profile Any -LocalAddress '127.0.0.1','::1' -RemoteAddress '127.0.0.1','::1' | Out-Null
+New-NetFirewallRule -Name $name -DisplayName "WinArchiveFSPro CI $Program loopback" -Direction Inbound -Action Allow -Program $exe -Protocol TCP -Profile Any -LocalAddress '127.0.0.1' -RemoteAddress '127.0.0.1' | Out-Null
 Write-Host "Configured local-only TCP access for $Program on the hosted runner."
