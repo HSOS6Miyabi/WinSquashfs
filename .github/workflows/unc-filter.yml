@@ -1,14 +1,14 @@
 name: Native UNC alias filter
 on:
   push:
-    branches: ['refactor/native-cpp-validation', 'refactor/native-cpp', 'main']
+    branches: ['main']
     paths: ['native/unc-filter/**', 'native/network-provider/**', '.github/workflows/unc-filter.yml']
   workflow_dispatch:
 permissions:
   contents: read
 concurrency:
   group: unc-filter-build-${{ github.ref }}
-  cancel-in-progress: ${{ github.ref == 'refs/heads/refactor/native-cpp-validation' }}
+  cancel-in-progress: ${{ github.ref == 'refs/heads/main' }}
 jobs:
   alias-parser:
     runs-on: ubuntu-latest

@@ -1,7 +1,7 @@
 name: Android device protocol integration
 on:
   push:
-    branches: ['refactor/native-cpp-validation', 'refactor/native-cpp']
+    branches: ['main']
     paths:
       - 'native/cpp/adb_provider.cpp'
       - 'native/cpp/device_provider.hpp'

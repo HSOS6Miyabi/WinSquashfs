@@ -6,10 +6,12 @@
 #include "winfsp_native.hpp"
 #include "remote_control.hpp"
 #include <windows.h>
+#include <winioctl.h>
 #endif
 #include <archive.h>
 #include <archive_entry.h>
 #include <random>
+#include <atomic>
 #include <algorithm>
 #include <array>
 #include <cstdlib>
@@ -136,13 +138,39 @@ void test_s3_markers(RemoteTransport& t,std::string_view phase){
     std::cout<<"PASS S3 marker phase "<<phase<<'\n';
 }
 #ifdef ARCHIVEFS_WITH_WINFSP
+// Count network data reads and completed conditional copy requests separately
+// from the verification client.
+struct CountingRemote final : RemoteTransport {
+    std::shared_ptr<RemoteTransport> transport;
+    std::atomic<unsigned> source_reads{0}, offloads{0};
+    explicit CountingRemote(std::shared_ptr<RemoteTransport> t):transport(std::move(t)){}
+    RemoteStat stat(std::string_view p)override{return transport->stat(p);}
+    std::vector<RemoteStat> list(std::string_view p)override{return transport->list(p);}
+    void read(std::string_view p,std::uint64_t o,std::span<std::byte> b,std::string_view r)override{
+        if(p=="/offload-source")++source_reads;transport->read(p,o,b,r);
+    }
+    bool write_at(std::string_view p,std::uint64_t o,std::span<const std::byte> b,std::string_view r)override{return transport->write_at(p,o,b,r);}
+    bool resize(std::string_view p,std::uint64_t n)override{return transport->resize(p,n);}
+    bool supports_time_update(bool a,bool m)const noexcept override{return transport->supports_time_update(a,m);}
+    bool set_times(std::string_view p,std::optional<std::int64_t> a,std::optional<std::int64_t> m)override{return transport->set_times(p,a,m);}
+    void replace(std::string_view p,std::uint64_t n,const RemoteInput& in,std::string_view r,bool e)override{transport->replace(p,n,in,r,e);}
+    void mkdir(std::string_view p)override{transport->mkdir(p);}
+    void remove(std::string_view p,bool d)override{transport->remove(p,d);}
+    void rename(std::string_view a,std::string_view b,bool r)override{transport->rename(a,b,r);}
+    bool copy(std::string_view a,std::string_view b,bool r)override{return transport->copy(a,b,r);}
+    bool supports_versioned_copy()const noexcept override{return transport->supports_versioned_copy();}
+    bool copy_versioned(std::string_view a,std::string_view b,std::uint64_t n,std::string_view r,std::string_view d)override{
+        bool result=transport->copy_versioned(a,b,n,r,d);if(result)++offloads;return result;
+    }
+};
 void test_s3_mount(RemoteConnection c){
     namespace fs=std::filesystem;
     c.cache_mode="auto";c.cache_mib=8;c.read_cache_mib=1;c.metadata_seconds=0;
     auto cache=fs::temp_directory_path()/("archivefs-mounted-s3-"+std::to_string(std::random_device{}()));
     struct Cleanup{fs::path path;~Cleanup(){std::error_code ec;fs::remove_all(path,ec);}} cleanup{cache};
     auto remote=make_remote_transport(c);
-    auto p=remote_projection(RemoteProtocol::s3,{c},cache);
+    auto counted=std::make_shared<CountingRemote>(make_remote_transport(c));
+    auto p=remote_projection(RemoteProtocol::s3,{c},cache,{},[&](RemoteConnection){return counted;});
     auto ns=namespace_projection();ns->replace_routes({{u"s3",p}});
     NativeMount share(p,u"",u"\\$sfs\\s3");
     NativeMount root(ns,u"",u"\\$sfs\\root");
@@ -193,7 +221,10 @@ void test_s3_mount(RemoteConnection c){
     check(remote->list("/").empty(),"S3 mounted directory cleanup");
     // Test token transfer between two independently opened WinFsp handles.
     // Preallocation keeps the filesystem's cached destination size unchanged.
-    std::string source_data(4096,'A');
+    const bool native_odx=env("ARCHIVEFS_TEST_NATIVE_ODX")=="1";
+    const DWORD read_control=native_odx?FSCTL_OFFLOAD_READ:remote_offload_read_control;
+    const DWORD write_control=native_odx?FSCTL_OFFLOAD_WRITE:remote_offload_write_control;
+    std::string source_data(native_odx?1024*1024:4096,'A');
     remote->replace("/offload-source",source_data.size(),bytes(source_data),{},true);
     remote->replace("/offload-target",source_data.size(),bytes(std::string(source_data.size(),'Z')),{},true);
     {
@@ -203,19 +234,53 @@ void test_s3_mount(RemoteConnection c){
         check(src.value!=INVALID_HANDLE_VALUE&&dst.value!=INVALID_HANDLE_VALUE,"offload handles");
         RemoteOffloadReadInput request;request.length=source_data.size();
         RemoteOffloadReadOutput ticket;
-        check(DeviceIoControl(src.value,remote_offload_read_control,&request,sizeof(request),&ticket,sizeof(ticket),&done,nullptr)!=0&&
+        check(DeviceIoControl(src.value,read_control,&request,sizeof(request),&ticket,sizeof(ticket),&done,nullptr)!=0&&
               done==sizeof(ticket)&&ticket.length==source_data.size(),"issue offload token");
         RemoteOffloadWriteInput write;write.length=ticket.length;write.token=ticket.token;
         RemoteOffloadWriteOutput result;
         auto bad=write;bad.token[0]^=1;
-        check(!DeviceIoControl(dst.value,remote_offload_write_control,&bad,sizeof(bad),&result,sizeof(result),&done,nullptr),"reject unknown token");
-        check(!DeviceIoControl(src.value,remote_offload_write_control,&write,sizeof(write),&result,sizeof(result),&done,nullptr),"reject write on read-only handle");
-        check(DeviceIoControl(dst.value,remote_offload_write_control,&write,sizeof(write),&result,sizeof(result),&done,nullptr)!=0&&
+        check(!DeviceIoControl(dst.value,write_control,&bad,sizeof(bad),&result,sizeof(result),&done,nullptr),"reject unknown token");
+        check(!DeviceIoControl(src.value,write_control,&write,sizeof(write),&result,sizeof(result),&done,nullptr),"reject write on read-only handle");
+        check(DeviceIoControl(dst.value,write_control,&write,sizeof(write),&result,sizeof(result),&done,nullptr)!=0&&
               done==sizeof(result)&&result.length==source_data.size(),"transfer offload token");
         check(read(*remote,"/offload-target")==source_data,"offload bytes committed");
     }
+    check(counted->offloads==1&&counted->source_reads==0,"offload performed without downloading source");
+    if(native_odx){
+        std::cout<<"PASS standard FSCTL_OFFLOAD_READ/WRITE and server-side copy"<<std::endl;
+        struct Trace {std::int32_t fields[16];std::int64_t ranges[4];std::uint32_t events[64][2];};
+        static_assert(sizeof(Trace)==608);
+        auto snapshot=[&](const char* label){
+            if(env("ARCHIVEFS_TEST_ODX_TRACE")!="1")return;
+            Trace trace{};
+            Handle handle{CreateFileW((dir/L"offload-source").c_str(),GENERIC_READ,FILE_SHARE_READ|FILE_SHARE_WRITE|FILE_SHARE_DELETE,nullptr,OPEN_EXISTING,FILE_ATTRIBUTE_NORMAL,nullptr)};
+            check(handle.value!=INVALID_HANDLE_VALUE,"trace source handle");
+            constexpr DWORD query=CTL_CODE(FILE_DEVICE_FILE_SYSTEM,0xB01,METHOD_BUFFERED,FILE_READ_DATA);
+            check(DeviceIoControl(handle.value,query,nullptr,0,&trace,sizeof(trace),&done,nullptr)&&done==sizeof(trace),"query test driver trace");
+            std::cout<<label<<": sequence="<<trace.fields[0]<<" read/write="<<trace.fields[1]<<"/"<<trace.fields[2]
+                <<" forwarded="<<trace.fields[3]<<"/"<<trace.fields[4]<<" completed="<<trace.fields[5]<<"/"<<trace.fields[6]
+                <<" rejection="<<trace.fields[7]<<"/"<<trace.fields[8]<<" lengths="<<trace.ranges[0]<<"/"<<trace.ranges[1]
+                <<" file sizes="<<trace.ranges[2]<<"/"<<trace.ranges[3]<<std::endl;
+            const auto n=static_cast<std::uint32_t>(trace.fields[0]);
+            for(auto i=n>64?n-64:0u;i<n;++i)std::cout<<"FSCTL "<<std::hex<<trace.events[i%64][0]<<" status "<<trace.events[i%64][1]<<std::dec<<'\n';
+            FILE_REMOTE_PROTOCOL_INFO protocol{};
+            if(GetFileInformationByHandleEx(handle.value,FileRemoteProtocolInfo,&protocol,sizeof(protocol)))
+                std::cout<<"Remote protocol="<<protocol.Protocol<<", flags="<<protocol.Flags<<std::endl;
+            else std::cout<<"FileRemoteProtocolInfo error="<<GetLastError()<<std::endl;
+        };
+        snapshot("Before CopyFile");
+        auto before=counted->offloads.load();
+        auto reads=counted->source_reads.load();
+        check(CopyFileW((dir/L"offload-source").c_str(),(dir/L"copyfile-target").c_str(),TRUE)!=0,"ordinary Windows CopyFile");
+        check(read(*remote,"/copyfile-target")==source_data,"ordinary Windows copied bytes");
+        std::cout<<"Windows copy engine: conditional copies="<<(counted->offloads-before)
+                 <<", source data reads="<<(counted->source_reads-reads)<<'\n';
+        snapshot("After CopyFile");
+        check(counted->offloads>before&&counted->source_reads==reads,"ordinary Windows copy used ODX");
+        remote->remove("/copyfile-target",false);
+    }
     remote->remove("/offload-source",false);remote->remove("/offload-target",false);
-    std::cout<<"PASS WinFsp private offload controls, token validation and access checks\n";
+    std::cout<<"PASS WinFsp "<<(native_odx?"native ODX FSCTLs":"private offload controls")<<", token validation and access checks\n";
     std::cout<<"PASS actual WinFsp S3 UNC create/read/random-write/resize/flush/rename/delete and aliases\n";
 }
 #endif

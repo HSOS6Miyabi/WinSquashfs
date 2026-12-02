@@ -4,6 +4,9 @@
 #include <windows.h>
 #include <shobjidl.h>
 #include <shellapi.h>
+#include <appmodel.h>
+#include <vector>
+#include <cstddef>
 #include <atomic>
 #include <algorithm>
 #include <filesystem>
@@ -63,10 +66,48 @@ HRESULT launch(fs::path const& app,fs::path const& selection={}){
     }
     if(command.size()>=32767)return HRESULT_FROM_WIN32(ERROR_FILENAME_EXCED_RANGE);
     auto cwd=app.parent_path();
-    STARTUPINFOW si{};si.cb=sizeof(si);PROCESS_INFORMATION pi{};
-    if(!CreateProcessW(app.c_str(),command.data(),nullptr,nullptr,FALSE,0,nullptr,cwd.c_str(),&si,&pi))
+    STARTUPINFOEXW si{};si.StartupInfo.cb=sizeof(STARTUPINFOW);
+    PROCESS_INFORMATION pi{};
+    DWORD flags=CREATE_SUSPENDED;
+    UINT32 identity_length=0;
+    const auto identity=GetCurrentPackageFullName(&identity_length,nullptr);
+    std::vector<std::byte> attribute_storage;
+    struct AttributeList{
+        LPPROC_THREAD_ATTRIBUTE_LIST value=nullptr;
+        ~AttributeList(){if(value)DeleteProcThreadAttributeList(value);}
+    } attributes;
+    DWORD policy=PROCESS_CREATION_DESKTOP_APP_BREAKAWAY_ENABLE_PROCESS_TREE;
+    if(identity==ERROR_INSUFFICIENT_BUFFER){
+        SIZE_T bytes=0;
+        InitializeProcThreadAttributeList(nullptr,1,0,&bytes);
+        if(!bytes)return HRESULT_FROM_WIN32(GetLastError());
+        attribute_storage.resize(bytes);
+        auto list=reinterpret_cast<LPPROC_THREAD_ATTRIBUTE_LIST>(attribute_storage.data());
+        if(!InitializeProcThreadAttributeList(list,1,0,&bytes))return HRESULT_FROM_WIN32(GetLastError());
+        attributes.value=list;
+        if(!UpdateProcThreadAttribute(list,0,PROC_THREAD_ATTRIBUTE_DESKTOP_APP_POLICY,
+            &policy,sizeof(policy),nullptr,nullptr))return HRESULT_FROM_WIN32(GetLastError());
+        si.StartupInfo.cb=sizeof(si);
+        si.lpAttributeList=list;
+        flags|=EXTENDED_STARTUPINFO_PRESENT;
+    }else if(identity!=APPMODEL_ERROR_NO_PACKAGE){
+        return HRESULT_FROM_WIN32(identity);
+    }
+    if(!CreateProcessW(app.c_str(),command.data(),nullptr,nullptr,FALSE,flags,nullptr,cwd.c_str(),&si.StartupInfo,&pi))
         return HRESULT_FROM_WIN32(GetLastError());
-    CloseHandle(pi.hThread);CloseHandle(pi.hProcess);return S_OK;
+    // The separately installed application uses the normal Win32 filesystem,
+    // registry, and WinFsp namespace, independently of the Shell package.
+    UINT32 child_identity_length=0;
+    auto child_identity=GetPackageFullName(pi.hProcess,&child_identity_length,nullptr);
+    HRESULT hr=S_OK;
+    if(child_identity!=APPMODEL_ERROR_NO_PACKAGE){
+        hr=child_identity==ERROR_INSUFFICIENT_BUFFER?E_UNEXPECTED:HRESULT_FROM_WIN32(child_identity);
+        TerminateProcess(pi.hProcess,1);
+    }else if(ResumeThread(pi.hThread)==static_cast<DWORD>(-1)){
+        hr=HRESULT_FROM_WIN32(GetLastError());
+        TerminateProcess(pi.hProcess,1);
+    }
+    CloseHandle(pi.hThread);CloseHandle(pi.hProcess);return hr;
 }
 #ifndef ARCHIVEFS_EXPLORER_HOST
 template<class T>struct ComPtr{

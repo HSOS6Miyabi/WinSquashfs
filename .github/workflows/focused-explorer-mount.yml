@@ -1,0 +1,59 @@
+name: Focused Windows 11 Explorer package integration
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: focused-explorer-mount-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  explorer-arm64:
+    runs-on: windows-11-arm
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: ilammy/msvc-dev-cmd@v1
+        with:
+          arch: arm64
+      - name: Validate PowerShell test scripts
+        shell: pwsh
+        run: |
+          foreach($path in @('tests/prepare-ci-desktop.ps1','tests/modern-mount-ui.ps1','tests/focused-explorer-package.ps1')){
+            $tokens=$null;$errors=$null
+            [void][System.Management.Automation.Language.Parser]::ParseFile((Resolve-Path $path).Path,[ref]$tokens,[ref]$errors)
+            if($errors.Count){throw ($errors | Out-String)}
+          }
+      - name: Compile native Explorer components and isolated command harness
+        shell: pwsh
+        run: |
+          $source=(Resolve-Path native/cpp/modern_mount.cpp).Path
+          $harness=(Resolve-Path native/cpp/tests/modern_mount.cpp).Path
+          $target=(Resolve-Path tests/focused-mount-target.cpp).Path
+          $build=Join-Path $PWD 'artifacts/modern-build'
+          New-Item -ItemType Directory -Force $build,"$build/Assets"|Out-Null
+          Copy-Item src/App/Assets/app-icon.ico "$build/Assets"
+          Copy-Item installer/modern-menu.ps1 $build
+          Push-Location $build
+          try {
+            & cl.exe /nologo /std:c++17 /EHsc /utf-8 /MT /LD $source /Fe:WinArchiveFSPro.ExplorerCommand.dll /link /EXPORT:DllGetClassObject=ArchiveFsModernDllGetClassObject /EXPORT:DllCanUnloadNow=ArchiveFsModernDllCanUnloadNow ole32.lib shell32.lib advapi32.lib uuid.lib
+            if($LASTEXITCODE){throw 'Explorer DLL compilation failed'}
+            & cl.exe /nologo /std:c++17 /EHsc /utf-8 /MT /DARCHIVEFS_EXPLORER_HOST $source /Fe:WinArchiveFSPro.Explorer.exe /link /SUBSYSTEM:WINDOWS ole32.lib shell32.lib advapi32.lib uuid.lib
+            if($LASTEXITCODE){throw 'Explorer host compilation failed'}
+            & cl.exe /nologo /std:c++17 /EHsc /utf-8 /MT $harness /Fe:archivefs-modern-mount-test.exe ole32.lib shell32.lib uuid.lib
+            if($LASTEXITCODE){throw 'Explorer test compilation failed'}
+            & cl.exe /nologo /std:c++17 /EHsc /utf-8 /MT $target /Fe:WinArchiveFSPro.exe
+            if($LASTEXITCODE){throw 'Test target compilation failed'}
+          }finally{Pop-Location}
+      - name: Test signed package deployment and Explorer invocation in isolation
+        shell: pwsh
+        run: |
+          powershell.exe -NoLogo -NoProfile -STA -ExecutionPolicy Bypass -File ./tests/focused-explorer-package.ps1 -BuildDirectory artifacts/modern-build
+          if($LASTEXITCODE){throw "Windows 11 package verification failed: $LASTEXITCODE"}
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: focused-explorer-results
+          path: |
+            artifacts/screenshots/
+            ~\AppData\Local\WinArchiveFSPro\explorer-package.log
+          if-no-files-found: ignore

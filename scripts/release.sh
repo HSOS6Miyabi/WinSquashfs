@@ -5,17 +5,7 @@ version="$(python3 -c 'import xml.etree.ElementTree as E; print(E.parse("Directo
 [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]
 tag="v$version"
 commit="$(git rev-parse HEAD)"
-if [[ "$GITHUB_REF" == refs/tags/* ]]; then
-  [[ "$GITHUB_REF" == "refs/tags/$tag" ]] || { echo "Tag does not match project version"; exit 1; }
-elif [[ "$GITHUB_REF" == refs/heads/main ]]; then
-  latest="$(git ls-remote origin refs/heads/main | cut -f1)"
-  if [[ "$latest" != "$commit" ]]; then
-    echo "A newer main commit exists; its own CI run will determine publication."
-    exit 0
-  fi
-else
-  exit 1
-fi
+[[ "$GITHUB_REF" == "refs/tags/$tag" ]] || { echo "Release requires the matching version tag"; exit 1; }
 
 release_info="$(gh api --paginate "repos/$GITHUB_REPOSITORY/releases?per_page=100" --jq ".[] | select(.tag_name == \"$tag\") | [.id, .draft, .target_commitish] | @tsv")"
 if [[ -n "$release_info" ]]; then

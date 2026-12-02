@@ -1,7 +1,5 @@
 name: Windows offload control integration
 on:
-  push:
-    branches: [test/remote-versioned-offload]
   workflow_dispatch:
 permissions:
   contents: read

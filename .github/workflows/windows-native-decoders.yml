@@ -218,7 +218,7 @@ jobs:
         shell: pwsh
         run: ./native/cpp/scripts/package_alternate.ps1 -Architecture ${{ matrix.arch }}
       - uses: actions/upload-artifact@v4
-        if: github.ref == 'refs/heads/refactor/native-cpp-validation'
+        if: github.ref == 'refs/heads/main'
         with:
           name: WinArchiveFSPro-test-build-${{ matrix.arch }}
           path: artifacts/dist-${{ matrix.arch }}/

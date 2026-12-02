@@ -1,7 +1,7 @@
 name: Native SquashFS creator
 on:
   push:
-    branches: ['refactor/native-cpp-validation', 'refactor/native-cpp']
+    branches: ['main']
     paths:
       - 'native/cpp/image_creation.cpp'
       - 'native/cpp/scripts/squashfs_creator_patch.py'
