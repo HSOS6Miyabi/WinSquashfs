@@ -2,7 +2,7 @@ name: ARM64 distribution integration verification
 on:
   push:
     branches: [ci/arm64-retest]
-    paths: ['.github/workflows/arm64-retest.yml']
+    paths: ['.github/workflows/arm64-retest.yml', 'tests/pack-shell.ps1']
 permissions:
   contents: read
   actions: read
