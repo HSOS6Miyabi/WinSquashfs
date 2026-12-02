@@ -83,8 +83,11 @@ for name in names:
         data=open(path,"rb").read()
     assets.append({"name":name,"state":"uploaded","size":len(data),
                    "digest":"sha256:"+hashlib.sha256(data).hexdigest()})
-if os.environ.get("MOCK_EXTRA_ASSET")=="1":
-    assets.append({"name":"archivefs-dependency-internal.zip","state":"uploaded",
+if os.environ.get("MOCK_CACHE_ASSET")=="1":
+    assets.append({"name":"archivefs-dependency-archivefs-erofs-"+"a"*64+".zip",
+                   "state":"uploaded","size":1,"digest":"sha256:"+"0"*64})
+if os.environ.get("MOCK_UNEXPECTED_ASSET")=="1":
+    assets.append({"name":"unexpected.bin","state":"uploaded",
                    "size":1,"digest":"sha256:"+"0"*64})
 print(json.dumps(assets))
 PY
@@ -103,10 +106,11 @@ EOF
 chmod +x "$root/bin/gh"
 
 run_case(){
-  local extra="$1"
-  local published="${2:-0}"
-  local prerelease="${3:-false}"
-  local target="${4:-1111111111111111111111111111111111111111}"
+  local cache="$1"
+  local unexpected="$2"
+  local published="${3:-0}"
+  local prerelease="${4:-false}"
+  local target="${5:-1111111111111111111111111111111111111111}"
   rm -rf "$root/release"
   : > "$root/gh.log"
   (
@@ -116,7 +120,8 @@ run_case(){
     GITHUB_REPOSITORY=owner/repo \
     PUBLISH_FROM_MAIN=true \
     MOCK_GH_LOG="$root/gh.log" \
-    MOCK_EXTRA_ASSET="$extra" \
+    MOCK_CACHE_ASSET="$cache" \
+    MOCK_UNEXPECTED_ASSET="$unexpected" \
     MOCK_PUBLISHED="$published" \
     MOCK_PRERELEASE="$prerelease" \
     MOCK_TARGET="$target" \
@@ -124,12 +129,15 @@ run_case(){
   )
 }
 
-run_case 0
+run_case 0 0
 grep -q 'release upload v0.2.3' "$root/gh.log"
 grep -q 'release edit v0.2.3' "$root/gh.log"
 
-if run_case 1; then
-  echo "Product release accepted an unexpected CI dependency asset" >&2
+run_case 1 0
+grep -q 'release edit v0.2.3' "$root/gh.log"
+
+if run_case 0 1; then
+  echo "Product release accepted an unrelated asset" >&2
   exit 1
 fi
 if grep -q 'release edit v0.2.3' "$root/gh.log"; then
@@ -137,23 +145,23 @@ if grep -q 'release edit v0.2.3' "$root/gh.log"; then
   exit 1
 fi
 
-run_case 0 1 false
+run_case 1 0 1 false
 if grep -q 'release upload v0.2.3' "$root/gh.log" || grep -q 'release edit v0.2.3' "$root/gh.log"; then
   echo "Already-published valid release was modified" >&2
   exit 1
 fi
 
-if run_case 1 1 false; then
-  echo "Already-published release accepted an unexpected asset" >&2
+if run_case 0 1 1 false; then
+  echo "Already-published release accepted an unrelated asset" >&2
   exit 1
 fi
-if run_case 0 1 true; then
+if run_case 0 0 1 true; then
   echo "Product release accepted prerelease state" >&2
   exit 1
 fi
-if run_case 0 1 false 2222222222222222222222222222222222222222; then
+if run_case 0 0 1 false 2222222222222222222222222222222222222222; then
   echo "Product release accepted a different target commit" >&2
   exit 1
 fi
 
-echo "PASS first publication and repeated publication enforce the exact seven-file product release policy"
+echo "PASS product release requires seven user assets, accepts verified dependency cache assets and rejects unrelated files"
