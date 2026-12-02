@@ -3,8 +3,15 @@ on:
   push:
     branches: ['main']
     tags: ['v*']
+    paths-ignore:
+      - '**/*.md'
+      - 'docs/**'
   workflow_dispatch:
     inputs:
+      full_validation:
+        description: 'Run the complete release-grade validation suite'
+        type: boolean
+        default: false
       publish:
         description: 'Publish the tested version from main'
         type: boolean
@@ -15,7 +22,17 @@ concurrency:
   group: native-build-${{ github.ref }}
   cancel-in-progress: ${{ github.ref == 'refs/heads/main' }}
 jobs:
+  mode:
+    runs-on: ubuntu-latest
+    outputs:
+      full: ${{ steps.select.outputs.full }}
+    steps:
+      - id: select
+        shell: bash
+        run: echo "full=${{ startsWith(github.ref, 'refs/tags/v') || contains(github.event.head_commit.message, '[release]') || (github.event_name == 'workflow_dispatch' && (inputs.full_validation || inputs.publish)) }}" >> "$GITHUB_OUTPUT"
   erofs-native:
+    needs: mode
+    if: needs.mode.outputs.full == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 45
     steps:
@@ -33,7 +50,8 @@ jobs:
           path: artifacts/erofs/
           if-no-files-found: error
   windows:
-    needs: erofs-native
+    needs: [mode, erofs-native]
+    if: needs.mode.outputs.full == 'true'
     runs-on: windows-2025
     timeout-minutes: 180
     steps:
@@ -49,14 +67,45 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
+      - name: Restore tested x64 native tools
+        id: native-x64
+        uses: actions/cache/restore@v4
+        with:
+          path: |
+            artifacts/native
+            artifacts/native-tests
+          key: archivefs-native-x64-v2-${{ hashFiles('scripts/build-native.sh', 'native/cpp/squashfs_parallel.c', 'native/cpp/shell.cpp', 'native/tests/pack-shell.cpp') }}
       - uses: msys2/setup-msys2@v2
+        if: steps.native-x64.outputs.cache-hit != 'true'
         with:
           msystem: MINGW64
           update: true
           install: mingw-w64-x86_64-gcc squashfs-tools curl unzip
       - name: Build SquashFS reader and Explorer extension
+        if: steps.native-x64.outputs.cache-hit != 'true'
         shell: msys2 {0}
         run: bash scripts/build-native.sh
+      - name: Validate tested x64 native tools
+        shell: pwsh
+        run: |
+          foreach($file in @(
+            'artifacts/native/winsqfs-native.dll',
+            'artifacts/native/winsqfs-shell.dll',
+            'artifacts/native/tools/mksquashfs.exe',
+            'artifacts/native/tools/unsquashfs.exe',
+            'artifacts/native/licenses/msys2-versions.txt',
+            'artifacts/native-tests/pack-shell.exe'
+          )){
+            if(!(Test-Path -LiteralPath $file -PathType Leaf)){throw "Missing native tool: $file"}
+          }
+      - name: Save tested x64 native tools
+        if: steps.native-x64.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: |
+            artifacts/native
+            artifacts/native-tests
+          key: ${{ steps.native-x64.outputs.cache-primary-key }}
       - uses: actions/download-artifact@v4
         with:
           name: erofs-native
@@ -65,7 +114,7 @@ jobs:
         uses: actions/cache@v4
         with:
           path: artifacts/winfsp.msi
-          key: archivefs-winfsp-msi-v1-${{ hashFiles('Directory.Build.props') }}
+          key: archivefs-winfsp-msi-v2-2.2.26323-36CE01F9EEDBBE68
       - name: Install WinFsp SDK and driver
         shell: pwsh
         run: ./scripts/install-winfsp.ps1
@@ -112,9 +161,11 @@ jobs:
           path: .deps/vcpkg-installed
           key: ${{ steps.dwarfs-ports.outputs.cache-primary-key }}
       - name: Build official DwarFS reader and tools
+        if: steps.dwarfs-cache.outputs.cache-hit != 'true'
         shell: pwsh
         run: ./native/cpp/scripts/build.ps1 -Stage Dependencies
       - name: Install production core dependencies
+        if: steps.dwarfs-cache.outputs.cache-hit != 'true'
         shell: pwsh
         run: ./native/cpp/scripts/build.ps1 -Stage CoreDependencies
       - uses: actions/cache/save@v4
@@ -233,6 +284,7 @@ jobs:
             artifacts/dist/
           if-no-files-found: error
   windows-core:
+    needs: mode
     runs-on: windows-2025
     timeout-minutes: 45
     steps:
@@ -244,7 +296,7 @@ jobs:
         uses: actions/cache@v4
         with:
           path: artifacts/winfsp.msi
-          key: archivefs-winfsp-msi-v1-${{ hashFiles('Directory.Build.props') }}
+          key: archivefs-winfsp-msi-v2-2.2.26323-36CE01F9EEDBBE68
       - name: Install WinFsp SDK
         shell: pwsh
         run: ./scripts/install-winfsp.ps1
@@ -290,7 +342,21 @@ jobs:
           ARCHIVEFS_TRACE: '1'
         shell: pwsh
         run: ./native/cpp/scripts/build.ps1 -Stage Tests
+      - name: Cache WinUI NuGet packages
+        uses: actions/cache@v4
+        with:
+          path: ~/.nuget/packages
+          key: archivefs-winui-quick-v1-x64-${{ hashFiles('native/cpp/gui/WinArchiveFSPro.vcxproj') }}
+      - name: Compile WinUI against tested core
+        shell: pwsh
+        run: |
+          $core=(Resolve-Path '.deps/archivefs-test/archivefs_core.lib').Path
+          $out=Join-Path $PWD 'artifacts/quick-ui'
+          msbuild native/cpp/gui/WinArchiveFSPro.vcxproj /restore /m /p:Configuration=Release /p:Platform=x64 "/p:ArchiveFSCoreLib=$core" "/p:OutDir=$out/" /p:WindowsAppSDKSelfContained=true
+          if($LASTEXITCODE){exit $LASTEXITCODE}
+          if(!(Test-Path "$out/WinArchiveFSPro.exe")){throw 'Missing quick WinUI build'}
       - name: Test S3 object storage through WinFsp
+        if: needs.mode.outputs.full == 'true'
         shell: pwsh
         run: |
           python -m pip install 'moto[server]' boto3
@@ -298,15 +364,19 @@ jobs:
           python -u native/cpp/tests/remote_servers.py .deps/archivefs-test/remote_server_tests.exe --s3-winfsp
           if($LASTEXITCODE){exit $LASTEXITCODE}
       - name: Restore verified 7-Zip test installer
+        if: needs.mode.outputs.full == 'true'
         uses: actions/cache@v4
         with:
           path: artifacts/7zip-test/x64
           key: archivefs-7zip-26.00-x64-v1
       - name: Test encrypted and spanned archives
+        if: needs.mode.outputs.full == 'true'
         shell: pwsh
         run: ./native/cpp/scripts/test-sevenzip.ps1 -Architecture x64 -Cli .deps/archivefs-test/archivefs-read.exe
 
   linux-sanitizers:
+    needs: mode
+    if: needs.mode.outputs.full == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
@@ -340,7 +410,8 @@ jobs:
       - name: Fuzz malformed names, image signatures and archive metadata
         run: build/sanitizers/archivefs-fuzz -runs=30000 -max_len=4096
   installer-runtime:
-    needs: windows
+    needs: [mode, windows]
+    if: needs.mode.outputs.full == 'true'
     runs-on: windows-2025
     strategy:
       fail-fast: false
@@ -356,7 +427,8 @@ jobs:
         shell: pwsh
         run: ./tests/runtime-install.ps1 -Scenario '${{ matrix.scenario }}' -Distribution output/dist -Setup output/WinArchiveFSPro-Setup-x64.exe
   product-upgrade:
-    needs: windows
+    needs: [mode, windows]
+    if: needs.mode.outputs.full == 'true'
     runs-on: windows-2025
     timeout-minutes: 20
     steps:
@@ -380,16 +452,24 @@ jobs:
           path: artifacts/mount-comparison
           if-no-files-found: warn
   architecture-compatibility:
+    needs: mode
+    if: needs.mode.outputs.full == 'true'
     uses: ./.github/workflows/windows-architectures.yml
   remote-protocols:
+    needs: mode
+    if: needs.mode.outputs.full == 'true'
     uses: ./.github/workflows/remote-filesystems.yml
   alternate-distributions:
+    needs: mode
+    if: needs.mode.outputs.full == 'true'
     uses: ./.github/workflows/windows-native-decoders.yml
   unc-kernel-live:
+    needs: mode
+    if: needs.mode.outputs.full == 'true'
     uses: ./.github/workflows/unc-filter-hosted.yml
   release-candidate:
-    if: ${{ !startsWith(github.ref, 'refs/tags/v') }}
-    needs: [windows, windows-core, installer-runtime, product-upgrade, linux-sanitizers, architecture-compatibility, remote-protocols, alternate-distributions, unc-kernel-live]
+    if: ${{ needs.mode.outputs.full == 'true' && !startsWith(github.ref, 'refs/tags/v') }}
+    needs: [mode, windows, windows-core, installer-runtime, product-upgrade, linux-sanitizers, architecture-compatibility, remote-protocols, alternate-distributions, unc-kernel-live]
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -421,7 +501,7 @@ jobs:
       (github.ref == 'refs/heads/main' &&
         ((github.event_name == 'push' && contains(github.event.head_commit.message, '[release]')) ||
          (github.event_name == 'workflow_dispatch' && inputs.publish)))
-    needs: [windows, windows-core, installer-runtime, product-upgrade, linux-sanitizers, architecture-compatibility, remote-protocols, alternate-distributions, unc-kernel-live]
+    needs: [mode, windows, windows-core, installer-runtime, product-upgrade, linux-sanitizers, architecture-compatibility, remote-protocols, alternate-distributions, unc-kernel-live]
     runs-on: ubuntu-latest
     permissions:
       contents: write
