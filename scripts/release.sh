@@ -10,6 +10,11 @@ if [[ "$GITHUB_REF" != "refs/tags/$tag" ]]; then
     echo "Release requires the matching version tag or an explicit main-branch publication"
     exit 1
   }
+  main_commit="$(git ls-remote origin refs/heads/main | awk 'NR==1 {print $1}')"
+  [[ "$main_commit" == "$commit" ]] || {
+    echo "Main branch advanced after this publication run started"
+    exit 1
+  }
 fi
 
 tag_refs="$(git ls-remote --tags origin "refs/tags/$tag" "refs/tags/$tag^{}")"
