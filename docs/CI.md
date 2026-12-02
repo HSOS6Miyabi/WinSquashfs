@@ -6,7 +6,7 @@ Ordinary changes on `main`, branches under `ci/`, and pull requests targeting `m
 
 Run the complete release validation with the `full_validation` input in the native build workflow, or include `[full-ci]` in the final commit message on a CI branch. The latter also works on `main` without publishing. Publishing requires `[release]` on `main`, the `publish` workflow input on `main`, or the matching version tag. All release-required jobs must succeed before distribution.
 
-Quick builds and full validation have separate concurrency groups for each Git ref. New quick builds supersede older quick builds; they do not cancel a running release validation.
+Quick builds, development full validation, and formal publication have separate concurrency groups for each Git ref. New quick builds supersede older quick builds, and a newer development full validation supersedes an older one. Formal publication runs are kept separate so development activity cannot cancel or delay an in-progress release.
 
 ## Dependency caches
 
