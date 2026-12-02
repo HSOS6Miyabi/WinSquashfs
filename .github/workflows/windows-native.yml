@@ -35,6 +35,28 @@ jobs:
       - uses: actions/checkout@v4
       - name: Test dependency bundle integrity
         run: python3 scripts/test-ci-dependency-bundle.py
+      - name: Validate Explorer integration script syntax
+        shell: pwsh
+        run: |
+          $failed=$false
+          foreach($path in @(
+            'tests/modern-mount-ui.ps1',
+            'tests/modern-mount.ps1',
+            'scripts/prepare-ci-desktop.ps1'
+          )){
+            $tokens=$null
+            $errors=$null
+            [System.Management.Automation.Language.Parser]::ParseFile(
+              (Resolve-Path -LiteralPath $path).Path,
+              [ref]$tokens,
+              [ref]$errors
+            ) | Out-Null
+            foreach($error in $errors){
+              Write-Host "::error file=${path}::$($error.Message)"
+            }
+            if($errors.Count){$failed=$true}
+          }
+          if($failed){exit 1}
       - id: select
         shell: bash
         run: echo "full=${{ startsWith(github.ref, 'refs/tags/v') || (github.event_name == 'push' && (contains(github.event.head_commit.message, '[release]') || contains(github.event.head_commit.message, '[full-ci]'))) || (github.event_name == 'workflow_dispatch' && (inputs.full_validation || inputs.publish)) }}" >> "$GITHUB_OUTPUT"
