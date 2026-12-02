@@ -27,7 +27,7 @@ jobs:
       contents: write
       actions: read
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           fetch-depth: 0
       - name: Identify and verify trusted dependency build
@@ -71,7 +71,7 @@ jobs:
               print(f"run_id={run_id}", file=out)
               print(f"commit={sha}", file=out)
           PY
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v8
         with:
           github-token: ${{ github.token }}
           run-id: ${{ steps.source.outputs.run_id }}
@@ -144,8 +144,8 @@ jobs:
     steps:
       - run: git config --global core.autocrlf input
         if: matrix.arch != 'x64'
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
         with:
           python-version: '3.12'
       - name: Restore x64 native tools and EROFS from Release
@@ -179,7 +179,7 @@ jobs:
           if(!(Get-ChildItem artifacts/dwarfs-cache-check/vcpkg-installed -File -Recurse | Select-Object -First 1)){throw 'vcpkg CI cache restore is empty'}
           & artifacts/dwarfs-cache-check/dwarfs-install/bin/mkdwarfs.exe --version
           if($LASTEXITCODE){throw 'Restored mkdwarfs executable failed'}
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v8
         with:
           github-token: ${{ github.token }}
           run-id: ${{ needs.seed.outputs.source_run_id }}
