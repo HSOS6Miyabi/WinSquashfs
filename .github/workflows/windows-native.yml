@@ -370,9 +370,11 @@ jobs:
     uses: ./.github/workflows/remote-filesystems.yml
   alternate-distributions:
     uses: ./.github/workflows/windows-native-decoders.yml
+  unc-kernel-live:
+    uses: ./.github/workflows/unc-filter-hosted.yml
   release-candidate:
     if: github.ref != 'refs/heads/main' && !startsWith(github.ref, 'refs/tags/v')
-    needs: [windows, windows-core, installer-runtime, product-upgrade, linux-sanitizers, architecture-compatibility, remote-protocols, alternate-distributions]
+    needs: [windows, windows-core, installer-runtime, product-upgrade, linux-sanitizers, architecture-compatibility, remote-protocols, alternate-distributions, unc-kernel-live]
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -400,7 +402,7 @@ jobs:
           if-no-files-found: error
   release:
     if: github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/v')
-    needs: [windows, windows-core, installer-runtime, product-upgrade, linux-sanitizers, architecture-compatibility, remote-protocols, alternate-distributions]
+    needs: [windows, windows-core, installer-runtime, product-upgrade, linux-sanitizers, architecture-compatibility, remote-protocols, alternate-distributions, unc-kernel-live]
     runs-on: ubuntu-latest
     permissions:
       contents: write

@@ -4,6 +4,7 @@ on:
     branches: ['test/unc-filter-kernel-live']
     paths: ['native/unc-filter/**', 'native/network-provider/**', 'native/cpp/**', '.github/workflows/unc-filter-hosted.yml']
   workflow_dispatch:
+  workflow_call:
 permissions:
   contents: read
 concurrency:
@@ -51,6 +52,7 @@ jobs:
           & "$vcpkg/vcpkg.exe" install 'libarchive[core,bzip2,lz4,lzma,zstd]' nlohmann-json xxhash 'curl[core,ssl]' 'libxml2[core]' 'libssh2[core,zlib]' --classic --recurse --triplet=arm64-windows-static-md "--x-install-root=$ports"
           if($LASTEXITCODE){exit $LASTEXITCODE}
           if(Get-Command sccache -ErrorAction SilentlyContinue){
+            ./scripts/configure-ci-loopback.ps1 -Program sccache
             $env:CMAKE_C_COMPILER_LAUNCHER='sccache'
             $env:CMAKE_CXX_COMPILER_LAUNCHER='sccache'
             $env:SCCACHE_GHA_ENABLED='true'

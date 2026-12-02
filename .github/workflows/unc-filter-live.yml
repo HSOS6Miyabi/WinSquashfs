@@ -50,5 +50,5 @@ jobs:
         run: |
           $flags=@()
           if($env:REQUIRE_UNQUALIFIED -eq 'true'){$flags+='--require-unqualified'}
-          python -u native/unc-filter/tests/windows_live.py --app-directory artifacts/kernel-test/dist --check-unload @flags
+          python -u native/unc-filter/tests/windows_live.py --app-directory artifacts/kernel-test/dist --check-unload --network-provider @flags
           if($LASTEXITCODE){exit $LASTEXITCODE}

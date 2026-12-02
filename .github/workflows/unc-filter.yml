@@ -2,7 +2,7 @@ name: Native UNC alias filter
 on:
   push:
     branches: ['refactor/native-cpp-validation', 'refactor/native-cpp', 'main']
-    paths: ['native/unc-filter/**', '.github/workflows/unc-filter.yml']
+    paths: ['native/unc-filter/**', 'native/network-provider/**', '.github/workflows/unc-filter.yml']
   workflow_dispatch:
 permissions:
   contents: read
@@ -70,6 +70,21 @@ jobs:
           $expected=@{x64='8664';arm64='AA64';x86='14C'}['${{ matrix.arch }}']
           if($headers -notmatch "(?im)^\s*$expected\s+machine" -or $headers -notmatch '(?im)\bNative\b'){throw 'Unexpected driver PE architecture or subsystem'}
           dumpbin /imports $driver
+      - name: Compile network provider and validate exported API
+        shell: pwsh
+        run: |
+          $dll="artifacts/ArchiveFsNamespaceTest-${{ matrix.arch }}.dll"
+          & cl.exe /nologo /std:c++20 /EHsc /MT /utf-8 /LD /DARCHIVEFS_NETWORK_TYPE=0xF6A10000 native/network-provider/provider.cpp "/Fe:$dll" /link
+          if($LASTEXITCODE){exit $LASTEXITCODE}
+          $headers=dumpbin /headers $dll | Out-String
+          if($LASTEXITCODE){exit $LASTEXITCODE}
+          $expected=@{x64='8664';arm64='AA64';x86='14C'}['${{ matrix.arch }}']
+          if($headers -notmatch "(?im)^\s*$expected\s+machine"){throw 'Unexpected provider PE architecture'}
+          $exports=dumpbin /exports $dll | Out-String
+          if($LASTEXITCODE){exit $LASTEXITCODE}
+          foreach($name in @('NPGetCaps','NPOpenEnum','NPEnumResource','NPCloseEnum','NPGetResourceInformation','NPGetResourceParent')){
+            if($exports -notmatch "(?m)\b$name(?:\s|$)"){throw "Missing provider export: $name"}
+          }
       - uses: actions/upload-artifact@v4
         with:
           name: ArchiveFsUncFilter-unsigned-${{ matrix.arch }}
