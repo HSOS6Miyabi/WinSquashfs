@@ -121,19 +121,23 @@ bool type_valid(DWORD type){return type==RESOURCETYPE_ANY||type==RESOURCETYPE_DI
 bool accepted_usage(DWORD requested,DWORD actual){return !requested||(requested&actual)!=0;}
 }
 
-#if defined(_MSC_VER) && defined(_M_IX86)
-#pragma comment(linker,"/EXPORT:NPGetCaps=_NPGetCaps@4")
-#pragma comment(linker,"/EXPORT:NPOpenEnum=_NPOpenEnum@20")
-#pragma comment(linker,"/EXPORT:NPEnumResource=_NPEnumResource@16")
-#pragma comment(linker,"/EXPORT:NPCloseEnum=_NPCloseEnum@4")
-#pragma comment(linker,"/EXPORT:NPGetResourceInformation=_NPGetResourceInformation@16")
-#pragma comment(linker,"/EXPORT:NPGetResourceParent=_NPGetResourceParent@12")
-#define NP_EXPORT
+#if defined(_M_IX86)
+#pragma comment(linker,"/EXPORT:NPGetCaps=_ArchiveFsNPGetCaps@4")
+#pragma comment(linker,"/EXPORT:NPOpenEnum=_ArchiveFsNPOpenEnum@20")
+#pragma comment(linker,"/EXPORT:NPEnumResource=_ArchiveFsNPEnumResource@16")
+#pragma comment(linker,"/EXPORT:NPCloseEnum=_ArchiveFsNPCloseEnum@4")
+#pragma comment(linker,"/EXPORT:NPGetResourceInformation=_ArchiveFsNPGetResourceInformation@16")
+#pragma comment(linker,"/EXPORT:NPGetResourceParent=_ArchiveFsNPGetResourceParent@12")
 #else
-#define NP_EXPORT __declspec(dllexport)
+#pragma comment(linker,"/EXPORT:NPGetCaps=ArchiveFsNPGetCaps")
+#pragma comment(linker,"/EXPORT:NPOpenEnum=ArchiveFsNPOpenEnum")
+#pragma comment(linker,"/EXPORT:NPEnumResource=ArchiveFsNPEnumResource")
+#pragma comment(linker,"/EXPORT:NPCloseEnum=ArchiveFsNPCloseEnum")
+#pragma comment(linker,"/EXPORT:NPGetResourceInformation=ArchiveFsNPGetResourceInformation")
+#pragma comment(linker,"/EXPORT:NPGetResourceParent=ArchiveFsNPGetResourceParent")
 #endif
 
-extern "C" NP_EXPORT DWORD APIENTRY NPGetCaps(DWORD index) {
+extern "C" DWORD APIENTRY ArchiveFsNPGetCaps(DWORD index) {
     switch(index){
     case WNNC_SPEC_VERSION:return WNNC_SPEC_VERSION51;
     case WNNC_NET_TYPE:return ARCHIVEFS_NETWORK_TYPE;
@@ -143,7 +147,7 @@ extern "C" NP_EXPORT DWORD APIENTRY NPGetCaps(DWORD index) {
     default:return 0;
     }
 }
-extern "C" NP_EXPORT DWORD APIENTRY NPOpenEnum(DWORD scope,DWORD type,DWORD usage,LPNETRESOURCEW resource,LPHANDLE handle) {
+extern "C" DWORD APIENTRY ArchiveFsNPOpenEnum(DWORD scope,DWORD type,DWORD usage,LPNETRESOURCEW resource,LPHANDLE handle) {
     return protect([&]()->DWORD{
         if(!handle)return ERROR_INVALID_PARAMETER;*handle=nullptr;
         if(scope!=RESOURCE_GLOBALNET)return WN_NOT_SUPPORTED;
@@ -170,7 +174,7 @@ extern "C" NP_EXPORT DWORD APIENTRY NPOpenEnum(DWORD scope,DWORD type,DWORD usag
         return WN_SUCCESS;
     });
 }
-extern "C" NP_EXPORT DWORD APIENTRY NPEnumResource(HANDLE handle,LPDWORD count,LPVOID buffer,LPDWORD size) {
+extern "C" DWORD APIENTRY ArchiveFsNPEnumResource(HANDLE handle,LPDWORD count,LPVOID buffer,LPDWORD size) {
     return protect([&]()->DWORD{
         if(!count||!size||!*count)return ERROR_INVALID_PARAMETER;
         std::lock_guard lock(enum_mutex);
@@ -195,13 +199,13 @@ extern "C" NP_EXPORT DWORD APIENTRY NPEnumResource(HANDLE handle,LPDWORD count,L
         e.next+=n;*count=static_cast<DWORD>(n);return WN_SUCCESS;
     });
 }
-extern "C" NP_EXPORT DWORD APIENTRY NPCloseEnum(HANDLE handle) {
+extern "C" DWORD APIENTRY ArchiveFsNPCloseEnum(HANDLE handle) {
     return protect([&]()->DWORD{
         std::lock_guard lock(enum_mutex);
         return enumerations.erase(reinterpret_cast<std::uintptr_t>(handle))?WN_SUCCESS:WN_BAD_HANDLE;
     });
 }
-extern "C" NP_EXPORT DWORD APIENTRY NPGetResourceInformation(LPNETRESOURCEW resource,LPVOID buffer,LPDWORD size,LPWSTR* suffix) {
+extern "C" DWORD APIENTRY ArchiveFsNPGetResourceInformation(LPNETRESOURCEW resource,LPVOID buffer,LPDWORD size,LPWSTR* suffix) {
     return protect([&]()->DWORD{
         Parsed p;if(!resource||!parse(resource->lpRemoteName,p))return WN_BAD_NETNAME;
         if(!type_valid(resource->dwType))return WN_BAD_DEV_TYPE;
@@ -213,7 +217,7 @@ extern "C" NP_EXPORT DWORD APIENTRY NPGetResourceInformation(LPNETRESOURCEW reso
         return pack_one({p.host+L"\\"+*it},p.system,buffer,size,suffix);
     });
 }
-extern "C" NP_EXPORT DWORD APIENTRY NPGetResourceParent(LPNETRESOURCEW resource,LPVOID buffer,LPDWORD size) {
+extern "C" DWORD APIENTRY ArchiveFsNPGetResourceParent(LPNETRESOURCEW resource,LPVOID buffer,LPDWORD size) {
     return protect([&]()->DWORD{
         Parsed p;if(!resource||!parse(resource->lpRemoteName,p))return WN_BAD_NETNAME;
         if(!type_valid(resource->dwType))return WN_BAD_DEV_TYPE;
