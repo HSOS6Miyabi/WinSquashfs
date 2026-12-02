@@ -12,6 +12,29 @@ public static class WindowCapture {
     [DllImport("user32.dll")] public static extern bool SetWindowPos(IntPtr h, IntPtr after, int x, int y, int w, int height, uint flags);
     [DllImport("user32.dll")] public static extern bool SetForegroundWindow(IntPtr h);
     [DllImport("user32.dll")] private static extern IntPtr GetForegroundWindow();
+    [DllImport("user32.dll")] private static extern bool BringWindowToTop(IntPtr h);
+    [DllImport("user32.dll")] private static extern bool AttachThreadInput(uint source,uint destination,bool attach);
+    [DllImport("user32.dll")] private static extern bool IsIconic(IntPtr h);
+    [DllImport("user32.dll")] private static extern bool ShowWindowAsync(IntPtr h,int command);
+    [DllImport("kernel32.dll")] private static extern uint GetCurrentThreadId();
+    public static bool Activate(IntPtr h){
+        if(IsIconic(h))ShowWindowAsync(h,9);
+        uint pid;
+        uint targetThread=GetWindowThreadProcessId(h,out pid);
+        if(targetThread==0)return false;
+        if(SetForegroundWindow(h)||ForegroundProcessId()==pid)return true;
+        uint current=GetCurrentThreadId(),foregroundPid;
+        uint foreground=GetWindowThreadProcessId(GetForegroundWindow(),out foregroundPid);
+        bool attached=false;
+        try{
+            if(foreground!=0&&foreground!=current)attached=AttachThreadInput(current,foreground,true);
+            BringWindowToTop(h);
+            SetForegroundWindow(h);
+        }finally{
+            if(attached)AttachThreadInput(current,foreground,false);
+        }
+        return ForegroundProcessId()==pid;
+    }
     [DllImport("user32.dll")] private static extern uint GetWindowThreadProcessId(IntPtr h, out uint pid);
     [DllImport("user32.dll")] private static extern bool SetCursorPos(int x,int y);
     [DllImport("user32.dll")] private static extern void mouse_event(uint flags,uint dx,uint dy,uint data,UIntPtr info);
@@ -48,6 +71,22 @@ if([WindowCapture]::SetThreadDpiAwarenessContext([IntPtr](-4)) -eq [IntPtr]::Zer
 $script:ScreenshotDir=Join-Path (Split-Path -Parent $PSScriptRoot) 'artifacts\screenshots'
 New-Item -ItemType Directory -Force $script:ScreenshotDir | Out-Null
 
+function Activate-TestWindow($process) {
+    $process.Refresh()
+    if($process.MainWindowHandle -eq [IntPtr]::Zero){return $false}
+    # Close the transient Start/Search panel if it is the active window
+    # on a disposable CI runner. Do not send input to any other process.
+    if($env:GITHUB_ACTIONS -eq 'true' -and $env:RUNNER_ENVIRONMENT -eq 'github-hosted'){
+        $foreground=[WindowCapture]::ForegroundProcessId()
+        $owner=Get-Process -Id $foreground -ErrorAction SilentlyContinue
+        if($owner -and $owner.ProcessName -in @('SearchHost','StartMenuExperienceHost') -and
+           [WindowCapture]::ForegroundProcessId() -eq $foreground){
+            [System.Windows.Forms.SendKeys]::SendWait('{ESC}')
+        }
+    }
+    return [WindowCapture]::Activate($process.MainWindowHandle)
+}
+
 function Assert-WindowDpiAwareness($process) {
     $process.Refresh()
     $handle=$process.MainWindowHandle
@@ -72,7 +111,7 @@ function Save-WindowScreenshot($process,[string]$name,[int]$width=1200,[int]$hei
         if(![WindowCapture]::SetWindowPos($h,[IntPtr](-1),$area.Left,$area.Top,$width,$height,0x0040)){
             throw "Cannot position application window: $name"
         }
-        [WindowCapture]::SetForegroundWindow($h) | Out-Null
+        Activate-TestWindow $process | Out-Null
         Start-Sleep -Milliseconds 600
         if([WindowCapture]::IsWindowUnobscured($h,[uint32]$process.Id)){break}
     }while([DateTime]::UtcNow -lt $deadline)

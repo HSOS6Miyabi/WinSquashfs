@@ -82,19 +82,34 @@ function Current-ComboSelection($element){
     if($selection.Length){return $selection[0].Current.Name}
   }
 }
+function Test-ComboSelection($w,[string]$id,[string]$name){
+  $element=Find-Id $w $id
+  if(!$element -or (Current-ComboSelection $element) -ne $name){return $false}
+  if($id -eq 'RemoteProtocol' -and $name -eq 'S3'){
+    foreach($field in @('RemoteBucket','RemoteRegion','RemoteSessionToken')){
+      $control=Find-Id $w $field
+      if(!$control -or !$control.Current.IsEnabled){return $false}
+    }
+  }
+  return $true
+}
 function Choose($w,[string]$id,[string]$name){
   $element=Control $w $id
-  if((Current-ComboSelection $element) -eq $name){return}
+  if(Test-ComboSelection $w $id $name){return}
   $expand=$element.GetCurrentPattern([System.Windows.Automation.ExpandCollapsePattern]::Pattern)
   for($attempt=0;$attempt -lt 3;$attempt++){
     try{
       if($expand.Current.ExpandCollapseState -ne [System.Windows.Automation.ExpandCollapseState]::Expanded){$expand.Expand()}
       $item=Wait-Until {Find-ComboOption $w $element $name} "combo option $name" 3
       $item.GetCurrentPattern([System.Windows.Automation.SelectionItemPattern]::Pattern).Select()
+      $null=Wait-Until {Test-ComboSelection $w $id $name} "applied combo selection $name" 5
       if($expand.Current.ExpandCollapseState -eq [System.Windows.Automation.ExpandCollapseState]::Expanded){$expand.Collapse()}
+      $null=Wait-Until {Test-ComboSelection $w $id $name} "retained combo selection $name" 5
       return
     }catch{
       try{$expand.Collapse()}catch{}
+      $element=Control $w $id
+      $expand=$element.GetCurrentPattern([System.Windows.Automation.ExpandCollapsePattern]::Pattern)
     }
   }
   $choices=switch($id){
@@ -109,11 +124,11 @@ function Choose($w,[string]$id,[string]$name){
   $element=Show-Control $w $id
   $point=$element.GetClickablePoint()
   $p.Refresh()
-  [WindowCapture]::SetForegroundWindow($p.MainWindowHandle)|Out-Null
+  if(!(Activate-TestWindow $p)){throw 'Cannot activate the application for keyboard selection'}
   [WindowCapture]::Click([int]$point.X,[int]$point.Y)
   if([WindowCapture]::ForegroundProcessId() -ne $p.Id){throw 'Combo keyboard input would target a different process'}
   [System.Windows.Forms.SendKeys]::SendWait('{HOME}'+('{DOWN}'*$index)+'{ENTER}')
-  $null=Wait-Until {(Current-ComboSelection (Control $w $id)) -eq $name} "keyboard combo selection $name" 10
+  $null=Wait-Until {Test-ComboSelection $w $id $name} "keyboard combo selection $name" 10
 }
 function Items($w,[string]$id){$list=Control $w $id;$cond=New-Object System.Windows.Automation.PropertyCondition([System.Windows.Automation.AutomationElement]::ControlTypeProperty,[System.Windows.Automation.ControlType]::ListItem);$list.FindAll([System.Windows.Automation.TreeScope]::Descendants,$cond)}
 function Send-LiteralText([string]$value){
