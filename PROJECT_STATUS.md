@@ -29,24 +29,24 @@
 
 ## 当前主分支验证
 
-- 当前 v0.2.3 完整回归候选提交：`9c476e54df436a9f51da35666b20bdc5d6ab82ed`。
-- 当前完整回归：GitHub Actions [46955852194](https://github.com/HSOS6Miyabi/WinSquashfs/actions/runs/46955852194)，正在运行。预检已通过依赖缓存完整性、64 MiB 清单上限回归、产品 Release 资产策略、CI 调度与缓存策略以及 PowerShell 语法检查。
-- x86 远程连接 UI 自动化已修正协议切换后的 UI Automation 控件重建处理：S3 专属字段稳定可见时即可确认协议切换完成，同时要求字段处于可见状态，避免误判。
-- DwarFS/vcpkg 依赖包使用统一的 64 MiB 清单上限；生成、恢复和发布验证使用同一限制，并保留文件数量、总大小、路径和 SHA-256 校验。
-- 从 `main` 正式发布时会确认远端主分支仍指向本次发布运行提交；较早的发布运行在主分支前进后不得创建或修改正式 Release。
+- 当前 v0.2.3 完整回归代码提交：`cfb50ffcb6b8afcc1c77317ea0b16e21fc625319`；随后仅有文档更新，不改变本次测试代码。
+- 当前完整回归：GitHub Actions [46968259900](https://github.com/HSOS6Miyabi/WinSquashfs/actions/runs/46968259900)，正在运行。预检、Windows 核心、x86/ARM64 架构兼容和远程协议已通过；其余发行级任务继续执行。
+- 正式发布运行 [46962660414](https://github.com/HSOS6Miyabi/WinSquashfs/actions/runs/46962660414) 已通过三架构构建、便携版与安装版验证、中英文界面、ARM64 Windows 11 一级菜单、升级流程、UNC 内核集成、远程协议、Linux Sanitizer、正式 Release 发布和七类依赖缓存上传。该运行最终失败于发布后的缓存恢复复测。
+- 发布后缓存恢复失败原因已经修正：EROFS 恢复直接使用 Linux 生产任务输出的缓存键，避免 Windows 检出换行规则改变 `hashFiles` 结果；DwarFS 恢复改用 0.15.10 支持的 `--help` 启动检查。
 - UNC 过滤器专项复测：[46935392351](https://github.com/HSOS6Miyabi/WinSquashfs/actions/runs/46935392351) 已通过，覆盖别名解析以及 x64、x86、ARM64 三架构驱动构建。
 - ARM64 WinFsp ODX 专项复测：[46935392352](https://github.com/HSOS6Miyabi/WinSquashfs/actions/runs/46935392352) 已通过。
-- 持久构建缓存从 GitHub 最新正式产品 Release 恢复；正式发布先创建新 Release，再附加七类经校验的 `archivefs-dependency-*.zip` 缓存，并在 x64、x86、ARM64 上重新下载，执行实际存档和 WinFsp 文件系统测试。
+- 持久构建缓存从 GitHub 最新正式产品 Release 恢复；正式发布先创建产品 Release，再附加七类经校验的 `archivefs-dependency-*.zip` 缓存，并在 x64、x86、ARM64 上重新下载，执行实际存档和 WinFsp 文件系统测试。
 - 正式产品 Release 必须包含三架构安装版、三架构便携版和 `SHA256SUMS.txt` 共 7 个用户文件；只允许七类已定义构建缓存作为附加资产。
 - 当前完整回归全部通过前，涉及 `afr$` / `afw$`、WinUI、Explorer、NSIS、远程文件系统、三架构发行测试和最新 Release 构建缓存的项目均保持“待测试”。
 
-## 最近一次正式发行验证
+## 最近一次正式发行
 
-- 版本：[v0.2.2](https://github.com/HSOS6Miyabi/WinSquashfs/releases/tag/v0.2.2)
-- 源代码提交：`2591305e4d8cf5380b0d794796e2c4711894b6bd`
-- GitHub Actions：`46919123213`
-- 结果：16 个任务全部通过，7 个发行文件已发布。
-- 发行文件：x64、x86、ARM64 安装版与便携版，以及 SHA256SUMS.txt。
+- 版本：[v0.2.3](https://github.com/HSOS6Miyabi/WinSquashfs/releases/tag/v0.2.3)
+- 源代码提交：`cbdad6a379d13d0fdb42c8c973759e5fd7dec92e`
+- 发布运行：GitHub Actions [46962660414](https://github.com/HSOS6Miyabi/WinSquashfs/actions/runs/46962660414)
+- 正式 Release 已成功发布，版本标签指向上述提交。
+- 用户发行文件共 7 个：x64、x86、ARM64 安装版与便携版，以及 `SHA256SUMS.txt`。
+- Release 另含七类经过上传校验的内部构建缓存。发布后的三架构恢复运行正在由当前完整回归重新验证，因此相关模块继续标记为“待测试”。
 
 ## WinFsp ODX 完整流程验证
 
