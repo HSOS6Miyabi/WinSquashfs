@@ -228,7 +228,7 @@ class RemoteAliasMounts {
 public:
     explicit RemoteAliasMounts(std::shared_ptr<ImagePool> pool,const std::vector<Share>& builtin,bool reserve_drives):pool_(std::move(pool)){
         for(auto& share:builtin)reserved_.insert(u"\\"+share.server+u"\\"+share.name);
-        if(reserve_drives)for(auto server:{u"sfs$",u"$sfs",u"sfs.localhost"})
+        if(reserve_drives)for(auto server:{u"afr$",u"afw$"})
             for(char16_t letter=u'A';letter<=u'Z';++letter)
                 reserved_.insert(std::u16string(u"\\")+server+u"\\"+letter);
     }
