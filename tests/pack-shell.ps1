@@ -80,7 +80,7 @@ try{
     [IO.File]::WriteAllText($profilePath,('['+($profile|ConvertTo-Json -Compress)+']'),[Text.UTF8Encoding]::new($false))
     & $cli unc-start
     if($LASTEXITCODE){throw 'Cannot start UNC agent for shell test'}
-    $remote='\\$sfs\dav\shell-test'
+    $remote='\\afw$\dav\shell-test'
     if([IO.File]::ReadAllText($remote+'\a.txt') -ne '0123456789'){throw 'Remote shell test source unavailable'}
     & $Harness --server-paste ($remote+'\destination') ($remote+'\a.txt')
     if($LASTEXITCODE){throw 'Remote paste COM command failed'}

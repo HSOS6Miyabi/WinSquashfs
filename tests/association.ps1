@@ -49,7 +49,7 @@ try {
     [IO.File]::WriteAllText($settings,($configuration|ConvertTo-Json -Compress))
     & $cli pack "$root\source" $image zstd
     if($LASTEXITCODE){throw 'Cannot create association test image'}
-    $projected='\\sfs$\'+$alias+'\local image.squashfs'
+    $projected='\\afr$\'+$alias+'\local image.squashfs'
     $opened+=Open-AssociatedImage $image $projected
 
     $account=[Security.Principal.WindowsIdentity]::GetCurrent().Name
@@ -57,7 +57,7 @@ try {
     $server=$shareName
     Copy-Item -LiteralPath $image -Destination "$root\远程镜像.sqfs"
     $remote='\\localhost\'+$shareName+'\远程镜像.sqfs'
-    $remoteProjected='\\sfs.localhost.localhost\'+$shareName+'\远程镜像.sqfs'
+    $remoteProjected='\\afr.localhost.localhost\'+$shareName+'\远程镜像.sqfs'
     $opened+=Open-AssociatedImage $remote $remoteProjected
 
 
