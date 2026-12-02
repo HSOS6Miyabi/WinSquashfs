@@ -150,7 +150,7 @@ struct RemoteAlias {
         return u"afr."+host+(qualified?u".localhost":u"");
     }
     std::u16string prefix(bool qualified=true)const{
-        return u"\\"+server(qualified)+u"\\"+share;
+        return u"\\\\"+server(qualified)+u"\\"+share;
     }
     Share projection(bool qualified=true)const{
         return {share,fs::path(u"\\\\"+host+u"\\"+share+u"\\"),false,server(qualified)};
@@ -227,7 +227,7 @@ bool alias_active(std::u16string_view prefix){
 class RemoteAliasMounts {
 public:
     explicit RemoteAliasMounts(std::shared_ptr<ImagePool> pool,const std::vector<Share>& builtin,bool reserve_drives):pool_(std::move(pool)){
-        for(auto& share:builtin)reserved_.insert(u"\\"+share.server+u"\\"+share.name);
+        for(auto& share:builtin)reserved_.insert(u"\\\\"+share.server+u"\\"+share.name);
         if(reserve_drives)for(auto server:{u"afr$",u"afw$"})
             for(char16_t letter=u'A';letter<=u'Z';++letter)
                 reserved_.insert(std::u16string(u"\\")+server+u"\\"+letter);
@@ -394,7 +394,7 @@ int run_agent(){
             try{
                 auto projection=unc_projection(share,pool);
                 auto server=std::u16string(archive_namespace_host(projection->writable_volume()));
-                auto prefix=u"\\"+server+u"\\"+share.name;
+                auto prefix=u"\\\\"+server+u"\\"+share.name;
                 wanted.insert(prefix);
                 if(!mounts.contains(prefix))
                     mounts.emplace(prefix,std::make_unique<NativeMount>(projection,u"",prefix));
@@ -417,7 +417,7 @@ int run_agent(){
         auto server=std::u16string(archive_namespace_host(projection->writable_volume()));
         (projection->writable_volume()?write_routes:read_routes).insert_or_assign(name,projection);
         reserved.push_back({name,{},false,server});
-        device_mounts.push_back(std::make_unique<NativeMount>(projection,u"",u"\\"+server+u"\\"+name));
+        device_mounts.push_back(std::make_unique<NativeMount>(projection,u"",u"\\\\"+server+u"\\"+name));
     };
     for(auto const& kind:enabled_device_shares(settings)){
         auto provider=make_device_provider(kind,settings);providers.push_back(provider);
@@ -456,10 +456,10 @@ int run_agent(){
     add_route(u"archives",archives);
     rebuild_roots();
     reserved.push_back({u"root",{},false,std::u16string(archive_read_host)});
-    device_mounts.push_back(std::make_unique<NativeMount>(read_root,u"",u"\\afr$\\root"));
+    device_mounts.push_back(std::make_unique<NativeMount>(read_root,u"",u"\\\\afr$\\root"));
     if(write_root->writable_volume()){
         reserved.push_back({u"root",{},false,std::u16string(archive_write_host)});
-        device_mounts.push_back(std::make_unique<NativeMount>(write_root,u"",u"\\afw$\\root"));
+        device_mounts.push_back(std::make_unique<NativeMount>(write_root,u"",u"\\\\afw$\\root"));
     }
     RemoteAliasMounts remote(pool,reserved,settings.include_drives);
     try{remote.refresh();}catch(const std::exception&){}
@@ -534,5 +534,5 @@ bool MountedVolume::mounted()const noexcept{return WaitForSingleObject(impl_->do
 void MountedVolume::wait(std::stop_token token){std::stop_callback callback(token,[this]{SetEvent(impl_->stop.value);});if(WaitForSingleObject(impl_->done.value,INFINITE)!=WAIT_OBJECT_0)fail("wait for unmount");}
 void MountedVolume::unmount(){SetEvent(impl_->stop.value);wait();}
 void eject_volume(std::u16string_view drive){Handle done(OpenEventW(SYNCHRONIZE,FALSE,eject_name(drive,L"Done").c_str()));if(!done)fail("find mounted image");Handle stop(OpenEventW(EVENT_MODIFY_STATE,FALSE,eject_name(drive,L"Stop").c_str()));if(!stop)fail("find mounted image");if(!SetEvent(stop.value))fail("request eject");if(WaitForSingleObject(done.value,20000)!=WAIT_OBJECT_0)throw std::runtime_error("eject did not finish");}
-void serve_share(Share share,const fs::path& decoders,unsigned idle_seconds,std::stop_token stop){if(idle_seconds>86400)throw std::invalid_argument("invalid idle timeout");winfsp_runtime_info();auto open_source=make_archive_source_opener(decoders);auto pool=std::make_shared<ImagePool>([open_source](const fs::path& path,SourcePolicy policy){return open_source(open_archive_file_source(path,policy));},ImagePool::Settings{std::chrono::seconds(idle_seconds),8},open_source);NativeMount mount(unc_projection(share,pool),u"",u"\\"+share.server+u"\\"+share.name);std::mutex mutex;std::condition_variable_any cv;std::unique_lock lock(mutex);cv.wait(lock,stop,[]{return false;});}
+void serve_share(Share share,const fs::path& decoders,unsigned idle_seconds,std::stop_token stop){if(idle_seconds>86400)throw std::invalid_argument("invalid idle timeout");winfsp_runtime_info();auto open_source=make_archive_source_opener(decoders);auto pool=std::make_shared<ImagePool>([open_source](const fs::path& path,SourcePolicy policy){return open_source(open_archive_file_source(path,policy));},ImagePool::Settings{std::chrono::seconds(idle_seconds),8},open_source);NativeMount mount(unc_projection(share,pool),u"",u"\\\\"+share.server+u"\\"+share.name);std::mutex mutex;std::condition_variable_any cv;std::unique_lock lock(mutex);cv.wait(lock,stop,[]{return false;});}
 }
