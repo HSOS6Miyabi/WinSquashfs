@@ -37,6 +37,8 @@ try {
     if(!(Test-Path $oldCli) -or !(Test-Path $oldAgent)){throw 'v0.2.2 application files are missing'}
 
     New-Item -ItemType Directory -Force $settings|Out-Null
+    New-Item $runKey -Force|Out-Null
+    Set-ItemProperty $runKey WinArchiveFSProUNC ('"'+$oldAgent+'"')
     [IO.File]::WriteAllText(
         (Join-Path $settings 'unc.json'),
         (@{
