@@ -223,55 +223,75 @@ try{
             Dismiss-TestOverlay $visible
         }
     }
-    $shown=$false
-    [ArchiveFSExplorerInput]::ShowWindowAsync($hwnd,3)|Out-Null
-    for($attempt=0;$attempt -lt 6 -and !$shown;$attempt++){
-        [ArchiveFSExplorerInput]::SetForegroundWindow($hwnd)|Out-Null
-        $window.Document.SelectItem($shellItem,0x1d)
-        $item=Wait-Explorer {Find-FileElement $automation} 'selected archive item'
-        $item.SetFocus()
-        $point=Wait-Explorer {Visible-FilePoint} 'uncovered file row' 15
-        # An overlay can appear as the shell completes first-sign-in setup.
-        # Confirm that the selected row is still unobstructed after layout.
-        Start-Sleep -Milliseconds 800
-        $point=Wait-Explorer {Visible-FilePoint} 'stable Explorer file row' 15
-        if($attempt -lt 4){
-            [ArchiveFSExplorerInput]::RightClick([int]$point.X,[int]$point.Y)
-        }else{
-            if([ArchiveFSExplorerInput]::GetForegroundWindow() -ne $hwnd){continue}
-            [ArchiveFSExplorerInput]::MenuKey()
+    function Open-MountMenu {
+        $shown=$false
+        [ArchiveFSExplorerInput]::ShowWindowAsync($hwnd,3)|Out-Null
+        for($attempt=0;$attempt -lt 6 -and !$shown;$attempt++){
+            [ArchiveFSExplorerInput]::SetForegroundWindow($hwnd)|Out-Null
+            $window.Document.SelectItem($shellItem,0x1d)
+            $item=Wait-Explorer {Find-FileElement $automation} 'selected archive item'
+            $item.SetFocus()
+            $filePoint=Wait-Explorer {Visible-FilePoint} 'uncovered file row' 15
+            # An overlay can appear as the shell completes first-sign-in setup.
+            # Confirm that the selected row is still unobstructed after layout.
+            Start-Sleep -Milliseconds 800
+            $filePoint=Wait-Explorer {Visible-FilePoint} 'stable Explorer file row' 15
+            if($attempt -lt 4){
+                [ArchiveFSExplorerInput]::RightClick([int]$filePoint.X,[int]$filePoint.Y)
+            }else{
+                if([ArchiveFSExplorerInput]::GetForegroundWindow() -ne $hwnd){continue}
+                [ArchiveFSExplorerInput]::MenuKey()
+            }
+            try{$null=Wait-Explorer $modernMenu 'Windows 11 modern context menu' 5;$shown=$true}
+            catch{
+                Save-MenuScreenshot ("win11-context-attempt-"+$attempt+".png")
+                Dismiss-TestOverlay ([ArchiveFSExplorerInput]::GetForegroundWindow())
+                Dismiss-TestOverlay ([ArchiveFSExplorerInput]::RootAt([int]$filePoint.X,[int]$filePoint.Y))
+            }
         }
-        try{$null=Wait-Explorer $modernMenu 'Windows 11 modern context menu' 5;$shown=$true}
-        catch{
-            Save-MenuScreenshot ("win11-context-attempt-"+$attempt+".png")
-            Dismiss-TestOverlay ([ArchiveFSExplorerInput]::GetForegroundWindow())
-            Dismiss-TestOverlay ([ArchiveFSExplorerInput]::RootAt([int]$point.X,[int]$point.Y))
+        if(!$shown){throw 'Windows 11 modern context menu did not appear after native input'}
+        $null=Wait-Explorer {Find-MenuElement 'Mount (WinArchiveFSPro)'} 'first-level WinArchiveFSPro Mount command'
+        Save-MenuScreenshot 'win11-modern-mount-menu.png'
+        # Use actual mouse input. Some Explorer providers expose InvokePattern
+        # but do not dispatch it like a user click.
+        Wait-Explorer {
+            $command=Find-MenuElement 'Mount (WinArchiveFSPro)'
+            if(!$command -or !$command.Current.IsEnabled){return}
+            $bounds=$command.Current.BoundingRectangle
+            if($bounds.Width -le 0 -or $bounds.Height -le 0){return}
+            # A modern XAML menu can report no UIA clickable point even when
+            # its actual bounding rectangle is visible and accepts mouse input.
+            $commandPoint=[System.Windows.Point]::new(
+                $bounds.Left+$bounds.Width/2,$bounds.Top+$bounds.Height/2)
+            $target=[ArchiveFSExplorerInput]::RootAt([int]$commandPoint.X,[int]$commandPoint.Y)
+            $description=[ArchiveFSExplorerInput]::Describe($target)
+            if($description -notmatch '^explorer \('){
+                Dismiss-TestOverlay $target
+                return
+            }
+            if(!(Find-MenuElement 'Show more options') -and !(Find-MenuElement '显示更多选项')){return}
+            $commandPoint
+        } 'unobstructed Mount menu command'
+    }
+    $applicationBefore=@(Get-Process WinArchiveFSPro -ErrorAction SilentlyContinue|ForEach-Object Id)
+    $launched=$false
+    for($invokeAttempt=0;$invokeAttempt -lt 3 -and !$launched;$invokeAttempt++){
+        $point=Open-MountMenu
+        [ArchiveFSExplorerInput]::LeftClick([int]$point.X,[int]$point.Y)
+        try{
+            $null=Wait-Explorer {
+                foreach($process in @(Get-Process WinArchiveFSPro -ErrorAction SilentlyContinue)){
+                    if($process.Id -notin $applicationBefore){return $process.Id}
+                }
+            } 'WinArchiveFSPro process after Explorer Mount command' 10
+            $launched=$true
+        }catch{
+            Save-MenuScreenshot ("win11-mount-invocation-attempt-"+$invokeAttempt+".png")
+            if($invokeAttempt -eq 2){throw 'Windows 11 Mount command did not launch WinArchiveFSPro after three native clicks'}
+            [System.Windows.Forms.SendKeys]::SendWait('{ESC}')
+            Start-Sleep -Milliseconds 1000
         }
     }
-    if(!$shown){throw 'Windows 11 modern context menu did not appear after native input'}
-    $mount=Wait-Explorer {Find-MenuElement 'Mount (WinArchiveFSPro)'} 'first-level WinArchiveFSPro Mount command'
-    Save-MenuScreenshot 'win11-modern-mount-menu.png'
-    # Use actual mouse input. Some Explorer providers expose InvokePattern
-    # but do not dispatch it like a user click.
-    $point=Wait-Explorer {
-        $command=Find-MenuElement 'Mount (WinArchiveFSPro)'
-        if(!$command -or !$command.Current.IsEnabled){return}
-        $bounds=$command.Current.BoundingRectangle
-        if($bounds.Width -le 0 -or $bounds.Height -le 0){return}
-        # A modern XAML menu can report no UIA clickable point even when its
-        # actual bounding rectangle is visible and accepts mouse input.
-        $point=[System.Windows.Point]::new(
-            $bounds.Left+$bounds.Width/2,$bounds.Top+$bounds.Height/2)
-        $target=[ArchiveFSExplorerInput]::RootAt([int]$point.X,[int]$point.Y)
-        $description=[ArchiveFSExplorerInput]::Describe($target)
-        if($description -notmatch '^explorer \('){
-            Dismiss-TestOverlay $target
-            return
-        }
-        if(!(Find-MenuElement 'Show more options') -and !(Find-MenuElement '显示更多选项')){return}
-        $point
-    } 'unobstructed Mount menu command'
-    [ArchiveFSExplorerInput]::LeftClick([int]$point.X,[int]$point.Y)
     # Keep the Explorer window alive until the asynchronously launched
     # command has completed its observable work.
     & $VerifyInvocation

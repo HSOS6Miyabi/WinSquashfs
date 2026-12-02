@@ -13,16 +13,24 @@
 | WebDAV、S3、FTP、FTPS、SFTP、SCP | 已完成 | 协议服务器集成测试通过 |
 | 远程缓存、恢复与服务器端复制 | 已完成 | 远程文件系统集成测试及 WinFsp 远程复制测试通过 |
 | ADB 协议与 UNC 集成 | 已完成 | 无设备、模拟设备、Unicode、Root 路径、并发读取和嵌套镜像测试通过 |
-| WinUI 中英文界面与常规 DPI | 已完成 | v0.2.1 x64、x86、ARM64 界面交互和截图检查通过 |
-| Windows 11 资源管理器一级菜单 | 已完成 | v0.2.1 ARM64 实际 Explorer 菜单、挂载和文件读取测试通过 |
+| WinUI 中英文界面与常规 DPI | 待测试 | v0.2.1 已通过；当前 main 的 x86 远程连接界面自动化在选择 S3 时失败，修复后需重新完成主流程测试 |
+| Windows 11 资源管理器一级菜单 | 待测试 | v0.2.1 已通过；当前 main 的 ARM64 实际 Explorer 菜单点击后未观察到挂载，修复后需重新完成主流程测试 |
 | NSIS 安装、升级、卸载与发行包 | 已完成 | v0.2.1 全新安装、旧版本升级、卸载和发行文件检查通过 |
 | UNC 内核组件 | 已完成 | GitHub 托管 ARM64 内核集成测试通过 |
 | Linux Sanitizer 与模糊测试 | 已完成 | v0.2.1 Linux Sanitizer 与模糊测试任务通过 |
-| WinFsp 标准 ODX、缓存一致性与 S3 条件服务器端复制 | 已完成 | GitHub Actions 46897539036：ARM64 实际驱动、标准 ODX 控制、盘符 CopyFileW ODX、S3 条件服务器端复制及 UNC 普通复制均通过 |
+| WinFsp 标准 ODX、缓存一致性与 S3 条件服务器端复制 | 已完成 | 当前 main 的 GitHub Actions 46899279386：ARM64 实际驱动、标准 ODX 控制、盘符 CopyFileW ODX、S3 条件服务器端复制及 UNC 普通复制均通过 |
 | Windows 实体 MTP/PTP、设备通知与多显示器混合 DPI | 待测试 | 需要带交互桌面、不同 DPI 显示器和真实便携设备的专用 Windows 测试机 |
 | Android 实体设备与 Root 管理器 | 待测试 | 需要已授权 Android 实体设备以及 Magisk 或 KernelSU 环境 |
 | Microsoft 签名 UNC 过滤驱动实机流程 | 待测试 | 需要安装 Microsoft 签名驱动的专用 Windows 测试机 |
 | Authenticode 正式签名流程 | 待测试 | 需要项目正式代码签名证书和专用签名环境 |
+
+## 当前主分支验证
+
+- 上一轮源代码提交：`3c06ee5f585d994fe96b8c4d2eb86bb602ab594d`
+- GitHub Actions：`46899279610`
+- 结果：失败
+- 待复测项目：x86 远程连接界面的 S3 协议选择；ARM64 Windows 11 一级菜单的实际挂载与文件读取
+- 本次修复提交：待完整主流程测试
 
 ## 最近一次正式发行验证
 
@@ -33,7 +41,7 @@
 
 ## WinFsp ODX 完整流程验证
 
-- GitHub Actions：`46897539036`
+- GitHub Actions：`46899279386`
 - 测试架构：Windows ARM64
 - 标准 `FSCTL_OFFLOAD_READ` / `FSCTL_OFFLOAD_WRITE`：通过
 - 盘符 `CopyFileW`：触发 S3 条件服务器端复制，源文件数据读取次数为 0

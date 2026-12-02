@@ -153,17 +153,35 @@ function Choose($w,[string]$id,[string]$name){
         $current -and $current.GetCurrentPattern([System.Windows.Automation.ExpandCollapsePattern]::Pattern).Current.ExpandCollapseState -eq [System.Windows.Automation.ExpandCollapseState]::Expanded
       } "expanded combo $id" 5
       $item=$null
-      try{$item=Wait-Until {Find-ComboOption $w $element $name} "combo option $name" 3}catch{}
-      if($item -and !$item.Current.IsOffscreen -and $attempt -eq 0){
-        $point=$item.GetClickablePoint()
-        [WindowCapture]::Click([int]$point.X,[int]$point.Y)
+      try{$item=Wait-Until {
+        $current=Find-Id $w $id
+        if($current){Find-ComboOption $w $current $name}
+      } "combo option $name" 3}catch{}
+      if($item){
+        $selection=$null
+        if($item.TryGetCurrentPattern([System.Windows.Automation.SelectionItemPattern]::Pattern,[ref]$selection)){
+          # WinUI list items can expose SelectionItemPattern without a
+          # clickable point. Select through UI Automation, then close the
+          # current popup so SelectionChanged and DropDownClosed both run.
+          $selection.Select()
+          $null=Wait-Until {
+            $current=Find-Id $w $id
+            $current -and (Current-ComboSelection $current) -eq $name
+          } "selected combo option $id=$name" 5
+          $current=Find-Id $w $id
+          if($current){
+            $currentExpand=$current.GetCurrentPattern([System.Windows.Automation.ExpandCollapsePattern]::Pattern)
+            if($currentExpand.Current.ExpandCollapseState -eq [System.Windows.Automation.ExpandCollapseState]::Expanded){$currentExpand.Collapse()}
+          }
+        }elseif($index -ge 0){
+          if([WindowCapture]::ForegroundProcessId() -ne $p.Id){throw 'Combo input would target a different process'}
+          [System.Windows.Forms.SendKeys]::SendWait('{HOME}'+('{DOWN}'*$index)+'{ENTER}')
+        }else{throw "Cannot select combo option $name"}
       }elseif($index -ge 0){
-        # Enter commits the highlighted choice in WinUI's default selection mode.
+        # Keyboard input remains a fallback when the popup does not publish
+        # its list items through UI Automation.
         if([WindowCapture]::ForegroundProcessId() -ne $p.Id){throw 'Combo input would target a different process'}
         [System.Windows.Forms.SendKeys]::SendWait('{HOME}'+('{DOWN}'*$index)+'{ENTER}')
-      }elseif($item){
-        $item.GetCurrentPattern([System.Windows.Automation.SelectionItemPattern]::Pattern).Select()
-        [System.Windows.Forms.SendKeys]::SendWait('{ENTER}')
       }else{throw "Cannot find combo option $name"}
       Confirm-ComboSelection $w $id $name
       return
