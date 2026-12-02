@@ -52,8 +52,8 @@ jobs:
               [ref]$errors
             ) | Out-Null
             $relative=[IO.Path]::GetRelativePath($root,$path.FullName).Replace('\\','/')
-            foreach($error in $errors){
-              Write-Host "::error file=$relative,line=$($error.Extent.StartLineNumber),col=$($error.Extent.StartColumnNumber)::$($error.Message)"
+            foreach($parseError in $errors){
+              Write-Host "::error file=$relative,line=$($parseError.Extent.StartLineNumber),col=$($parseError.Extent.StartColumnNumber)::$($parseError.Message)"
             }
             if($errors.Count){$failed=$true}
           }
