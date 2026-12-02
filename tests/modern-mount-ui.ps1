@@ -137,15 +137,48 @@ function Find-MenuElement([string]$name){
     }
 }
 try{
-    # Open the real Explorer window, select the archive and invoke its context menu.
-    $shell.Open($folder)
-    $window=Wait-Explorer {
-        foreach($w in $shell.Windows()){
+    # Locate the actual folder view before interacting with its file list.
+    $explorer=Join-Path $env:WINDIR 'explorer.exe'
+    $launches=@(
+        @{Name='Shell.Open'; Timeout=15; Launch={ $shell.Open($folder) }}
+        @{Name='Explorer /select'; Timeout=25; Launch={
+            Start-Process -FilePath $explorer -ArgumentList ('/select,"{0}"' -f $Image)
+        }}
+        @{Name='Explorer /n'; Timeout=30; Launch={
+            Start-Process -FilePath $explorer -ArgumentList ('/n,"{0}"' -f $folder)
+        }}
+    )
+    $launchErrors=@()
+    foreach($launch in $launches){
+        try{
+            # Shell registration can change while Windows finishes installing
+            # a package or preparing the interactive desktop.
+            $shell=New-Object -ComObject Shell.Application
+            Write-Host "Opening Explorer folder via $($launch.Name)"
+            & $launch.Launch
+            $window=Wait-Explorer {
+                foreach($w in $shell.Windows()){
+                    try{
+                        if([Int64]$w.HWND -ne 0 -and
+                           $w.Document.Folder.Self.Path.TrimEnd('\') -eq $folder.TrimEnd('\') -and
+                           $w.Document.Folder.ParseName($leaf)){return $w}
+                    }catch{}
+                }
+            } "Explorer folder ($($launch.Name))" $launch.Timeout
+            break
+        }catch{
+            $launchErrors+= "$($launch.Name): $($_.Exception.Message)"
+            Write-Host $launchErrors[-1]
             try{
-                if($w.Document.Folder.Self.Path.TrimEnd('\') -eq $folder.TrimEnd('\')){return $w}
-            }catch{}
+                foreach($w in $shell.Windows()){
+                    try{Write-Host "Explorer window $($w.HWND): $($w.LocationURL)"}catch{}
+                }
+            }catch{Write-Host "Shell window enumeration: $($_.Exception.Message)"}
         }
-    } 'Explorer folder'
+    }
+    if(!$window){
+        throw "Could not open the archive folder in Explorer. $($launchErrors -join '; ')"
+    }
     $hwnd=[IntPtr]([Int64]$window.HWND)
     [ArchiveFSExplorerInput]::ShowWindowAsync($hwnd,9)|Out-Null
     [ArchiveFSExplorerInput]::SetWindowPos($hwnd,[IntPtr](-1),0,0,0,0,0x0043)|Out-Null
