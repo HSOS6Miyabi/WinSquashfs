@@ -2,80 +2,11 @@ name: ARM64 distribution integration verification
 on:
   push:
     branches: [ci/arm64-retest]
-    paths: ['.github/workflows/arm64-retest.yml', 'tests/pack-shell.ps1']
+    paths: ['.github/workflows/arm64-retest.yml', 'tests/modern-mount-ui.ps1']
 permissions:
   contents: read
   actions: read
 jobs:
-  installer-integration:
-    runs-on: windows-11-arm
-    timeout-minutes: 45
-    steps:
-      - run: git config --global core.autocrlf input
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
-        with:
-          python-version: '3.12'
-      - uses: actions/download-artifact@v4
-        with:
-          github-token: ${{ github.token }}
-          run-id: '46921875959'
-          name: WinArchiveFSPro-windows-arm64
-          path: artifacts
-      - uses: ./.github/actions/install-winfsp
-        with:
-          architecture: arm64
-      - name: Prepare hosted interactive desktop
-        shell: pwsh
-        run: ./scripts/prepare-ci-desktop.ps1
-      - uses: actions/download-artifact@v4
-        with:
-          github-token: ${{ github.token }}
-          run-id: '46921875959'
-          name: WinArchiveFSPro-test-harness-arm64
-          path: build/production
-      - name: Provide native C++ runtime for integration test executables
-        shell: pwsh
-        run: |
-          Copy-Item "artifacts/dist-arm64/*.dll" build/production -Force
-      - name: Configure local test server access
-        shell: pwsh
-        run: ./scripts/configure-ci-loopback.ps1 -Program python
-      - name: Validate installed application and shell commands
-        shell: pwsh
-        timeout-minutes: 30
-        run: |
-          $arch='arm64'
-          $props=([xml](Get-Content Directory.Build.props -Raw)).Project.PropertyGroup
-          $setup=(Resolve-Path "artifacts/WinArchiveFSPro-Setup-$arch.exe").Path
-          $regView=if($arch -eq 'x86'){[Microsoft.Win32.RegistryView]::Registry32}else{[Microsoft.Win32.RegistryView]::Registry64}
-          $registry=[Microsoft.Win32.RegistryKey]::OpenBaseKey([Microsoft.Win32.RegistryHive]::LocalMachine,$regView)
-          $p=Start-Process $setup -ArgumentList '/S','/LANG=1033' -PassThru -Wait
-          if($p.ExitCode -ne 0){throw "Installation failed: $($p.ExitCode)"}
-          $key=$registry.OpenSubKey('SOFTWARE\WinArchiveFSPro')
-          if(!$key){throw 'Missing installation registry key'}
-          $install=$key.GetValue('InstallDir')
-          $key.Dispose()
-          try {
-            if($arch -eq 'arm64'){
-              ./tests/distribution.ps1 -AppDirectory "$install/app" -Version $props.Version -ShellEject
-              ./tests/association.ps1 -AppDirectory "$install/app"
-            }else{
-              ./tests/distribution.ps1 -AppDirectory "$install/app" -Version $props.Version
-            }
-            ./tests/pack-shell.ps1 -AppDirectory "$install/app" -Harness (Resolve-Path build/production/pack-shell.exe).Path
-          }finally{
-            $p=Start-Process "$install/Uninstall.exe" -ArgumentList '/S' -PassThru -Wait
-            if($p.ExitCode -ne 0){throw "Uninstallation failed: $($p.ExitCode)"}
-            if($registry.OpenSubKey('SOFTWARE\WinArchiveFSPro')){throw 'Application registry key remains after uninstall'}
-            $registry.Dispose()
-          }
-      - uses: actions/upload-artifact@v4
-        if: always()
-        with:
-          name: WinArchiveFSPro-installer-screenshots-arm64
-          path: artifacts/screenshots/
-          if-no-files-found: ignore
   explorer-arm64:
     runs-on: windows-11-arm
     timeout-minutes: 45

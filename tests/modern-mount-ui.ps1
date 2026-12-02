@@ -183,10 +183,6 @@ try{
     [ArchiveFSExplorerInput]::ShowWindowAsync($hwnd,9)|Out-Null
     [ArchiveFSExplorerInput]::SetWindowPos($hwnd,[IntPtr](-1),0,0,0,0,0x0043)|Out-Null
     [ArchiveFSExplorerInput]::SetForegroundWindow($hwnd)|Out-Null
-    $null=Wait-Explorer {
-        if([ArchiveFSExplorerInput]::GetForegroundWindow() -eq $hwnd){return $true}
-        [ArchiveFSExplorerInput]::SetForegroundWindow($hwnd)|Out-Null
-    } 'Explorer foreground window' 10
     $shellItem=$window.Document.Folder.ParseName($leaf)
     if(!$shellItem){throw 'Explorer did not resolve the archive file'}
     $window.Document.SelectItem($shellItem,0x1d)
@@ -227,15 +223,25 @@ try{
         $shown=$false
         [ArchiveFSExplorerInput]::ShowWindowAsync($hwnd,3)|Out-Null
         for($attempt=0;$attempt -lt 6 -and !$shown;$attempt++){
-            [ArchiveFSExplorerInput]::SetForegroundWindow($hwnd)|Out-Null
-            $window.Document.SelectItem($shellItem,0x1d)
-            $item=Wait-Explorer {Find-FileElement $automation} 'selected archive item'
-            $item.SetFocus()
-            $filePoint=Wait-Explorer {Visible-FilePoint} 'uncovered file row' 15
-            # An overlay can appear as the shell completes first-sign-in setup.
-            # Confirm that the selected row is still unobstructed after layout.
-            Start-Sleep -Milliseconds 800
-            $filePoint=Wait-Explorer {Visible-FilePoint} 'stable Explorer file row' 15
+            $filePoint=$null
+            try{
+                Dismiss-TestOverlay ([ArchiveFSExplorerInput]::GetForegroundWindow())
+                [ArchiveFSExplorerInput]::SetWindowPos($hwnd,[IntPtr](-1),0,0,0,0,0x0043)|Out-Null
+                [ArchiveFSExplorerInput]::SetForegroundWindow($hwnd)|Out-Null
+                $window.Document.SelectItem($shellItem,0x1d)
+                $item=Wait-Explorer {Find-FileElement $automation} 'selected archive item'
+                try{$item.SetFocus()}catch{Write-Host "Explorer item focus: $($_.Exception.Message)"}
+                $filePoint=Wait-Explorer {Visible-FilePoint} 'uncovered file row' 15
+                if([ArchiveFSExplorerInput]::GetForegroundWindow() -ne $hwnd){
+                    [ArchiveFSExplorerInput]::LeftClick([int]$filePoint.X,[int]$filePoint.Y)
+                }
+                Start-Sleep -Milliseconds 800
+                $filePoint=Wait-Explorer {Visible-FilePoint} 'stable Explorer file row' 15
+            }catch{
+                Write-Host "Explorer activation: $($_.Exception.Message); foreground: $([ArchiveFSExplorerInput]::Describe([ArchiveFSExplorerInput]::GetForegroundWindow()))"
+                Save-MenuScreenshot ("win11-activation-attempt-"+$attempt+".png")
+                continue
+            }
             if($attempt -lt 4){
                 [ArchiveFSExplorerInput]::RightClick([int]$filePoint.X,[int]$filePoint.Y)
             }else{
