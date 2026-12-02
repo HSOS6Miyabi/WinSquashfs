@@ -254,16 +254,32 @@ function Assert-RemoteEnabled($w,[string]$id,[bool]$expected){
 }
 function Remote-DialogButton($w,[string]$id,[string]$name){
   $primary=($name -in @('Discard changes','放弃修改','Remove','删除'))
+  Write-Host "Confirm remote dialog $id / $name"
   Invoke-DialogAction $w $id $primary
-  $null=Wait-Until {
-    if(Find-Id $w $id){return $false}
-    if($id -eq 'RemoteDiscardDialog' -and !$primary){
-      $action=Find-Id $w 'RemoteCancel'
-    }else{
+  try{
+    $null=Wait-Until {
+      $dialog=Find-Id $w $id
+      if($dialog -and !$dialog.Current.IsOffscreen -and $dialog.Current.IsEnabled){return $false}
+      if($id -eq 'RemoteDiscardDialog' -and !$primary){
+        $action=Find-Id $w 'RemoteCancel'
+        $editor=Find-Id $w 'RemoteName'
+        return ($action -and $action.Current.IsEnabled -and $editor -and $editor.Current.IsEnabled)
+      }
       $action=Find-Id $w 'RemoteNew'
+      $editor=Find-Id $w 'RemoteName'
+      return ($action -and $action.Current.IsEnabled -and (!$editor -or $editor.Current.IsOffscreen))
+    } "completed dialog action $id / $name"
+  }catch{
+    foreach($elementId in @($id,($id+'PrimaryButton'),($id+'CloseButton'),'RemoteNew','RemoteCancel','RemoteName','RemoteConnections','NavRemote','NavTools','StatusText')){
+      try{
+        $element=Find-Id $w $elementId
+        if($element){Write-Host "UI state: $elementId enabled=$($element.Current.IsEnabled) offscreen=$($element.Current.IsOffscreen)"}
+        else{Write-Host "UI state: $elementId absent"}
+      }catch{}
     }
-    return ($action -and $action.Current.IsEnabled)
-  } "completed dialog action $id"
+    try{Save-WindowScreenshot $p "remote-dialog-$id-failure"}catch{Write-Host $_.Exception.Message}
+    throw
+  }
 }
 function Expand-Remote($w,[string]$id){
   $element=Show-Control $w $id

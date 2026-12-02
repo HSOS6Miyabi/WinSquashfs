@@ -225,6 +225,7 @@ MainWindow::MainWindow(){
     Grid::SetColumn(status_,2);footer.Children().Append(status_);Grid::SetRow(footer,2);root.Children().Append(footer);
     mount_timer_=DispatcherQueue().CreateTimer();mount_timer_.Interval(std::chrono::seconds(1));mount_timer_.Tick([this](auto const&,auto const&){auto count=mounts_.size();std::erase_if(mounts_,[](auto& m){return !m->mounted();});if(count!=mounts_.size()&&!busy_){refresh_mounts();refresh_drive_choices();}if(!busy_)check_source();});mount_timer_.Start();
     AppWindow().Closing([this](auto const&,Microsoft::UI::Windowing::AppWindowClosingEventArgs const& args){
+        if(remote_confirmation_open_){args.Cancel(true);return;}
         if(!busy_&&page_==6&&remote_dirty_&&remote_dirty_()){args.Cancel(true);confirm_remote_leave(-1);}
     });
     Closed([this](auto const&,auto const&){closing_=true;remote_dirty_={};stop_.request_stop();if(cancel_password_dialog_)cancel_password_dialog_();preview_stop_.request_stop();device_stop_.request_stop();mount_timer_.Stop();mounts_.clear();});
@@ -253,9 +254,8 @@ fire_and_forget MainWindow::run(Task task,hstring message,std::function<void(std
     co_await resume_background();try{finish=task(token);}catch(...){error=std::current_exception();}try{co_await ui;}catch(...){co_return;}if(closing_)co_return;busy_=false;nav_host_.IsEnabled(true);scroll_.IsEnabled(true);page_actions_host_.IsEnabled(true);progress_.IsActive(false);progress_.Visibility(Visibility::Collapsed);cancel_.IsEnabled(false);cancel_.Visibility(Visibility::Collapsed);if(error){if(on_error&&!token.stop_requested()){try{on_error(error);}catch(...){report(std::current_exception());}}else report(error);co_return;}status_.Text(tr(L"Completed",L"已完成"));try{if(finish)finish();}catch(...){report(std::current_exception());}}
 std::vector<fs::path> MainWindow::pick(bool folder,bool multi,bool save,bool archives){com_ptr<IFileDialog> dialog;if(save){auto value=create_instance<IFileSaveDialog>(CLSID_FileSaveDialog);dialog=value.as<IFileDialog>();}else dialog=create_instance<IFileOpenDialog>(CLSID_FileOpenDialog).as<IFileDialog>();DWORD flags=0;check_hresult(dialog->GetOptions(&flags));check_hresult(dialog->SetOptions(flags|FOS_FORCEFILESYSTEM|FOS_NOCHANGEDIR|(folder?FOS_PICKFOLDERS:0)|(multi?FOS_ALLOWMULTISELECT:0)));if(archives&&!folder&&!save){auto supported=tr(L"Supported archives and images",L"支持的存档和镜像");auto all=tr(L"All files",L"所有文件");COMDLG_FILTERSPEC types[]={{supported.c_str(),L"*.squashfs;*.sqfs;*.sfs;*.dwarfs;*.erofs;*.zip;*.zipx;*.7z;*.rar;*.tar;*.tgz;*.tbz;*.tbz2;*.txz;*.tzst;*.tlz;*.gz;*.bz2;*.xz;*.zst;*.lz4;*.lz;*.lzma;*.z;*.cpio;*.cab;*.iso;*.udf;*.ar;*.deb;*.lha;*.lzh;*.001"},{all.c_str(),L"*.*"}};check_hresult(dialog->SetFileTypes(2,types));}auto hr=dialog->Show(hwnd());if(hr==HRESULT_FROM_WIN32(ERROR_CANCELLED))return {};check_hresult(hr);std::vector<fs::path> result;auto append=[&](IShellItem* item){PWSTR p=nullptr;check_hresult(item->GetDisplayName(SIGDN_FILESYSPATH,&p));result.emplace_back(p);CoTaskMemFree(p);};if(multi){auto open=dialog.as<IFileOpenDialog>();com_ptr<IShellItemArray> items;check_hresult(open->GetResults(items.put()));DWORD n=0;check_hresult(items->GetCount(&n));for(DWORD i=0;i<n;++i){com_ptr<IShellItem> item;check_hresult(items->GetItemAt(i,item.put()));append(item.get());}}else{com_ptr<IShellItem> item;check_hresult(dialog->GetResult(item.put()));append(item.get());}return result;}
 void MainWindow::navigate(int page){
-    if(busy_||closing_||page<0||page>6)return;
+    if(busy_||closing_||remote_confirmation_open_||page<0||page>6)return;
     if(page_==6&&remote_dirty_&&remote_dirty_()){
-        if(nav_host_.SelectedItem()!=nav_items_[6])nav_host_.SelectedItem(nav_items_[6]);
         confirm_remote_leave(page);return;
     }
     remote_dirty_={};page_=page;++preview_revision_;preview_stop_.request_stop();device_stop_.request_stop();
@@ -622,11 +622,25 @@ fire_and_forget MainWindow::refresh_devices(Settings settings,ListView list,std:
     for(auto const& row:rows){list.Items().Append(box_value(text(row.first)));paths->push_back(row.second);}
     state.Text(tr(L"Device list updated",L"设备列表已更新"));
 }
+void MainWindow::finish_remote_confirmation() noexcept{
+    // Keep navigation blocked while restoring the selection. SelectionChanged
+    // may be raised synchronously or later by the NavigationView.
+    if(!closing_){
+        try{
+            if(page_>=0&&page_<=6&&nav_host_.SelectedItem()!=nav_items_[page_])
+                nav_host_.SelectedItem(nav_items_[page_]);
+            nav_host_.IsEnabled(!busy_);
+        }catch(...){}
+    }
+    remote_confirmation_open_=false;
+}
+
 fire_and_forget MainWindow::confirm_remote_leave(int page){
     auto lifetime=get_strong();
     if(remote_confirmation_open_||closing_)co_return;
     remote_confirmation_open_=true;
     try{
+        nav_host_.IsEnabled(false);
         ContentDialog dialog;identify(dialog,L"RemoteDiscardDialog");
         dialog.Title(box_value(tr(L"Discard unsaved changes?",L"放弃未保存的修改？")));
         dialog.Content(box_value(tr(L"Your edits to this connection have not been saved.",L"当前连接的修改尚未保存。")));
@@ -634,12 +648,12 @@ fire_and_forget MainWindow::confirm_remote_leave(int page){
         dialog.CloseButtonText(tr(L"Keep editing",L"继续编辑"));
         dialog.DefaultButton(ContentDialogButton::Close);
         auto result=co_await show_window_dialog(LayoutRoot(),dialog,L"RemoteDiscardDialog");
-        remote_confirmation_open_=false;
+        finish_remote_confirmation();
         if(result==ContentDialogResult::Primary&&!closing_){
             remote_dirty_={};
             if(page<0)Close();else navigate(page);
         }
-    }catch(...){remote_confirmation_open_=false;report(std::current_exception());}
+    }catch(...){finish_remote_confirmation();report(std::current_exception());}
 }
 
 void MainWindow::apply_remote_profiles(std::vector<RemoteConnection> expected,std::vector<RemoteConnection> replacement,int selection){
@@ -678,6 +692,7 @@ fire_and_forget MainWindow::confirm_remote_remove(std::vector<RemoteConnection> 
     if(remote_confirmation_open_||closing_||index<0||static_cast<std::size_t>(index)>=profiles.size())co_return;
     remote_confirmation_open_=true;
     try{
+        nav_host_.IsEnabled(false);
         ContentDialog dialog;identify(dialog,L"RemoteRemoveDialog");
         dialog.Title(box_value(tr(L"Remove saved connection?",L"删除已保存的连接？")));
         auto details=panel();details.Children().Append(label(text(profiles.at(index).name),18));
@@ -685,13 +700,13 @@ fire_and_forget MainWindow::confirm_remote_remove(std::vector<RemoteConnection> 
         dialog.Content(details);dialog.PrimaryButtonText(tr(L"Remove",L"删除"));dialog.CloseButtonText(tr(L"Cancel",L"取消"));
         dialog.DefaultButton(ContentDialogButton::Close);
         auto result=co_await show_window_dialog(LayoutRoot(),dialog,L"RemoteRemoveDialog");
-        remote_confirmation_open_=false;
+        finish_remote_confirmation();
         if(result==ContentDialogResult::Primary&&!closing_){
             auto replacement=profiles;replacement.erase(replacement.begin()+index);
             auto selected=replacement.empty()?-1:std::min(index,static_cast<int>(replacement.size())-1);
             apply_remote_profiles(std::move(profiles),std::move(replacement),selected);
         }
-    }catch(...){remote_confirmation_open_=false;report(std::current_exception());}
+    }catch(...){finish_remote_confirmation();report(std::current_exception());}
 }
 
 void MainWindow::remote_page(){

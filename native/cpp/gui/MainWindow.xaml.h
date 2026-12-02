@@ -48,6 +48,7 @@ private:
     void browser();void creator();void mount_page();void unc_page();void about_page();void device_page();void remote_page();
     void remote_editor(std::vector<archivefs::RemoteConnection> profiles,int index);
     void apply_remote_profiles(std::vector<archivefs::RemoteConnection> expected,std::vector<archivefs::RemoteConnection> replacement,int selection);
+    void finish_remote_confirmation() noexcept;
     fire_and_forget confirm_remote_leave(int page);
     fire_and_forget confirm_remote_remove(std::vector<archivefs::RemoteConnection> profiles,int index);
     fire_and_forget refresh_devices(archivefs::Settings settings,Microsoft::UI::Xaml::Controls::ListView list,
