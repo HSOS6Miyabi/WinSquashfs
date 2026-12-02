@@ -41,7 +41,7 @@ Start the independent UNC agent in the application. It stays running when the GU
     \\afr$\path\archive.dwarfs
     \\afr$\UNC\NAS\backup\archive.erofs
 
-The read-only \`\\afr$\` namespace exposes enabled drive mappings, configured directory aliases, and network shares. New local or mapped drive letters are detected automatically. Double-click a remote image or run `archivefs unc-alias IMAGE` to use an exact host/share alias such as `\\afr.NAS.localhost\backup`; `\\afr$\UNC` is the direct entry point for a host or share. Explicit image paths are recognized by content. Source reads use the hosting process's Windows credentials. Transient local sources use opportunistic locks where available, with short-lived reads and identity checks otherwise. Changed sources invalidate their cached generations. Explicit drive mounts protect the source until ejected.
+The read-only `\\afr$` namespace exposes enabled drive mappings, configured directory aliases, and network shares. New local or mapped drive letters are detected automatically. Double-click a remote image or run `archivefs unc-alias IMAGE` to use an exact host/share alias such as `\\afr.NAS.localhost\backup`; `\\afr$\UNC` is the direct entry point for a host or share. Explicit image paths are recognized by content. Source reads use the hosting process's Windows credentials. Transient local sources use opportunistic locks where available, with short-lived reads and identity checks otherwise. Changed sources invalidate their cached generations. Explicit drive mounts protect the source until ejected. Version 0.2.3 retires the former `\\$sfs`, `\\sfs$` and `\\sfs.localhost` entry points; update saved shortcuts and scripts to the corresponding `\\afr$` or `\\afw$` path.
 
 ## Command line and development
 
