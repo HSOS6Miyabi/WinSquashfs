@@ -82,6 +82,8 @@ jobs:
     if: needs.mode.outputs.full == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 45
+    outputs:
+      cache_key: ${{ steps.erofs.outputs.cache-primary-key }}
     steps:
       - uses: actions/checkout@v7
       - uses: actions/cache/restore@v6
@@ -620,8 +622,8 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: python3 scripts/ci-dependency-bundle.py publish
   verify-published-dependency-bundles:
-    needs: [publish-dependency-bundles]
-    if: ${{ always() && needs.publish-dependency-bundles.result == 'success' }}
+    needs: [publish-dependency-bundles, erofs-native]
+    if: ${{ always() && needs.publish-dependency-bundles.result == 'success' && needs.erofs-native.result == 'success' }}
     strategy:
       fail-fast: false
       matrix:
@@ -652,7 +654,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           NATIVE_KEY: archivefs-native-x64-v2-${{ hashFiles('scripts/build-native.sh', 'native/cpp/squashfs_parallel.c', 'native/cpp/shell.cpp', 'native/tests/pack-shell.cpp') }}
-          EROFS_KEY: archivefs-erofs-${{ hashFiles('native/erofs-reader.c', 'scripts/build-erofs.sh', 'native/cpp/scripts/erofs_binary.py', 'native/cpp/erofs_abi.c') }}
+          EROFS_KEY: ${{ needs.erofs-native.outputs.cache_key }}
         run: |
           python scripts/ci-dependency-bundle.py restore native-x64 $env:NATIVE_KEY --root artifacts/cache-check
           if($LASTEXITCODE -or !(Test-Path artifacts/cache-check/native/winsqfs-native.dll)){throw 'x64 native latest Release cache restore failed'}
@@ -676,7 +678,7 @@ jobs:
           python scripts/ci-dependency-bundle.py restore dwarfs-${{ matrix.arch }} $env:DWARFS_KEY --root artifacts/dwarfs-cache-check
           if($LASTEXITCODE -or !(Test-Path artifacts/dwarfs-cache-check/dwarfs-install/bin/mkdwarfs.exe)){throw 'DwarFS latest Release cache restore failed'}
           if(!(Get-ChildItem artifacts/dwarfs-cache-check/vcpkg-installed -File -Recurse | Select-Object -First 1)){throw 'vcpkg CI cache restore is empty'}
-          & artifacts/dwarfs-cache-check/dwarfs-install/bin/mkdwarfs.exe --version
+          & artifacts/dwarfs-cache-check/dwarfs-install/bin/mkdwarfs.exe --help
           if($LASTEXITCODE){throw 'Restored mkdwarfs executable failed'}
       - uses: actions/download-artifact@v8
         with:

@@ -15,6 +15,7 @@ architectures = read(".github/workflows/windows-architectures.yml")
 unc = read(".github/workflows/unc-filter-hosted.yml")
 bundle = read("scripts/ci-dependency-bundle.py")
 release = read("scripts/release.sh")
+seed = read(".github/workflows/seed-dependency-cache.yml")
 
 require(
     native,
@@ -48,8 +49,18 @@ require(
 )
 require(
     native,
-    "if: ${{ always() && needs.publish-dependency-bundles.result == 'success' }}",
-    "published dependency verification must survive a deliberately skipped release job",
+    "if: ${{ always() && needs.publish-dependency-bundles.result == 'success' && needs.erofs-native.result == 'success' }}",
+    "published dependency verification must survive a deliberately skipped release job and require its EROFS producer",
+)
+require(
+    native,
+    "cache_key: ${{ steps.erofs.outputs.cache-primary-key }}",
+    "EROFS producer must export its Linux-computed cache key",
+)
+require(
+    native,
+    "EROFS_KEY: ${{ needs.erofs-native.outputs.cache_key }}",
+    "Windows cache verification must use the EROFS producer key instead of recomputing it",
 )
 require(
     native,
@@ -102,6 +113,23 @@ require(
     release,
     "Main branch advanced after this publication run started",
     "stale main-branch publication must fail before modifying a Release",
+)
+if "mkdwarfs.exe --version" in native or "mkdwarfs.exe --version" in seed:
+    raise SystemExit("DwarFS cache verification must not use the unsupported --version option")
+require(
+    native,
+    "mkdwarfs.exe --help",
+    "native cache verification must execute restored mkdwarfs with a supported option",
+)
+require(
+    seed,
+    "mkdwarfs.exe --help",
+    "seed cache verification must execute restored mkdwarfs with a supported option",
+)
+require(
+    seed,
+    "if info.file_size > 64 * 1024 ** 2:",
+    "seed dependency validation must accept bounded multi-megabyte manifests",
 )
 
 print("PASS CI scheduling, publication ordering, source freshness and latest-Release cache policy")

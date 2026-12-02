@@ -106,7 +106,7 @@ jobs:
           for path in Path("artifacts/dependency-bundles").glob("*.zip"):
               with zipfile.ZipFile(path) as z:
                   info = z.getinfo("bundle-info/manifest.json")
-                  if info.file_size > 1024 ** 2:
+                  if info.file_size > 64 * 1024 ** 2:
                       raise SystemExit("Invalid dependency bundle manifest")
                   manifest = json.loads(z.read(info))
               kind = manifest["kind"]
@@ -177,7 +177,7 @@ jobs:
           python scripts/ci-dependency-bundle.py restore dwarfs-${{ matrix.arch }} $env:DWARFS_KEY --root artifacts/dwarfs-cache-check
           if($LASTEXITCODE -or !(Test-Path artifacts/dwarfs-cache-check/dwarfs-install/bin/mkdwarfs.exe)){throw 'DwarFS latest Release cache restore failed'}
           if(!(Get-ChildItem artifacts/dwarfs-cache-check/vcpkg-installed -File -Recurse | Select-Object -First 1)){throw 'vcpkg CI cache restore is empty'}
-          & artifacts/dwarfs-cache-check/dwarfs-install/bin/mkdwarfs.exe --version
+          & artifacts/dwarfs-cache-check/dwarfs-install/bin/mkdwarfs.exe --help
           if($LASTEXITCODE){throw 'Restored mkdwarfs executable failed'}
       - uses: actions/download-artifact@v8
         with:
