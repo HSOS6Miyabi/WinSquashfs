@@ -5,7 +5,7 @@ on:
 permissions:
   contents: read
 concurrency:
-  group: unc-filter-hosted-${{ github.ref }}
+  group: unc-filter-hosted-${{ github.ref }}-${{ github.run_id }}
   cancel-in-progress: false
 jobs:
   kernel-arm64:
