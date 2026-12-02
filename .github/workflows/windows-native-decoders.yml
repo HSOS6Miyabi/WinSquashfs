@@ -25,6 +25,9 @@ jobs:
     steps:
       - run: git config --global core.autocrlf input
       - uses: actions/checkout@v4
+      - name: Prepare hosted interactive desktop
+        shell: pwsh
+        run: ./scripts/prepare-ci-desktop.ps1
       - name: Restore native decoder binaries
         id: native-decoders
         uses: actions/cache/restore@v4

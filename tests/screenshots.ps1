@@ -1,4 +1,5 @@
 # Capture the real interactive WinUI window on Windows CI.
+& (Join-Path $PSScriptRoot '../scripts/prepare-ci-desktop.ps1')
 Add-Type -AssemblyName System.Drawing,System.Windows.Forms
 if(!('WindowCapture' -as [type])){
 Add-Type @'
