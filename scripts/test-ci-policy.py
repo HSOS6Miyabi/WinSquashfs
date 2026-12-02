@@ -14,6 +14,7 @@ native = read(".github/workflows/windows-native.yml")
 architectures = read(".github/workflows/windows-architectures.yml")
 unc = read(".github/workflows/unc-filter-hosted.yml")
 bundle = read("scripts/ci-dependency-bundle.py")
+release = read("scripts/release.sh")
 
 require(
     native,
@@ -67,5 +68,15 @@ require(
 )
 if "ci-dependencies-v1" in bundle:
     raise SystemExit("legacy dependency prerelease cache policy returned")
+require(
+    release,
+    "git ls-remote origin refs/heads/main",
+    "main-branch publication must verify the current remote head",
+)
+require(
+    release,
+    "Main branch advanced after this publication run started",
+    "stale main-branch publication must fail before modifying a Release",
+)
 
-print("PASS CI scheduling, publication ordering and latest-Release cache policy")
+print("PASS CI scheduling, publication ordering, source freshness and latest-Release cache policy")
