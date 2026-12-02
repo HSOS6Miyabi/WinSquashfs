@@ -13,7 +13,7 @@ jobs:
   alias-parser:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - name: Test UTF-16 path parser under sanitizers
         run: |
           clang++ -std=c++23 -Wall -Wextra -Wpedantic -Werror -O1 -g -fsanitize=address,undefined native/unc-filter/tests/alias_path.cpp -o /tmp/alias-path-tests
@@ -35,11 +35,11 @@ jobs:
     runs-on: windows-2025
     timeout-minutes: 60
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - uses: ilammy/msvc-dev-cmd@v1
         with:
           arch: ${{ matrix.compiler }}
-      - uses: actions/cache@v4
+      - uses: actions/cache@v6
         if: matrix.arch != 'x86'
         with:
           path: .deps/unc-wdk
@@ -85,7 +85,7 @@ jobs:
           foreach($name in @('NPGetCaps','NPOpenEnum','NPEnumResource','NPCloseEnum','NPGetResourceInformation','NPGetResourceParent')){
             if($exports -notmatch "(?m)\b$name(?:\s|$)"){throw "Missing provider export: $name"}
           }
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: ArchiveFsUncFilter-unsigned-${{ matrix.arch }}
           path: artifacts/unc-filter-${{ matrix.arch }}/
