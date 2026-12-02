@@ -2,7 +2,11 @@ name: Native UNC alias filter
 on:
   push:
     branches: ['main']
-    paths: ['native/unc-filter/**', 'native/network-provider/**', '.github/workflows/unc-filter.yml']
+    paths:
+      - 'native/unc-filter/**'
+      - 'native/network-provider/**'
+      - '.github/workflows/unc-filter.yml'
+      - '.github/actions/msvc-dev-cmd/**'
   workflow_dispatch:
 permissions:
   contents: read
