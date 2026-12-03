@@ -885,7 +885,7 @@ void MainWindow::remote_page(){
     auto saved=panel();saved.Children().Append(label(tr(L"Saved connections",L"已保存的连接"),18));
     auto list=identify(ListView(),L"RemoteConnections");
     list.SelectionMode(ListViewSelectionMode::Single);
-    list.Height(std::clamp(static_cast<double>(profiles->size())*64.0,72.0,240.0));
+    list.Height(std::clamp(static_cast<double>(profiles->size())*64.0,96.0,420.0));
     for(auto const& p:*profiles){
         ListViewItem item;item.MinHeight(60);item.Padding({12,8,12,8});auto line=panel();line.Spacing(3);
         auto title=identify(label(text(p.name),16),L"RemoteConnectionName");title.TextTrimming(TextTrimming::CharacterEllipsis);title.TextWrapping(TextWrapping::NoWrap);
@@ -899,7 +899,7 @@ void MainWindow::remote_page(){
         saved.Children().Append(label(tr(L"No saved connections. Create a connection to WebDAV, S3, FTP, FTPS, SFTP or SCP.",L"尚未保存连接。可以新建 WebDAV、S3、FTP、FTPS、SFTP 或 SCP 连接。")));
         list.Visibility(Visibility::Collapsed);
     }
-    saved.Children().Append(list);children.Append(remote_card(saved));
+    saved.Children().Append(list);auto saved_card=remote_card(saved);
     auto details=panel();auto title=identify(label(L"",20),L"RemoteSelectedName");
     auto subtitle=identify(label(L""),L"RemoteSelectedDetails");
     details.Children().Append(title);details.Children().Append(subtitle);
@@ -956,7 +956,8 @@ void MainWindow::remote_page(){
     Expander advanced;identify(advanced,L"RemoteMaintenance");advanced.Header(box_value(tr(L"Maintenance and recovery",L"维护与恢复")));
     advanced.HorizontalAlignment(HorizontalAlignment::Stretch);advanced.HorizontalContentAlignment(HorizontalAlignment::Stretch);
     advanced.Content(maintenance);details.Children().Append(advanced);
-    auto card=remote_card(details);children.Append(card);
+    auto card=remote_card(details);
+    auto split=identify(management_split(saved_card,card,1020,0.78,1.22),L"RemoteManagementSplit");children.Append(split);
     auto refresh=[this,profiles,card,title,subtitle,path,summary,copy_group,copy,retry,copy_from,copy_to,retry_path,advanced](int i){
         remote_selection_=i;
         bool valid=i>=0&&static_cast<std::size_t>(i)<profiles->size();
