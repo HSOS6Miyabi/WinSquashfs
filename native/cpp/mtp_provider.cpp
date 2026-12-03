@@ -140,12 +140,12 @@ public:
                 DWORD count=0;check(item->GetCount(&count),"Count portable device properties");
                 // WPD can return one object's properties in several OnProgress calls.
                 for(DWORD j=0;j<count;++j){
-                    PROPERTYKEY key{};PROPVARIANT value;PropVariantInit(&value);
-                    auto fetched=item->GetAt(j,&key,&value);
-                    if(SUCCEEDED(fetched)&&value.vt!=VT_ERROR){
-                        auto copied=merged->SetValue(key,&value);PropVariantClear(&value);
+                    PROPERTYKEY key{};PROPVARIANT property;PropVariantInit(&property);
+                    auto fetched=item->GetAt(j,&key,&property);
+                    if(SUCCEEDED(fetched)&&property.vt!=VT_ERROR){
+                        auto copied=merged->SetValue(key,&property);PropVariantClear(&property);
                         check(copied,"Collect portable device properties");progress=true;
-                    }else PropVariantClear(&value);
+                    }else PropVariantClear(&property);
                 }
             }
             if(progress&&event_)SetEvent(event_.h);
@@ -173,7 +173,7 @@ public:
         std::map<std::string,ComPtr<IPortableDeviceValues>> values;
         {std::lock_guard lock(mutex_);accepting_=false;values=std::move(items_);}
         std::map<std::string,RemoteObject> result;
-        for(auto& [id,value]:values){try{result.emplace(id,parse(value.Get()));}catch(DeviceFailure const&){}}
+        for(auto& [id,attributes]:values){try{result.emplace(id,parse(attributes.Get()));}catch(DeviceFailure const&){}}
         return result;
     }
 private:

@@ -21,13 +21,13 @@ std::byte expected(std::uint64_t index) {
 }
 int main(int argc,char** argv) {
     if(argc!=4&&argc!=5) {
-        std::cerr<<"usage: adb_live_tests SERIAL DIRECTORY plain|root [PORT]\n";
+        std::cerr<<"usage: adb_live_tests SERIAL DIRECTORY plain|root|shell [PORT]\n";
         return 2;
     }
     try {
         AdbOptions options;
         std::string mode=argv[3];
-        check(mode=="plain"||mode=="root","Invalid access mode");
+        check(mode=="plain"||mode=="root"||mode=="shell","Invalid access mode");
         options.root=mode=="root";
         if(argc==5) {
             auto port=std::stoi(argv[4]);
@@ -39,6 +39,7 @@ int main(int argc,char** argv) {
         auto devices=provider->devices();
         check(std::any_of(devices.begin(),devices.end(),[&](const auto& d){return d.id==serial&&d.state=="device";}),"Requested device is not online");
         const auto large_path=parent+"/large";
+        check(mode!="shell"||large_path.size()>1024,"Shell enumeration requires a path longer than 1024 bytes");
         const auto list_started=std::chrono::steady_clock::now();
         const auto large_entries=provider->children(serial,large_path);
         const auto list_elapsed=std::chrono::steady_clock::now()-list_started;
@@ -54,7 +55,8 @@ int main(int argc,char** argv) {
             check(entry.id==large_path+"/"+entry.name&&!entry.directory&&entry.size==5&&entry.modified>0&&!entry.revision.empty(),"Large directory metadata incorrect");
         }
         std::cout<<"PASS actual adbd 2000-file directory ("<<mode<<"): "
-            <<std::chrono::duration<double,std::milli>(list_elapsed).count()<<" ms\n";
+            <<std::chrono::duration<double,std::milli>(list_elapsed).count()<<" ms; path="<<large_path.size()<<" bytes\n";
+        if(mode=="shell")return 0;
         auto entries=provider->children(serial,parent);
         auto lookup=[&](std::string_view name)->RemoteObject {
             auto found=std::find_if(entries.begin(),entries.end(),[&](const auto& o){return o.name==name;});

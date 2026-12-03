@@ -65,6 +65,12 @@ try:
             raise AssertionError("Root fixture is readable without su")
         subprocess.run([os.fspath(args.executable.resolve()), args.serial, directory,
                         "root", str(args.port)], check=True, timeout=120)
+    deep_directory = directory + ("/" + "d" * 96) * 11
+    assert len((deep_directory + "/large").encode("utf-8")) > 1024
+    shell("mkdir -p " + shlex.quote(deep_directory) + " && mv "
+          + shlex.quote(directory + "/large") + " " + shlex.quote(deep_directory + "/large"))
+    subprocess.run([os.fspath(args.executable.resolve()), args.serial, deep_directory,
+                    "shell", str(args.port)], check=True, timeout=120)
 finally:
     try:
         if private_created:

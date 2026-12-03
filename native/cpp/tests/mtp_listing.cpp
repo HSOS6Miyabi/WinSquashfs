@@ -55,7 +55,7 @@ public:
         }
         return *fetched==requested?S_OK:S_FALSE;
     }
-    HRESULT STDMETHODCALLTYPE Skip(ULONG count)override{position_=std::min(position_+count,state_->count);return S_OK;}
+    HRESULT STDMETHODCALLTYPE Skip(ULONG count)override{position_+=std::min<std::size_t>(count,state_->count-position_);return S_OK;}
     HRESULT STDMETHODCALLTYPE Reset()override{position_=0;return S_OK;}
     HRESULT STDMETHODCALLTYPE Clone(IEnumPortableDeviceObjectIDs**)override{return E_NOTIMPL;}
     HRESULT STDMETHODCALLTYPE Cancel()override{return S_OK;}
@@ -88,9 +88,9 @@ public:
             DWORD count=0;check(ids->GetCount(&count),"Count test bulk IDs");
             require(count==state_->count,"Bulk request must contain every enumerated ID");
             for(DWORD i=0;i<count;++i){
-                PROPVARIANT value;PropVariantInit(&value);check(ids->GetAt(i,&value),"Read test bulk ID");
-                bool correct=value.vt==VT_LPWSTR&&value.pwszVal&&std::wstring_view(value.pwszVal)==object_id(i);
-                PropVariantClear(&value);require(correct,"Bulk IDs must retain enumeration order");
+                PROPVARIANT identifier;PropVariantInit(&identifier);check(ids->GetAt(i,&identifier),"Read test bulk ID");
+                bool correct=identifier.vt==VT_LPWSTR&&identifier.pwszVal&&std::wstring_view(identifier.pwszVal)==object_id(i);
+                PropVariantClear(&identifier);require(correct,"Bulk IDs must retain enumeration order");
             }
             callback_=callback;*context=test_context;return S_OK;
         }catch(...){return E_FAIL;}
@@ -133,7 +133,7 @@ public:
         ++state_->cancels;thread_.request_stop();wake_.notify_all();
         if(callback_){
             auto values=create<IPortableDeviceValuesCollection>(CLSID_PortableDeviceValuesCollection);
-            auto value=object_values(0,7,state_->version);values->Add(value.Get());
+            auto attributes=object_values(0,7,state_->version);values->Add(attributes.Get());
             if(callback_->OnProgress(context,values.Get())==HRESULT_FROM_WIN32(ERROR_CANCELLED))++state_->late_callbacks_rejected;
             callback_->OnEnd(context,HRESULT_FROM_WIN32(ERROR_CANCELLED));callback_.Reset();
         }
@@ -154,7 +154,7 @@ private:
     void send(IPortableDevicePropertiesBulkCallback* callback,std::size_t count,unsigned fields){
         for(std::size_t begin=0;begin<count;begin+=64){
             auto values=create<IPortableDeviceValuesCollection>(CLSID_PortableDeviceValuesCollection);
-            for(std::size_t i=begin;i<std::min(begin+64,count);++i){auto value=object_values(i,fields,state_->version);check(values->Add(value.Get()),"Append test bulk value");}
+            for(std::size_t i=begin;i<std::min(begin+64,count);++i){auto attributes=object_values(i,fields,state_->version);check(values->Add(attributes.Get()),"Append test bulk value");}
             check(callback->OnProgress(test_context,values.Get()),"Report test bulk progress");
         }
     }
