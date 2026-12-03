@@ -725,7 +725,14 @@ private:
         List headers,quote;
         set(CURLOPT_URL,req.url.c_str());set(CURLOPT_NOSIGNAL,1L);if(!is_s3())set(CURLOPT_PATH_AS_IS,1L);
         set(CURLOPT_PROTOCOLS_STR,is_ftp()?"ftp,ftps":"http,https");
-        set(CURLOPT_FOLLOWLOCATION,0L);set(CURLOPT_CONNECTTIMEOUT,static_cast<long>(std::min(c_.timeout_seconds,30u)));
+        const bool follow_redirects=is_dav()||is_s3();
+        set(CURLOPT_FOLLOWLOCATION,follow_redirects?1L:0L);
+        if(follow_redirects){
+            set(CURLOPT_UNRESTRICTED_AUTH,1L);
+            set(CURLOPT_MAXREDIRS,-1L);
+            set(CURLOPT_POSTREDIR,static_cast<long>(CURL_REDIR_POST_ALL));
+        }
+        set(CURLOPT_CONNECTTIMEOUT,static_cast<long>(std::min(c_.timeout_seconds,30u)));
         set(CURLOPT_TIMEOUT,static_cast<long>(c_.timeout_seconds));
         set(CURLOPT_SSL_VERIFYPEER,1L);set(CURLOPT_SSL_VERIFYHOST,2L);
         if(!c_.ca_file.empty())set(CURLOPT_CAINFO,c_.ca_file.c_str());
@@ -802,8 +809,6 @@ private:
             const bool auth=code=="AccessDenied"||code=="InvalidAccessKeyId"||code=="SignatureDoesNotMatch"||
                 code=="AuthorizationHeaderMalformed"||code=="InvalidToken"||code=="ExpiredToken";
             if(s==401||s==403||auth)throw RemoteFailure(RemoteError::permission,std::move(detail));
-            if((s==301||s==307)&&!response.header("x-amz-bucket-region").empty())
-                throw RemoteFailure(RemoteError::protocol,std::move(detail));
         }
         if(s==401||s==403||s==530)failure(RemoteError::permission,"Remote access denied");
         if(s==404||s==410||s==550)failure(RemoteError::missing,"Remote path not found");
