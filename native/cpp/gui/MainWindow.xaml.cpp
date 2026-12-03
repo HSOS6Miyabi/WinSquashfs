@@ -331,7 +331,8 @@ void MainWindow::browser(){
             catch(...){report(std::current_exception());}
         }
     });
-    filter_=identify(box(L""),L"FileFilter");filter_.PlaceholderText(tr(L"Search this folder; press Enter to search subfolders",L"搜索当前文件夹；按 Enter 搜索子目录"));
+    filter_=identify(box(L""),L"FileFilter");filter_.PlaceholderText(tr(L"Search files",L"搜索文件"));
+    ToolTipService::SetToolTip(filter_,box_value(tr(L"Type to filter this folder. Press Enter to search subfolders.",L"输入文字可筛选当前文件夹；按 Enter 搜索子目录。")));
     filter_.TextChanged([this](auto const&,auto const&){if(!busy_){status_.Text(tr(L"Ready",L"就绪"));refresh_entries();}});
     filter_.KeyDown([this](auto const&,Microsoft::UI::Xaml::Input::KeyRoutedEventArgs const& e){if(e.Key()==Windows::System::VirtualKey::Enter&&archive_&&!filter_.Text().empty())search_subtree();});
 
