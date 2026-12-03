@@ -683,6 +683,7 @@ try{
     }
   } 'selected-file browser context menu'
   if(!$menuItem.Current.IsEnabled){throw 'Right-clicked file did not enable Extract selected'}
+  Save-WindowScreenshot $p 'browser-context-menu'
   [System.Windows.Forms.SendKeys]::SendWait('{ESC}')
   $null=Wait-Until {$entry.GetCurrentPattern([System.Windows.Automation.SelectionItemPattern]::Pattern).Current.IsSelected} 'right-click selected file'
   $null=Wait-Until {(Value $w 'FilePreview') -like '*second selected file*'} 'file preview'
