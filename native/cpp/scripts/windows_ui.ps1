@@ -219,6 +219,23 @@ function Choose($w,[string]$id,[string]$name){
   throw "Cannot commit combo selection $id=$name"
 }
 function Items($w,[string]$id){$list=Control $w $id;$cond=New-Object System.Windows.Automation.PropertyCondition([System.Windows.Automation.AutomationElement]::ControlTypeProperty,[System.Windows.Automation.ControlType]::ListItem);$list.FindAll([System.Windows.Automation.TreeScope]::Descendants,$cond)}
+function Assert-ListTextLayout($w,[string]$listId,[string[]]$textIds){
+  foreach($item in (Items $w $listId)){
+    $bounds=$item.Current.BoundingRectangle
+    $previousBottom=$bounds.Top
+    foreach($id in $textIds){
+      $element=Find-Id $item $id
+      if(!$element){throw "Missing list item text: $listId / $id"}
+      $rect=$element.Current.BoundingRectangle
+      if($element.Current.IsOffscreen -or $rect.Width -le 0 -or $rect.Height -le 0 -or
+         $rect.Left -lt $bounds.Left-1 -or $rect.Right -gt $bounds.Right+1 -or
+         $rect.Top -lt $previousBottom-1 -or $rect.Bottom -gt $bounds.Bottom+1){
+        throw "List item text is clipped or overlaps: $listId / $id ($rect; item $bounds)"
+      }
+      $previousBottom=$rect.Bottom
+    }
+  }
+}
 function Send-LiteralText([string]$value){
   $builder=New-Object System.Text.StringBuilder
   foreach($character in $value.ToCharArray()){
@@ -244,18 +261,27 @@ function Set-ArchivePassword($w,[string]$secret){
   [System.Windows.Forms.SendKeys]::SendWait('^a')
   Send-LiteralText $secret
 }
-function Invoke-DialogAction($w,[string]$id,[bool]$primary){
+function Find-DialogAction($w,[string]$id,[bool]$primary){
+  $part=if($primary){'PrimaryButton'}else{'CloseButton'}
+  $candidate=Find-Id $w ($id+$part)
+  if(!$candidate){
+    $dialog=Find-Id $w $id
+    if($dialog){$candidate=Find-Id $dialog $part}
+  }
+  if($candidate -and $candidate.Current.IsEnabled -and !$candidate.Current.IsOffscreen){
+    $bounds=$candidate.Current.BoundingRectangle
+    if($bounds.Width -gt 0 -and $bounds.Height -gt 0){return $candidate}
+  }
+}
+function Invoke-DialogAction($w,[string]$id,[bool]$primary,[string]$screenshot=''){
   $part=if($primary){'PrimaryButton'}else{'CloseButton'}
   $target=$id+$part
   try {
-    $element=Wait-Until {
-      $candidate=Find-Id $w $target
-      if(!$candidate){
-        $dialog=Find-Id $w $id
-        if($dialog){$candidate=Find-Id $dialog $part}
-      }
-      if($candidate -and $candidate.Current.IsEnabled){return $candidate}
-    } "dialog button $target"
+    $element=Wait-Until {Find-DialogAction $w $id $primary} "dialog button $target"
+    if($screenshot){
+      Save-WindowScreenshot $p $screenshot
+      $element=Wait-Until {Find-DialogAction $w $id $primary} "dialog button $target after capture"
+    }
     $element.GetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern).Invoke()
   }catch{
     # Print only accessibility metadata, never password contents.
@@ -367,17 +393,11 @@ function Assert-RemoteEnabled($w,[string]$id,[bool]$expected){
 function Remote-DialogButton($w,[string]$id,[string]$name){
   $primary=($name -in @('Discard changes','放弃修改','Remove','删除'))
   Write-Host "Confirm remote dialog $id / $name"
-  $null=Wait-Until {
-    $dialog=Find-Id $w $id
-    $dialog -and !$dialog.Current.IsOffscreen -and $dialog.Current.IsEnabled
-  } "visible remote dialog $id"
   $variant=if($primary){'primary'}else{'secondary'}
-  Save-WindowScreenshot $p ("remote-dialog-"+$id+"-"+$variant)
-  Invoke-DialogAction $w $id $primary
+  Invoke-DialogAction $w $id $primary ("remote-dialog-"+$id+"-"+$variant)
   try{
     $null=Wait-Until {
-      $dialog=Find-Id $w $id
-      if($dialog -and !$dialog.Current.IsOffscreen -and $dialog.Current.IsEnabled){return $false}
+      if((Find-DialogAction $w $id $true) -or (Find-DialogAction $w $id $false)){return $false}
       if($id -eq 'RemoteDiscardDialog' -and !$primary){
         $action=Find-Id $w 'RemoteCancel'
         $editor=Find-Id $w 'RemoteName'
@@ -580,8 +600,12 @@ try{
   Set-Value $w 'FileFilter' 'hello.txt'
   Invoke-Control $w 'SearchSubtree'
   $null=Wait-Until {foreach($item in (Items $w 'FileList')){if($item.Current.Name -like '*hello.txt*'){return $item}}} 'recursive file search'
+  $searchStatus=if($Language -eq 'zh-CN'){'1 个搜索结果'}else{'1 result'}
+  $null=Wait-Until {(Control $w 'StatusText' $false).Current.Name -eq $searchStatus} 'localized search result count'
   Save-WindowScreenshot $p 'search-subfolders'
   Set-Value $w 'FileFilter' ''
+  $readyStatus=if($Language -eq 'zh-CN'){'就绪'}else{'Ready'}
+  $null=Wait-Until {(Control $w 'StatusText' $false).Current.Name -eq $readyStatus} 'browser status after clearing search'
   foreach($id in @('CloseImage','VerifyImage','ExtractAll','OpenUnc','CopyUnc')) {
     if(!(Control $w $id $false).Current.IsEnabled){throw "Open image action disabled: $id"}
   }
@@ -635,16 +659,24 @@ try{
   $mountBounds=Assert-ControlWithinWindow $w 'MountedList'
   if($mountBounds.Height -gt 180){throw "Mounted image list wastes vertical space for one item: $($mountBounds.Height)"}
   Save-WindowScreenshot $p 'mounted'
+  Assert-ListTextLayout $w 'MountedList' @('MountedDrive','MountedSource')
   Save-WindowScreenshot $p 'mounted-compact' 820 560
+  Assert-ListTextLayout $w 'MountedList' @('MountedDrive','MountedSource')
   foreach($id in @('MountOtherImage','OpenMountedImage','UnmountImage')){$null=Assert-ControlWithinWindow $w $id}
   Save-WindowScreenshot $p 'mounted-restored'
+  Assert-ListTextLayout $w 'MountedList' @('MountedDrive','MountedSource')
   Invoke-Control $w 'UnmountImage'
   $null=Wait-Until {!([IO.Directory]::Exists($drive))} 'eject drive'
-  $null=Wait-Until {!(Control $w 'UnmountImage' $false).Current.IsEnabled} 'eject disabled after unmount'
-  if((Control $w 'OpenMountedImage' $false).Current.IsEnabled){throw 'Open mount enabled without selection'}
-  if((Control $w 'MountEmpty' $false).Current.IsOffscreen){throw 'Empty mounted-image guidance is not visible'}
-  $emptyList=Find-Id $w 'MountedList'
-  if($emptyList -and !$emptyList.Current.IsOffscreen){throw 'Empty mounted-image list still occupies page space'}
+  $null=Wait-Until {
+    $empty=Find-Id $w 'MountEmpty'
+    $list=Find-Id $w 'MountedList'
+    $mount=Find-Id $w 'MountOtherImage'
+    $open=Find-Id $w 'OpenMountedImage'
+    $eject=Find-Id $w 'UnmountImage'
+    $empty -and !$empty.Current.IsOffscreen -and $mount -and $mount.Current.IsEnabled -and
+      $open -and !$open.Current.IsEnabled -and $eject -and !$eject.Current.IsEnabled -and
+      (!$list -or $list.Current.IsOffscreen)
+  } 'empty mounted archive view after eject'
   Save-WindowScreenshot $p 'mount-empty'
   Navigate $w 'NavTools'
   Save-WindowScreenshot $p 'settings-light'
@@ -922,6 +954,11 @@ try{
   [IO.File]::Delete($s3Path+'\ui-write.txt')
   Write-Host 'PASS S3 configuration, session credentials, mounted read and write'
   Save-WindowScreenshot $p 'remote-connections-overview'
+  Assert-ListTextLayout $w 'RemoteConnections' @('RemoteConnectionName','RemoteConnectionEndpoint')
+  Save-WindowScreenshot $p 'remote-overview-compact' 820 560
+  Assert-ListTextLayout $w 'RemoteConnections' @('RemoteConnectionName','RemoteConnectionEndpoint')
+  Save-WindowScreenshot $p 'remote-overview-restored'
+  Assert-ListTextLayout $w 'RemoteConnections' @('RemoteConnectionName','RemoteConnectionEndpoint')
   Invoke-Control $w 'RemoteEdit'
   Assert-RemoteEnabled $w 'RemoteProtocol' $false
   if((Value $w 'RemoteBucket') -ne 'ui-test-bucket'){throw 'S3 bucket not restored'}

@@ -299,7 +299,7 @@ void MainWindow::browser(){
     page_actions_.Orientation(Orientation::Vertical);
     page_actions_.Children().Append(remote_grid({extract_selected_button_,extract_all_button_,open_unc_button_,copy_unc_button_},4,126));
     address_=identify(box(tr(L"Archive path",L"存档内路径")),L"ArchivePath");address_.KeyDown([this](auto const&,Microsoft::UI::Xaml::Input::KeyRoutedEventArgs const& e){if(e.Key()==Windows::System::VirtualKey::Enter&&archive_){try{auto node=archive_->find(u16(address_.Text()));if(node)node=archive_->resolve_link(node);if(!node||node->info.kind!=FileKind::directory)throw std::runtime_error("directory not found");directory_=node;refresh_entries();}catch(...){report(std::current_exception());}}});Grid path_row;path_row.ColumnSpacing(8);ColumnDefinition up_col;up_col.Width(GridLength{1,GridUnitType::Auto});path_row.ColumnDefinitions().Append(up_col);ColumnDefinition address_col;address_col.Width(GridLength{1,GridUnitType::Star});path_row.ColumnDefinitions().Append(address_col);up_button_.VerticalAlignment(VerticalAlignment::Bottom);path_row.Children().Append(up_button_);Grid::SetColumn(address_,1);path_row.Children().Append(address_);children.Append(path_row);
-    filter_=identify(box(tr(L"Filter by name",L"按名称筛选")),L"FileFilter");filter_.TextChanged([this](auto const&,auto const&){if(!busy_)refresh_entries();});
+    filter_=identify(box(tr(L"Filter by name",L"按名称筛选")),L"FileFilter");filter_.TextChanged([this](auto const&,auto const&){if(!busy_){status_.Text(tr(L"Ready",L"就绪"));refresh_entries();}});
     Grid search_row;search_row.ColumnSpacing(8);ColumnDefinition search_text;search_text.Width(GridLength{1,GridUnitType::Star});search_row.ColumnDefinitions().Append(search_text);ColumnDefinition search_action;search_action.Width(GridLength{1,GridUnitType::Auto});search_row.ColumnDefinitions().Append(search_action);
     search_row.Children().Append(filter_);search_button_=button(tr(L"Search subfolders",L"搜索子目录"),[this]{search_subtree();},L"SearchSubtree");search_button_.VerticalAlignment(VerticalAlignment::Bottom);Grid::SetColumn(search_button_,1);search_row.Children().Append(search_button_);children.Append(search_row);
     entries_=identify(ListView(),L"FileList");entries_.Height(204);entries_.SelectionMode(ListViewSelectionMode::Single);entries_.SelectionChanged([this](auto const&,auto const&){if(!busy_){update_browser_buttons();preview_selected();}});entries_.DoubleTapped([this](auto const&,auto const&){try{auto i=entries_.SelectedIndex();if(i>=0&&static_cast<size_t>(i)<visible_.size()&&archive_){auto node=archive_->resolve_link(visible_[i]);if(node&&node->info.kind==FileKind::directory){directory_=node;refresh_entries();}}}catch(...){report(std::current_exception());}});
@@ -328,7 +328,7 @@ void MainWindow::search_subtree(){
             for(auto& node:result.nodes){visible_.push_back(node);auto name=text(tree->path_of(node));auto suffix=node->info.kind==FileKind::directory?tr(L"  [Folder]",L"  [文件夹]"):node->info.kind==FileKind::symlink?tr(L"  [Link]",L"  [符号链接]"):node->info.kind==FileKind::special?tr(L"  [Special]",L"  [特殊文件]"):text("  "+std::to_string(node->info.size)+" B");entries_.Items().Append(box_value(hstring(std::wstring(name)+std::wstring(suffix))));}
             update_browser_buttons();
             auto count=text(std::to_string(result.nodes.size()));
-            auto message=result.truncated?tr(L"+ results; refine the search",L" 个以上结果，请缩小搜索范围"):tr(L" results",L" 个搜索结果");
+            auto message=result.truncated?tr(L"+ results; refine the search",L" 个以上结果，请缩小搜索范围"):tr(result.nodes.size()==1?L" result":L" results",L" 个搜索结果");
             status_.Text(hstring(std::wstring(count)+std::wstring(message)));
         };
     },tr(L"Searching subfolders",L"正在搜索子目录"));
@@ -542,9 +542,9 @@ void MainWindow::refresh_mounts(){
     if(!mount_list_||page_!=2)return;
     mount_list_.Items().Clear();
     for(auto& m:mounts_){
-        ListViewItem item;auto line=panel();line.Spacing(2);
-        auto drive=label(text(m->drive()),16);
-        auto source=label(text(m->source().u16string()),12);source.TextWrapping(TextWrapping::NoWrap);source.TextTrimming(TextTrimming::CharacterEllipsis);
+        ListViewItem item;item.MinHeight(60);item.Padding({12,8,12,8});auto line=panel();line.Spacing(2);
+        auto drive=identify(label(text(m->drive()),16),L"MountedDrive");
+        auto source=identify(label(text(m->source().u16string()),12),L"MountedSource");source.TextWrapping(TextWrapping::NoWrap);source.TextTrimming(TextTrimming::CharacterEllipsis);
         ToolTipService::SetToolTip(source,box_value(text(m->source().u16string())));
         line.Children().Append(drive);line.Children().Append(source);item.Content(line);
         item.HorizontalContentAlignment(HorizontalAlignment::Stretch);
@@ -777,11 +777,11 @@ void MainWindow::remote_page(){
     auto saved=panel();saved.Children().Append(label(tr(L"Saved connections",L"已保存的连接"),18));
     auto list=identify(ListView(),L"RemoteConnections");
     list.SelectionMode(ListViewSelectionMode::Single);
-    list.Height(std::clamp(static_cast<double>(profiles->size())*58.0,68.0,240.0));
+    list.Height(std::clamp(static_cast<double>(profiles->size())*64.0,72.0,240.0));
     for(auto const& p:*profiles){
-        ListViewItem item;auto line=panel();line.Spacing(3);
-        auto title=label(text(p.name),16);title.TextTrimming(TextTrimming::CharacterEllipsis);title.TextWrapping(TextWrapping::NoWrap);
-        auto subtitle=label(remote_protocol_title(p.protocol)+L"  |  "+text(p.endpoint),12);
+        ListViewItem item;item.MinHeight(60);item.Padding({12,8,12,8});auto line=panel();line.Spacing(3);
+        auto title=identify(label(text(p.name),16),L"RemoteConnectionName");title.TextTrimming(TextTrimming::CharacterEllipsis);title.TextWrapping(TextWrapping::NoWrap);
+        auto subtitle=identify(label(remote_protocol_title(p.protocol)+L"  |  "+text(p.endpoint),12),L"RemoteConnectionEndpoint");
         subtitle.TextWrapping(TextWrapping::NoWrap);subtitle.TextTrimming(TextTrimming::CharacterEllipsis);
         line.Children().Append(title);line.Children().Append(subtitle);item.Content(line);
         AutomationProperties::SetName(item,text(p.name)+L" — "+remote_protocol_title(p.protocol));
