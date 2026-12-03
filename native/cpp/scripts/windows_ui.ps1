@@ -115,7 +115,7 @@ function Assert-TwoColumnLayout($w,[string]$leftId,[string]$rightId,[double]$thr
     $right=Assert-ControlWithinWindow $w $rightId
     $null=Show-Control $w $leftId $false
     $left=Assert-ControlWithinWindow $w $leftId
-    Write-Host "PASS compact single-column fallback: $leftId | $rightId; viewport=$($viewport.Width); left=$left; right=$right"
+    Write-Host "PASS compact single-column fallback: $leftId | $rightId; viewport=$($viewport.Width); left=$left; right=$right; final"
   }
 }
 function Assert-AdvancedLayout($w){
