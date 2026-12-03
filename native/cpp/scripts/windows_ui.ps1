@@ -59,10 +59,9 @@ function Browser-MenuItem($w,[string]$id){
   $list=Show-Control $w 'FileList'
   $bounds=$list.Current.BoundingRectangle
   if($bounds.Width -le 2 -or $bounds.Height -le 2){throw 'Browser file list has no clickable area'}
-  [WindowCapture]::RightClick(
-    [int]($bounds.Left+[Math]::Max(2,$bounds.Width/2)),
-    [int]($bounds.Bottom-16)
-  )
+  $x=[int](($bounds.Left+$bounds.Right)/2)
+  $y=[int]($bounds.Bottom-16)
+  [WindowCapture]::RightClick($x,$y)
   $desktop=[System.Windows.Automation.AutomationElement]::RootElement
   $condition=New-Object System.Windows.Automation.PropertyCondition([System.Windows.Automation.AutomationElement]::AutomationIdProperty,$id)
   return Wait-Until {
