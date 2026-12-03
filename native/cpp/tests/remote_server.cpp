@@ -85,7 +85,9 @@ void test_archive(const RemoteConnection& c,const std::shared_ptr<RemoteTranspor
 }
 
 void test_s3_markers(RemoteTransport& t,std::string_view phase){
-    if(phase=="create"){
+    if(phase=="strict-path"){
+        check(t.list("/").empty(),"strict path-style bucket listing");
+    }else if(phase=="create"){
         t.mkdir("/parent");
         check(t.stat("/parent").directory&&t.list("/parent").empty(),"new empty directory");
     }else if(phase=="write"){
