@@ -458,7 +458,7 @@ void MainWindow::refresh_entries(){
             auto name_text=label(name);name_text.TextWrapping(TextWrapping::NoWrap);name_text.TextTrimming(TextTrimming::CharacterEllipsis);row.Children().Append(name_text);
             auto type_text=label(type);type_text.TextWrapping(TextWrapping::NoWrap);type_text.TextTrimming(TextTrimming::CharacterEllipsis);Grid::SetColumn(type_text,1);row.Children().Append(type_text);
             auto size_text=label(size);size_text.HorizontalAlignment(HorizontalAlignment::Right);Grid::SetColumn(size_text,2);row.Children().Append(size_text);
-            item.Content(row);AutomationProperties::SetName(item,name+L" — "+type+(size.empty()?L"":L" — "+size));entries_.Items().Append(item);
+            item.Content(row);AutomationProperties::SetName(item,size.empty()?name+L" — "+type:name+L" — "+type+L" — "+size);entries_.Items().Append(item);
         };
         for(auto& n:archive_->children(directory_)){
             auto name=text(display_name(n));
@@ -486,7 +486,7 @@ void MainWindow::search_subtree(){
                 auto name_text=label(name);name_text.TextWrapping(TextWrapping::NoWrap);name_text.TextTrimming(TextTrimming::CharacterEllipsis);row.Children().Append(name_text);
                 auto type_text=label(type);type_text.TextWrapping(TextWrapping::NoWrap);type_text.TextTrimming(TextTrimming::CharacterEllipsis);Grid::SetColumn(type_text,1);row.Children().Append(type_text);
                 auto size_text=label(size);size_text.HorizontalAlignment(HorizontalAlignment::Right);Grid::SetColumn(size_text,2);row.Children().Append(size_text);
-                item.Content(row);AutomationProperties::SetName(item,name+L" — "+type+(size.empty()?L"":L" — "+size));entries_.Items().Append(item);
+                item.Content(row);AutomationProperties::SetName(item,size.empty()?name+L" — "+type:name+L" — "+type+L" — "+size);entries_.Items().Append(item);
             }
             update_browser_buttons();
             auto count=text(std::to_string(result.nodes.size()));
