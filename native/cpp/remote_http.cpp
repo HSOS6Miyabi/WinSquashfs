@@ -552,7 +552,7 @@ private:
         const auto prefix=directory_prefix(path);
         std::string continuation;
         for(unsigned page=0;page<10000;++page){
-            auto target=base_+"/?list-type=2&encoding-type=url&delimiter=%2F&max-keys=3&prefix="+query_value(prefix);
+            auto target=base_+"?list-type=2&encoding-type=url&delimiter=%2F&max-keys=3&prefix="+query_value(prefix);
             if(!continuation.empty())target+="&continuation-token="+query_value(continuation);
             auto response=request({"GET",target});success(response);Xml xml(response.body);
             if(!named(xml.root(),"ListBucketResult"))failure(RemoteError::protocol,"Invalid S3 directory listing");
@@ -607,7 +607,7 @@ private:
         std::vector<S3Object> result;
         std::string continuation;
         for(unsigned page=0;page<10000;++page){
-            auto target=base_+"/?list-type=2&encoding-type=url&prefix="+query_value(prefix);
+            auto target=base_+"?list-type=2&encoding-type=url&prefix="+query_value(prefix);
             if(!continuation.empty())target+="&continuation-token="+query_value(continuation);
             auto response=request({"GET",target});success(response);Xml xml(response.body);
             if(!named(xml.root(),"ListBucketResult"))failure(RemoteError::protocol,"Invalid S3 directory listing");
@@ -858,7 +858,7 @@ private:
         std::vector<RemoteStat> result;
         std::string continuation;
         for(unsigned page=0;page<10000;++page){
-            auto request_url=base_+"/?list-type=2&encoding-type=url&delimiter=%2F&prefix="+query_value(prefix);
+            auto request_url=base_+"?list-type=2&encoding-type=url&delimiter=%2F&prefix="+query_value(prefix);
             if(probe)request_url+="&max-keys=1";
             if(!continuation.empty())request_url+="&continuation-token="+query_value(continuation);
             auto response=request({"GET",request_url});success(response);
