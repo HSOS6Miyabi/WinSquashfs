@@ -201,7 +201,15 @@ MainWindow::MainWindow(){
     chinese_=settings_.language=="zh-CN"||(settings_.language=="system"&&PRIMARYLANGID(GetUserDefaultUILanguage())==LANG_CHINESE);
     Title(L"WinArchiveFSPro");
     try{SystemBackdrop(Microsoft::UI::Xaml::Media::MicaBackdrop());}catch(const hresult_error&){}
-    try{AppWindow().Resize({1100,760});AppWindow().SetIcon(text((application_directory()/L"Assets"/L"app-icon.ico").u16string()));}catch(const hresult_error&){}
+    try{
+        int width=1360,height=900;RECT work{};
+        if(SystemParametersInfoW(SPI_GETWORKAREA,0,&work,0)){
+            width=std::min(width,std::max(720,work.right-work.left-64));
+            height=std::min(height,std::max(600,work.bottom-work.top-64));
+        }
+        AppWindow().Resize({width,height});
+        AppWindow().SetIcon(text((application_directory()/L"Assets"/L"app-icon.ico").u16string()));
+    }catch(const hresult_error&){}
     auto root=LayoutRoot();root.RequestedTheme(settings_.theme=="dark"?ElementTheme::Dark:settings_.theme=="light"?ElementTheme::Light:ElementTheme::Default);root.Padding(Thickness{8,8,8,8});for(int i=0;i<2;++i){RowDefinition row;row.Height(i==0?GridLength{1,GridUnitType::Star}:GridLength{1,GridUnitType::Auto});root.RowDefinitions().Append(row);}
     nav_host_=NavigationView();nav_host_.PaneDisplayMode(NavigationViewPaneDisplayMode::Auto);nav_host_.IsBackButtonVisible(NavigationViewBackButtonVisible::Collapsed);nav_host_.IsSettingsVisible(false);nav_host_.OpenPaneLength(228);nav_host_.CompactModeThresholdWidth(620);nav_host_.ExpandedModeThresholdWidth(990);
     const std::array<hstring,7> titles{tr(L"Browse",L"浏览"),tr(L"Create",L"创建"),tr(L"Mounted archives",L"挂载管理"),tr(L"UNC access",L"UNC 访问"),tr(L"Settings and about",L"设置与关于"),tr(L"Devices",L"设备管理"),tr(L"Remote connections",L"远程连接")};
@@ -889,7 +897,13 @@ void MainWindow::remote_editor(std::vector<RemoteConnection> profiles,int index)
     PasswordBox secret;identify(secret,L"RemoteSecret");secret.Password(text(initial.secret));
     PasswordBox session;session.Header(box_value(tr(L"Session token (optional)",L"会话令牌（可选）")));identify(session,L"RemoteSessionToken");session.Password(text(initial.session_token));
     auto bucket=identify(box(tr(L"Bucket",L"存储桶"),text(initial.bucket)),L"RemoteBucket");bucket.PlaceholderText(L"my-bucket");
-    auto region=identify(box(tr(L"Region",L"区域"),text(initial.region)),L"RemoteRegion");region.PlaceholderText(L"us-east-1");
+    auto region=identify(box(tr(L"Signing region (optional)",L"签名区域（可选）"),text(initial.region)),L"RemoteRegion");
+    region.PlaceholderText(tr(L"Blank uses us-east-1 for SigV4 compatibility",L"留空时使用 us-east-1 进行 SigV4 兼容签名"));
+    auto addressing=identify(combo(tr(L"S3 addressing",L"S3 地址形式"),
+        {tr(L"Path style (endpoint/bucket)",L"路径形式（endpoint/bucket）"),tr(L"Virtual-hosted style (bucket.endpoint)",L"虚拟主机形式（bucket.endpoint）")},
+        initial.s3_virtual_host?1:0),L"RemoteS3Addressing");
+    auto multipart_threshold=identify(numeric(tr(L"Multipart threshold (MiB)",L"分块上传阈值（MiB）"),5,5120,initial.s3_multipart_threshold_mib),L"RemoteS3MultipartThresholdMiB");
+    auto multipart_part=identify(numeric(tr(L"Preferred part size (MiB)",L"首选分块大小（MiB）"),5,5120,initial.s3_part_mib),L"RemoteS3PartMiB");
     auto fingerprint=identify(box(tr(L"Host fingerprint (SHA256:…)",L"主机指纹（SHA256:…）"),text(initial.host_key)),L"RemoteHostKey");
     auto key=identify(box(tr(L"Private key file (optional)",L"私钥文件（可选）"),text(initial.private_key)),L"RemotePrivateKey");
     auto shell_root=identify(box(tr(L"SSH command root mapping (optional)",L"SSH 命令根目录映射（可选）"),text(initial.shell_root)),L"RemoteShellRoot");
@@ -909,7 +923,11 @@ void MainWindow::remote_editor(std::vector<RemoteConnection> profiles,int index)
         p.name=to_utf8(u16(name.Text()));p.protocol=static_cast<RemoteProtocol>(protocol.SelectedIndex());p.endpoint=to_utf8(u16(endpoint.Text()));
         p.root=normalized_remote_root(to_utf8(u16(root.Text())),p.protocol==RemoteProtocol::s3);
         p.username=to_utf8(u16(user.Text()));p.secret=to_utf8(u16(secret.Password()));
-        if(p.protocol==RemoteProtocol::s3){p.bucket=to_utf8(u16(bucket.Text()));p.region=to_utf8(u16(region.Text()));p.session_token=to_utf8(u16(session.Password()));}
+        if(p.protocol==RemoteProtocol::s3){
+            p.bucket=to_utf8(u16(bucket.Text()));p.region=to_utf8(u16(region.Text()));p.session_token=to_utf8(u16(session.Password()));
+            p.s3_virtual_host=addressing.SelectedIndex()==1;
+            p.s3_multipart_threshold_mib=number(multipart_threshold,5120);p.s3_part_mib=number(multipart_part,5120);
+        }
         if(p.protocol==RemoteProtocol::sftp||p.protocol==RemoteProtocol::scp){
             p.host_key=to_utf8(u16(fingerprint.Text()));p.private_key=to_utf8(u16(key.Text()));
             p.ssh_helper=p.protocol==RemoteProtocol::scp||checked(ssh);p.sudo=p.protocol==RemoteProtocol::scp&&checked(sudo);
@@ -926,7 +944,7 @@ void MainWindow::remote_editor(std::vector<RemoteConnection> profiles,int index)
             auto p=read();
             if(p.name.empty())return tr(L"Enter a connection name.",L"请输入连接名称。");
             if(p.endpoint.empty())return tr(L"Enter the server address.",L"请输入服务器地址。");
-            if(p.protocol==RemoteProtocol::s3&&(p.bucket.empty()||p.region.empty()))return tr(L"Enter the S3 bucket and region.",L"请输入 S3 存储桶和区域。");
+            if(p.protocol==RemoteProtocol::s3&&p.bucket.empty())return tr(L"Enter the S3 bucket.",L"请输入 S3 存储桶。");
             if(p.protocol==RemoteProtocol::s3&&((p.username.empty()!=p.secret.empty())||(!p.session_token.empty()&&p.username.empty())))return tr(L"Enter both the S3 access key ID and secret access key.",L"请同时填写 S3 访问密钥 ID 和私有访问密钥。");
             if((p.protocol==RemoteProtocol::sftp||p.protocol==RemoteProtocol::scp)&&(p.username.empty()||p.host_key.empty()))
                 return tr(L"Enter a username and a verified SSH host fingerprint.",L"请输入用户名及已核验的 SSH 主机指纹。");
@@ -949,6 +967,10 @@ void MainWindow::remote_editor(std::vector<RemoteConnection> profiles,int index)
     auto general=panel();general.Children().Append(label(tr(L"Connection",L"连接"),18));
     general.Children().Append(remote_grid({name,protocol}));general.Children().Append(endpoint);
     auto s3_fields=panel();s3_fields.Children().Append(remote_grid({bucket,region}));
+    s3_fields.Children().Append(addressing);s3_fields.Children().Append(remote_grid({multipart_threshold,multipart_part}));
+    s3_fields.Children().Append(label(tr(
+        L"Path style is recommended for third-party S3 services. Multipart upload uses the configured threshold and preferred part size; very large objects automatically use larger parts to stay within the S3 10,000-part limit.",
+        L"第三方 S3 服务建议使用路径形式。达到阈值后使用 S3 Multipart Upload；程序优先采用设置的分块大小，超大对象会自动增大分块，以满足 S3 最多 10,000 个分块的限制。")));
     auto aws_endpoint=button(tr(L"Use AWS regional endpoint",L"使用 AWS 区域地址"),[this,endpoint,region]{
         auto r=to_utf8(u16(region.Text()));
         if(r.empty()||r.find_first_not_of("abcdefghijklmnopqrstuvwxyz0123456789-")!=r.npos){status_.Text(tr(L"Enter a valid AWS region first.",L"请先输入有效的 AWS 区域。"));return;}
@@ -1005,13 +1027,17 @@ void MainWindow::remote_editor(std::vector<RemoteConnection> profiles,int index)
                     if(stop.stop_requested())return std::function<void()>(cancelled);
                     throw;
                 }
-            },tr(L"Testing remote connection",L"正在测试远程连接"),[this,test_status](std::exception_ptr error){
+            },tr(L"Testing remote connection",L"正在测试远程连接"),[this,test_status,p](std::exception_ptr error){
                 report(error);
                 auto detail=status_.Text();hstring message;
                 try{std::rethrow_exception(error);}
                 catch(const RemoteFailure& e){
                     switch(e.code()){
-                    case RemoteError::permission:message=tr(L"Access denied. Check credentials and directory permissions.",L"访问被拒绝，请检查凭据和目录访问权限。");break;
+                    case RemoteError::permission:
+                        message=p.protocol==RemoteProtocol::s3?
+                            tr(L"S3 access denied. Check the access key, signing region, bucket permissions and addressing style.",L"S3 访问被拒绝，请检查访问密钥、签名区域、存储桶权限和地址形式。"):
+                            tr(L"Access denied. Check credentials and directory permissions.",L"访问被拒绝，请检查凭据和目录访问权限。");
+                        break;
                     case RemoteError::missing:message=tr(L"The bucket or remote directory could not be found.",L"找不到存储桶或远程目录。");break;
                     case RemoteError::timeout:message=tr(L"The connection test timed out.",L"连接测试超时。");break;
                     case RemoteError::offline:message=tr(L"Unable to connect to the server.",L"无法连接服务器。");break;
@@ -1044,7 +1070,7 @@ void MainWindow::remote_editor(std::vector<RemoteConnection> profiles,int index)
         auto ro=checked(readonly);mode.IsEnabled(!ro);cache.IsEnabled(!ro&&mode.SelectedIndex()!=2);
         if(ro)policy_note.Text(tr(L"This connection rejects writes. Read and metadata caches remain available.",L"此连接拒绝写入操作，仍可使用读取缓存和元数据缓存。"));
         else if(mode.SelectedIndex()==2)policy_note.Text(s3?tr(L"Direct mode cannot modify parts of an S3 object. Use Automatic or Write back for normal file editing.",L"直接模式无法修改 S3 对象中的部分数据。常规文件编辑请使用自动或写回模式。"):tr(L"Direct mode rejects operations that require a local write cache.",L"直接模式拒绝需要本地写入缓存的操作。"));
-        else if(s3)policy_note.Text(tr(L"S3 uploads complete objects. Random writes are staged locally and uploaded on flush. Empty folders use zero-byte objects.",L"S3 上传完整对象。随机写入先保存到本地缓存，刷新时上传；空目录通过零字节对象表示。"));
+        else if(s3)policy_note.Text(tr(L"S3 random writes are staged locally and uploaded on flush. Large objects use native S3 Multipart Upload according to the connection settings.",L"S3 随机写入先保存到本地缓存，刷新时上传。大对象按照当前连接的设置使用 S3 原生 Multipart Upload。"));
         else policy_note.Text(mode.SelectedIndex()==1?tr(L"Changes are staged locally and uploaded on flush.",L"修改先保存到本地缓存，在刷新时上传。"):tr(L"Use native random writes when available, with local writeback as needed.",L"优先使用服务器的随机写入能力，必要时通过本地缓存完成写回。"));
         auto error=validate();validation.Text(error);validation.Visibility(error.empty()?Visibility::Collapsed:Visibility::Visible);save.IsEnabled(error.empty());test.IsEnabled(error.empty());
         probe.IsEnabled(ssh_protocol&&!endpoint.Text().empty()&&!user.Text().empty());
@@ -1061,10 +1087,10 @@ void MainWindow::remote_editor(std::vector<RemoteConnection> profiles,int index)
     std::weak_ptr<std::function<void()>> weak_update=update;
     auto changed=[weak_update](auto const&,auto const&){if(auto f=weak_update.lock())(*f)();};
     for(auto const& field:{name,endpoint,root,user,bucket,region,fingerprint,key,shell_root,ca})field.TextChanged(changed);
-    secret.PasswordChanged(changed);session.PasswordChanged(changed);protocol.SelectionChanged(changed);mode.SelectionChanged(changed);
-    protocol.DropDownClosed(changed);mode.DropDownClosed(changed);
+    secret.PasswordChanged(changed);session.PasswordChanged(changed);protocol.SelectionChanged(changed);mode.SelectionChanged(changed);addressing.SelectionChanged(changed);
+    protocol.DropDownClosed(changed);mode.DropDownClosed(changed);addressing.DropDownClosed(changed);
     for(auto const& field:{ssh,sudo,partial,implicit_tls,readonly}){field.Checked(changed);field.Unchecked(changed);}
-    for(auto const& field:{cache,read_cache,ttl,timeout})field.ValueChanged(changed);
+    for(auto const& field:{cache,read_cache,ttl,timeout,multipart_threshold,multipart_part})field.ValueChanged(changed);
     (*update)();
     const auto baseline=read();
     remote_dirty_=[read,baseline,update]{try{return read()!=baseline;}catch(...){return true;}};
