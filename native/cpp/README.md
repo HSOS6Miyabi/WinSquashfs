@@ -1,10 +1,10 @@
 # WinArchiveFSPro — C++ native application
 
-WinArchiveFSPro manages read-only SquashFS, DwarFS and EROFS filesystem images. The native C++23 core is shared by the command-line program, the WinUI 3 application and the WinFsp UNC background process.
+WinArchiveFSPro manages read-only archives and filesystem images together with writable or read-only remote filesystems. The native C++23 core is shared by the command-line program, the WinUI 3 application and the WinFsp UNC background process.
 
 ## Core build and tests
 
-CMake 3.22 or newer, a C++23 compiler, libarchive and Python 3 are required. Linux builds also require OpenSSL. Windows application builds require the Windows SDK, MSVC, WinFsp SDK and nlohmann-json.
+CMake 3.22 or newer, a C++23 compiler, libarchive and Python 3 are required. Remote filesystem support also uses libcurl, libssh2 and libxml2. Linux builds require OpenSSL. Windows application builds require the Windows SDK, MSVC, WinFsp SDK, nlohmann-json and the vcpkg packages selected by the build script.
 
 ```sh
 cmake -S native/cpp -B build/native -DCMAKE_BUILD_TYPE=Release
@@ -49,6 +49,11 @@ archivefs unc-status
 archivefs unc-path IMAGE
 archivefs unc-alias IMAGE
 archivefs unc-open IMAGE
+archivefs remote-list
+archivefs remote-copy PROTOCOL CONNECTION /source /destination [--replace]
+archivefs remote-retry PROTOCOL CONNECTION /path
+archivefs remote-discard PROTOCOL CONNECTION /path --confirm
+archivefs devices mtp|adb|adb.r
 archivefs serve ALIAS ROOT [IDLE_SECONDS]
 archivefs doctor
 ```
@@ -67,6 +72,20 @@ Use `--lang en-US`, `--lang zh-CN` or `--lang system` to select the command-line
 - `Settings`, `MountedVolume` and the UNC agent: per-user settings, background access, notification area controls, mount management and Explorer integration.
 
 The UNC agent separates volume semantics by host name. Read-only local archives, mapped drives, MTP/PTP, ADB, remote archive views and remote profiles configured as read-only use `\\afr$`; writable remote profiles use `\\afw$`. Local and network archive paths include `\\afr$\C`, `\\afr$\UNC\SERVER\SHARE\IMAGE` and configured aliases. Remote connections are exposed as `\\afr$\PROTOCOL\CONNECTION` or `\\afw$\PROTOCOL\CONNECTION`, with aggregate roots at `\\afr$\root` and `\\afw$\root`. Qualified read-only aliases such as `\\afr.NAS.localhost\backup\archive.squashfs` remain available. The former `\\$sfs`, `\\sfs$` and `\\sfs.localhost` names are retired. No extracted file tree is stored on disk to serve filesystem reads.
+
+### Remote filesystem implementation
+
+Remote profiles use one of six protocols: WebDAV, S3, FTP, FTPS, SFTP or SCP. Read-only profiles are projected under `\\afr$`; writable profiles are projected under `\\afw$`. The same profile configuration is used by the WinUI editor, the UNC agent and remote archive views.
+
+S3 uses libcurl Signature V4 signing. A profile stores the service endpoint, bucket, optional object prefix, addressing mode, optional signing region, credentials and Multipart Upload settings. Path-style addressing builds `endpoint/bucket/key`; virtual-hosted-style addressing builds `bucket.endpoint/key`. A blank signing region uses `us-east-1` as the SigV4 compatibility scope. This permits S3-compatible services that do not expose a region setting without requiring a fabricated region value.
+
+Object reads use HTTP Range. Uploads below the configured threshold use PUT. Uploads at or above the threshold use native S3 Multipart Upload, with a default threshold of 64 MiB and a default preferred part size of 16 MiB. Both settings accept 5–5120 MiB. The implementation increases the part size when required to keep the number of parts at or below 10,000 and aborts an incomplete multipart upload after a failed operation. Large conditional server-side copies use multipart copy where necessary.
+
+S3 list requests use ListObjectsV2 with the bucket query attached directly to the bucket URL, for example `endpoint/bucket?list-type=2...` in path-style mode. S3 XML errors are parsed through libxml2. Authorization failures retain the service error code, message and reported bucket region so the GUI can distinguish errors such as `SignatureDoesNotMatch` from a generic permission failure.
+
+S3 cannot modify arbitrary bytes inside an existing object. The remote projection therefore stages random writes in its local write cache and uploads the resulting complete object on flush. The writeback recovery record identifies the remote connection and source revision so interrupted or ambiguous uploads can be retried without silently replacing a changed object.
+
+WebDAV supports HTTP Range and the advertised SabreDAV partial-update extension. FTP and FTPS use MLSD, REST and APPE where applicable. SFTP implements positioned I/O and can use the negotiated `copy-data` extension. SCP uses SSH commands for positioned access and SCP for upload. The remote projection provides common cache, recovery, namespace and server-side copy behavior above these transports.
 
 ### Symbolic links and special objects
 
@@ -94,4 +113,6 @@ Verified native, EROFS, DwarFS/vcpkg and architecture decoder dependency bundles
 
 ### Remote write recovery and copy
 
-The protocol integration workflow exercises independent FTP, FTPS, S3-compatible test, SFTP and SCP servers. The WebDAV fixture checks cache policy, process restart recovery, lost upload replies and concurrent version changes. Windows tests also exercise native mounted operations and the remote profile GUI. Production packages use the signed WinFsp 2.2 runtime and a private device control for explicit server-side copy so the mounted projection can coordinate cache flushing and destination conflicts. The separately tested WinFsp source extension adds standard `FSCTL_OFFLOAD_READ` and `FSCTL_OFFLOAD_WRITE`; ARM64 integration verifies the standard ODX path and S3 conditional server-side copy. S3 recursive rename is not atomic; copy failures retain source objects, and a concurrent change during deletion may leave duplicate objects. Incomplete or duplicate recovery records remain on disk for manual inspection and prevent conflicting writes when their target can be identified.
+The protocol integration workflow exercises WebDAV, FTP, FTPS, S3-compatible storage, SFTP and SCP. The S3 suite includes a strict path-style server that rejects a trailing slash before bucket query parameters, a regionless SigV4 profile, detailed authorization-error parsing, configurable Multipart Upload and ordinary object operations. The WebDAV fixture checks cache policy, restart recovery, lost upload replies and concurrent version changes. Windows tests exercise mounted remote operations and the remote profile GUI on x64, x86 and ARM64.
+
+Production packages use the signed WinFsp 2.2 runtime and a private device control for explicit server-side copy so the mounted projection can coordinate cache flushing and destination conflicts. The separately tested WinFsp source extension adds standard `FSCTL_OFFLOAD_READ` and `FSCTL_OFFLOAD_WRITE`; ARM64 integration verifies the standard ODX path and S3 conditional server-side copy. S3 recursive rename consists of multiple object operations and is not atomic. Failed recursive copies retain the source. Recovery records remain available for explicit retry or discard when a cached write has not reached a confirmed final state.
