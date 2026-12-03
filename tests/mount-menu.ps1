@@ -83,10 +83,10 @@ try{
                 if($p.HasExited){throw "Application exited with code $($p.ExitCode)"}
                 if($p.MainWindowHandle -ne [IntPtr]::Zero){
                     $window=[System.Windows.Automation.AutomationElement]::FromHandle($p.MainWindowHandle)
-                    if($window -and (Find-Control $window 'MountImage')){return $window}
+                    if($window -and (Find-Control $window 'FileList')){return $window}
                 }
                 foreach($window in $root.FindAll([System.Windows.Automation.TreeScope]::Children,$condition)){
-                    if(Find-Control $window 'MountImage'){return $window}
+                    if(Find-Control $window 'FileList'){return $window}
                 }
             } 'application window'
             $nav=Find-Control $w 'NavTools'
