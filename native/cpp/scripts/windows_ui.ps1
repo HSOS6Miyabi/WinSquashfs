@@ -54,6 +54,18 @@ function Window($process,[string]$id){
     throw
   }
 }
+function Assert-LargeDefaultWindow($process,$w){
+  $process.Refresh()
+  $screen=[System.Windows.Forms.Screen]::FromHandle($process.MainWindowHandle)
+  $bounds=$w.Current.BoundingRectangle
+  if($screen.WorkingArea.Width -ge 1550 -and $bounds.Width -lt 1450){
+    throw "Default window is too narrow for a large desktop: $($bounds.Width) px"
+  }
+  if($screen.WorkingArea.Height -ge 950 -and $bounds.Height -lt 900){
+    throw "Default window is too short for a large desktop: $($bounds.Height) px"
+  }
+  Write-Host "PASS large default window: $($bounds.Width)x$($bounds.Height)"
+}
 function Assert-ControlWithinWindow($w,[string]$id,[bool]$visible=$true){
   $element=Control $w $id $false
   $r=$element.Current.BoundingRectangle
@@ -461,6 +473,7 @@ try{
     if($LASTEXITCODE){throw 'Cannot start UNC agent'}
     $p=Start-Process $gui -WorkingDirectory $AppDirectory -PassThru
     $w=Window $p 'OpenImage'
+    Assert-LargeDefaultWindow $p $w
   }else{
   $encrypted=Join-Path $root 'encrypted.zip'
   $fixture=Join-Path $PSScriptRoot '..\tests\fixtures\test_read_format_zip_traditional_encryption_data.zip.uu'
@@ -549,6 +562,7 @@ try{
   Write-Host 'PASS password-protected batch extraction'
   $p=Start-Process $gui -ArgumentList @('--pack',('"'+"$root\source"+'"'),('"'+"$root\extra.txt"+'"')) -PassThru
   $w=Window $p 'SourceList'
+  Assert-LargeDefaultWindow $p $w
   $null=Wait-Until {(Items $w 'SourceList').Count -eq 2} 'two selected sources'
   $expected=if($Language -eq 'zh-CN'){'创建镜像'}else{'Create image'}
   if((Control $w 'CreateImage').Current.Name -ne $expected){throw ('Incorrect localized creation label: expected {0}; actual {1}' -f $expected,(Control $w 'CreateImage').Current.Name)}
