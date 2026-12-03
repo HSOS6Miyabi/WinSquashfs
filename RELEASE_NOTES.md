@@ -1,21 +1,21 @@
 # WinArchiveFSPro 0.2.4
 
-- Improves compatibility with third-party S3-compatible storage. The signing region is optional; when left blank, SigV4 uses `us-east-1` as the compatibility signing scope.
-- Adds explicit S3 addressing selection. Path-style addressing is the default for compatible third-party services, while virtual-hosted-style addressing remains available when required.
-- Fixes path-style bucket listing URLs so requests use `endpoint/bucket?list-type=2...` without an extra slash before the query string.
-- Shows S3 authorization details returned by the server, including error codes such as `SignatureDoesNotMatch`, server messages and reported bucket regions.
-- Exposes native S3 Multipart Upload settings per connection. The default multipart threshold is 64 MiB and the default preferred part size is 16 MiB; very large objects automatically increase the part size to remain within the S3 10,000-part limit.
-- Shows S3 addressing, signing region and multipart settings in saved connection details.
-- Increases the default application window to a target size of 1360 × 900 while adapting to the available Windows work area.
-- Validated with strict path-style S3 tests, configurable multipart uploads, WinFsp S3 mounted I/O, x64/x86/ARM64 localized UI tests, installer/portable validation, Linux sanitizers and ARM64 ODX integration.
+- Third-party S3-compatible storage can leave the signing region blank. SigV4 then uses `us-east-1` as the compatibility signing scope.
+- S3 connections expose both path-style and virtual-hosted-style addressing. Path style is the default for third-party compatible services.
+- Path-style bucket listing uses `endpoint/bucket?list-type=2...`.
+- S3 authorization responses preserve useful service details, including error codes such as `SignatureDoesNotMatch`, service messages and reported bucket regions.
+- Each S3 connection exposes native Multipart Upload settings. The default threshold is 64 MiB and the default preferred part size is 16 MiB. Very large objects automatically use larger parts when required to remain within the S3 limit of 10,000 parts.
+- Saved S3 connection details display the addressing mode, signing region and Multipart Upload parameters.
+- The application window targets 1360 × 900 at startup and automatically fits the available Windows work area.
+- Release validation covers strict path-style S3 behavior, regionless SigV4 compatibility, detailed authorization responses, configurable Multipart Upload, WinFsp-mounted S3 I/O, localized x64/x86/ARM64 UI tests, installers, portable distributions, Linux sanitizers and ARM64 ODX.
 
 ## 简体中文
 
-- 改进第三方 S3 兼容存储支持。签名区域现在可以留空；留空时使用 `us-east-1` 作为 SigV4 兼容签名范围。
-- 新增明确的 S3 地址形式选择。第三方兼容服务默认使用路径形式，也可根据服务要求选择虚拟主机形式。
-- 修复路径形式的存储桶列目录 URL，请求现在使用 `endpoint/bucket?list-type=2...`，查询参数前不再出现多余斜杠。
-- S3 授权失败时显示服务器返回的详细信息，包括 `SignatureDoesNotMatch` 等错误代码、错误消息以及服务器报告的存储桶区域。
-- 在每个连接中公开 S3 原生 Multipart Upload 参数。默认分块上传阈值为 64 MiB，首选分块大小为 16 MiB；超大对象会自动增大分块，以满足 S3 最多 10,000 个分块的限制。
-- 已保存连接的详情页会显示 S3 地址形式、签名区域和 Multipart 参数。
-- 启动窗口目标尺寸调整为 1360 × 900，并根据 Windows 可用工作区自动缩小。
-- 已通过严格 Path-style S3、可配置 Multipart Upload、WinFsp S3 挂载读写、x64/x86/ARM64 三架构中英文界面、安装版与便携版、Linux Sanitizer 和 ARM64 ODX 集成测试。
+- 第三方 S3 兼容服务可以将签名区域留空。留空后，SigV4 使用 `us-east-1` 作为兼容签名范围。
+- S3 连接可选择路径形式或虚拟主机形式的地址。第三方兼容服务默认使用路径形式。
+- 路径形式的存储桶列目录请求使用 `endpoint/bucket?list-type=2...`。
+- S3 授权响应会保留服务端提供的有效信息，包括 `SignatureDoesNotMatch` 等错误代码、服务端消息和存储桶区域。
+- 每个 S3 连接都可以设置原生 Multipart Upload 参数。默认分块上传阈值为 64 MiB，默认首选分块大小为 16 MiB。对象过大时，程序会自动增大 Part，以满足 S3 最多 10,000 个 Part 的限制。
+- 已保存的 S3 连接详情会显示地址形式、签名区域和 Multipart Upload 参数。
+- 程序启动时以 1360 × 900 为目标窗口尺寸，并根据 Windows 可用工作区自动调整。
+- 发行验证覆盖严格 Path-style S3、无区域设置的 SigV4 兼容签名、详细授权响应、可配置 Multipart Upload、WinFsp S3 挂载读写、x64/x86/ARM64 三架构中英文界面、安装版、便携版、Linux Sanitizer 和 ARM64 ODX。
