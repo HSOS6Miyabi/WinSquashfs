@@ -8,6 +8,7 @@
 - On wide windows, these management pages use a two-column layout with objects, status or connection lists on the left and settings or actions on the right. Compact windows automatically return to a single-column layout.
 - The remote connection editor uses the same responsive layout and places connection/authentication settings beside cache and advanced settings.
 - UI validation checks the enlarged default window, wide two-column layouts and compact single-column fallback.
+- The archive browser now uses an Explorer-style layout with path navigation, search, a larger file list and a preview/property pane. Archive actions are consolidated into the browser context menu.
 
 ## 简体中文
 
@@ -19,3 +20,4 @@
 - 宽窗口使用双栏布局，左栏显示对象、状态或连接列表，右栏显示设置与操作；窗口宽度不足时自动恢复为单栏。
 - 远程连接编辑页面使用相同的响应式布局，将连接与身份验证设置放在一侧，将缓存与高级设置放在另一侧。
 - 界面自动测试会检查扩大后的默认窗口、宽窗口双栏布局以及紧凑窗口的单栏布局。
+- 存档浏览页面采用资源管理器式布局，提供路径导航、搜索、更大的文件列表和预览及属性区域。存档操作集中到浏览区域的右键菜单中。
