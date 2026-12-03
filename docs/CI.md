@@ -2,9 +2,9 @@
 
 ## Development and release validation
 
-Ordinary changes on `main`, branches under `ci/`, and pull requests targeting `main` run the Windows x64 core tests and a framework-dependent WinUI compilation. Markdown-only and `docs/` changes do not start a development build. The existing Android, native SquashFS creator, UNC and WinFsp ODX workflows continue to run for their respective source changes.
+Ordinary source changes on `main`, branches under `ci/`, and pull requests targeting `main` run the Windows x64 core tests and a framework-dependent WinUI compilation. Markdown-only and `docs/` changes do not start a development build. Android, native SquashFS creator, UNC and WinFsp ODX workflows continue to run when their corresponding source paths change.
 
-Run the complete release validation with the `full_validation` input in the native build workflow, or include `[full-ci]` in the final commit message on a CI branch. The latter also works on `main` without publishing. Publishing requires `[release]` on `main`, the `publish` workflow input on `main`, or the matching version tag. All release-required jobs must succeed before distribution.
+Run complete release validation with the `full_validation` input in the native build workflow, or include `[full-ci]` in the commit message. A complete validation on `main` produces a release candidate without publishing it. Formal publication requires `[release]` on the current `main` commit, the `publish` workflow input on `main`, or the matching version tag. The release script reads the version from `Directory.Build.props`, requires the matching source commit, assembles all three architectures, verifies the required assets, and publishes the GitHub Release only after every release-required job succeeds.
 
 Quick validation uses one replaceable `windows-core` job per source branch. A branch push and its pull request therefore share the same quick-validation group, and the newer run supersedes the older duplicate. Complete validation runs use run-specific job groups and continue independently of later quick or complete validation runs. Formal publication uses its own group: a newer formal publication cancels an older formal publication on the same ref, while ordinary development and complete validation do not cancel it. If `main` advances before a main-branch publication schedules expensive jobs, its mode job stops the stale publication; the release script repeats the same source check immediately before modifying a Release.
 
@@ -17,6 +17,19 @@ Native decoder binaries, the official DwarFS library, vcpkg-installed dependenci
 ## Architecture distribution validation
 
 The x86 and ARM64 application, installer, and shell test executables are compiled once per architecture. The reusable production-decoder workflow passes the resulting distribution to three independent validation jobs: portable application and localized UI, installed application and Explorer shell commands, and the ARM64 signed test Explorer command package. The validation jobs run on separate disposable Windows runners, which isolate desktop state, installed software, and mount/registration state. All jobs must complete successfully before the main release workflow assembles or publishes any distribution.
+
+## Remote filesystem and S3 validation
+
+The remote protocol workflow builds the native transport tests on Linux and exercises WebDAV, FTP, FTPS, S3-compatible storage, SFTP and SCP against local protocol servers. S3 validation covers both ordinary object operations and compatibility behavior that commonly differs among third-party providers:
+
+- a strict path-style service accepts `/bucket?list-type=2...` and rejects a bucket URL with an extra slash before the query;
+- the client is tested with an empty signing-region setting, which uses `us-east-1` as the SigV4 compatibility scope;
+- authorization responses are checked for preservation of the S3 error code, service message and reported bucket region;
+- Multipart Upload is tested with connection-specific threshold and part-size values, including multiple uploaded parts;
+- directory markers, Range reads, conditional copy, recursive copy and rename behavior are exercised against the S3 fixture.
+
+The Windows x64 core job mounts the S3 fixture through WinFsp and verifies actual create, read, random-write, resize, flush, rename, delete and namespace operations. The localized remote-connection UI suite runs on x64, x86 and ARM64 and verifies that an S3 profile can save and restore an empty signing region, path-style addressing, multipart threshold, preferred part size, credentials, cache settings and UNC projection. The ARM64 ODX workflow independently verifies standard offload controls and conditional S3 server-side copying.
+
 
 ## Persistent native dependency bundles
 
