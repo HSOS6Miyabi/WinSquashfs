@@ -1,6 +1,6 @@
 # WinArchiveFSPro 0.2.5
 
-- WebDAV and S3 now follow HTTP 3xx redirects whenever the server supplies a redirect target. Redirects may move to a different host.
+- WebDAV and S3 now follow every HTTP 300–399 response that supplies a `Location` redirect target. Redirects may move to a different host.
 - Redirected WebDAV and S3 requests replay the original request method, credentials, headers and upload body. S3 requests are signed again for the redirected URL.
 - Cross-host redirect coverage includes HTTP 301, 302, 303, 307 and 308 for WebDAV and S3, including directory requests and uploads.
 - The default application window now targets 1600 × 1000 and automatically fits the available Windows work area.
@@ -12,7 +12,7 @@
 
 ## 简体中文
 
-- WebDAV 和 S3 在服务端提供重定向目标时会跟随 HTTP 3xx 重定向，允许跳转到其他主机。
+- WebDAV 和 S3 遇到带有 `Location` 重定向目标的 HTTP 300–399 响应时都会跟随重定向，允许跳转到其他主机。
 - WebDAV 和 S3 在重定向后会重新发送原请求的方法、身份凭据、请求头和上传数据。S3 会针对重定向后的 URL 重新计算签名。
 - 跨主机重定向测试覆盖 HTTP 301、302、303、307 和 308，并检查 WebDAV 与 S3 的目录请求和上传请求。
 - 程序启动时以 1600 × 1000 为目标窗口尺寸，并根据 Windows 可用工作区自动调整。
