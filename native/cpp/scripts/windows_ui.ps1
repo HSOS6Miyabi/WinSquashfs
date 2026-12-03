@@ -614,6 +614,8 @@ try{
   }
   Write-Host "PASS monitor transitions: $($observedDisplays -join ', '); DPI: $($observedDpi -join ', ')"
   Save-WindowScreenshot $p 'browser-primary'
+  $expectedMount=if($Language -eq 'zh-CN'){'挂载存档'}else{'Mount archive'}
+  if((Control $w 'MountImage' $false).Current.Name -ne $expectedMount){throw 'Archive mount action uses outdated image-only wording'}
   $summary=(Control $w 'ImageSummary' $false).Current.Name
   if($summary.Contains($root)){throw 'Archive summary exposes the full source path instead of a compact file identity'}
   if($summary -notlike (([IO.Path]::GetFileName($image))+' *')){throw "Archive summary does not start with the file name: $summary"}
@@ -694,6 +696,10 @@ try{
   $null=Control $w 'RefreshDevices'
   foreach($id in @('DeviceMtp','DeviceAdb','DeviceAdbRoot','AdbPort','OpenProgress','DeviceList','OpenMtp','OpenAdb','OpenAdbRoot','ApplyDevices')){
     $null=Control $w $id $false
+  }
+  $deviceRootLabels=if($Language -eq 'zh-CN'){@{OpenMtp='打开 MTP 文件';OpenAdb='打开 ADB 文件';OpenAdbRoot='打开 ADB Root 文件'}}else{@{OpenMtp='Open MTP files';OpenAdb='Open ADB files';OpenAdbRoot='Open ADB Root files'}}
+  foreach($id in @('OpenMtp','OpenAdb','OpenAdbRoot')){
+    if((Control $w $id $false).Current.Name -ne $deviceRootLabels[$id]){throw "Device root action has an unclear label: $id"}
   }
   Save-WindowScreenshot $p 'devices'
   }

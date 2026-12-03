@@ -204,7 +204,7 @@ MainWindow::MainWindow(){
     try{AppWindow().Resize({1100,760});AppWindow().SetIcon(text((application_directory()/L"Assets"/L"app-icon.ico").u16string()));}catch(const hresult_error&){}
     auto root=LayoutRoot();root.RequestedTheme(settings_.theme=="dark"?ElementTheme::Dark:settings_.theme=="light"?ElementTheme::Light:ElementTheme::Default);root.Padding(Thickness{8,8,8,8});for(int i=0;i<2;++i){RowDefinition row;row.Height(i==0?GridLength{1,GridUnitType::Star}:GridLength{1,GridUnitType::Auto});root.RowDefinitions().Append(row);}
     nav_host_=NavigationView();nav_host_.PaneDisplayMode(NavigationViewPaneDisplayMode::Auto);nav_host_.IsBackButtonVisible(NavigationViewBackButtonVisible::Collapsed);nav_host_.IsSettingsVisible(false);nav_host_.OpenPaneLength(228);nav_host_.CompactModeThresholdWidth(620);nav_host_.ExpandedModeThresholdWidth(990);
-    const std::array<hstring,7> titles{tr(L"Browse",L"浏览"),tr(L"Create",L"创建"),tr(L"Mounted images",L"挂载管理"),tr(L"UNC access",L"UNC 访问"),tr(L"Settings and about",L"设置与关于"),tr(L"Devices",L"设备管理"),tr(L"Remote connections",L"远程连接")};
+    const std::array<hstring,7> titles{tr(L"Browse",L"浏览"),tr(L"Create",L"创建"),tr(L"Mounted archives",L"挂载管理"),tr(L"UNC access",L"UNC 访问"),tr(L"Settings and about",L"设置与关于"),tr(L"Devices",L"设备管理"),tr(L"Remote connections",L"远程连接")};
     const std::array<hstring,7> ids{L"NavBrowse",L"NavPack",L"NavMount",L"NavUnc",L"NavTools",L"NavDevices",L"NavRemote"};
     const std::array<Symbol,7> icons{Symbol::Folder,Symbol::Add,Symbol::Folder,Symbol::Link,Symbol::Setting,Symbol::Phone,Symbol::World};
     for(int i:{0,1,2,3,5,6,4}){NavigationViewItem item;item.Content(box_value(titles[i]));item.Icon(SymbolIcon(icons[i]));item.Tag(box_value(i));identify(item,ids[i]);nav_items_[i]=item;nav_host_.MenuItems().Append(item);}
@@ -289,7 +289,7 @@ void MainWindow::browser(){
         extract_batch_gui(std::make_shared<BatchExtraction>(BatchExtraction{std::move(images),std::move(output),{},0}));
     }catch(...){report(std::current_exception());}},L"BatchExtract"));children.Append(responsive_grid(commands,5,112));
     drive_choice_=identify(combo(tr(L"Drive letter",L"盘符"),{tr(L"Automatic",L"自动")}),L"DriveChoice");drive_choice_.MinWidth(100);refresh_drive_choices();
-    mount_button_=button(tr(L"Mount image",L"挂载镜像"),[this]{mount_image();},L"MountImage");accent(mount_button_);mount_button_.VerticalAlignment(VerticalAlignment::Bottom);
+    mount_button_=button(tr(L"Mount archive",L"挂载存档"),[this]{mount_image();},L"MountImage");accent(mount_button_);mount_button_.VerticalAlignment(VerticalAlignment::Bottom);
     verify_button_=button(tr(L"Verify",L"校验"),[this]{if(!archive_)return;auto tree=archive_;run([this,tree](std::stop_token s){auto r=tree->verify(s);return [this,r]{status_.Text(text(std::to_string(r.files)+" files / "+std::to_string(r.bytes)+" bytes"));};},tr(L"Verifying",L"正在校验"));},L"VerifyImage");
     verify_button_.VerticalAlignment(VerticalAlignment::Bottom);children.Append(remote_grid({drive_choice_,mount_button_,verify_button_},3,120));
     extract_selected_button_=button(tr(L"Extract selected",L"提取选中项"),[this]{extract(false);},L"ExtractSelected");
@@ -555,13 +555,13 @@ void MainWindow::refresh_mounts(){
     mount_open_button_.IsEnabled(false);mount_eject_button_.IsEnabled(false);
 }
 void MainWindow::mount_page(){
-    body_.Children().Append(label(tr(L"Mounted images",L"挂载管理"),24));
+    body_.Children().Append(label(tr(L"Mounted archives",L"挂载管理"),24));
     drive_choice_=identify(combo(tr(L"Drive letter",L"盘符"),{tr(L"Automatic",L"自动")}),L"DriveChoice");refresh_drive_choices();
-    auto mount=button(tr(L"Mount image",L"挂载镜像"),[this]{try{auto p=pick(false,false,false,true);if(!p.empty())mount_path(p.front(),drive_choice_.SelectedIndex()>0?u16(unbox_value<hstring>(drive_choice_.SelectedItem())):std::u16string{});}catch(...){report(std::current_exception());}},L"MountOtherImage");accent(mount);mount.VerticalAlignment(VerticalAlignment::Bottom);
+    auto mount=button(tr(L"Mount archive",L"挂载存档"),[this]{try{auto p=pick(false,false,false,true);if(!p.empty())mount_path(p.front(),drive_choice_.SelectedIndex()>0?u16(unbox_value<hstring>(drive_choice_.SelectedItem())):std::u16string{});}catch(...){report(std::current_exception());}},L"MountOtherImage");accent(mount);mount.VerticalAlignment(VerticalAlignment::Bottom);
     mount_open_button_=button(tr(L"Open",L"打开"),[this]{auto i=mount_list_.SelectedIndex();if(i>=0&&static_cast<size_t>(i)<mounts_.size())try{open_in_explorer(mounts_[i]->drive()+u"\\");}catch(...){report(std::current_exception());}},L"OpenMountedImage");mount_open_button_.VerticalAlignment(VerticalAlignment::Bottom);
     mount_eject_button_=button(tr(L"Eject",L"弹出"),[this]{auto i=mount_list_.SelectedIndex();if(i<0||static_cast<size_t>(i)>=mounts_.size())return;auto m=mounts_[i];run([this,m](std::stop_token){m->unmount();return [this,m]{std::erase(mounts_,m);refresh_mounts();};},tr(L"Ejecting",L"正在弹出"));},L"UnmountImage");mount_eject_button_.VerticalAlignment(VerticalAlignment::Bottom);
     body_.Children().Append(remote_grid({drive_choice_,mount,mount_open_button_,mount_eject_button_},4,128));
-    mount_empty_=identify(label(tr(L"No images are mounted. Select Mount image to open an archive.",L"当前没有已挂载的镜像。请选择“挂载镜像”以打开存档。")),L"MountEmpty");body_.Children().Append(mount_empty_);
+    mount_empty_=identify(label(tr(L"No archives are mounted. Select Mount archive to choose a local archive.",L"当前没有已挂载的存档。请选择“挂载存档”选择本地存档。")),L"MountEmpty");body_.Children().Append(mount_empty_);
     mount_list_=identify(ListView(),L"MountedList");mount_list_.MinHeight(72);mount_list_.MaxHeight(320);mount_list_.HorizontalContentAlignment(HorizontalAlignment::Stretch);
     mount_list_.SelectionChanged([this](auto const&,auto const&){auto i=mount_list_.SelectedIndex();bool valid=i>=0&&static_cast<size_t>(i)<mounts_.size();mount_open_button_.IsEnabled(valid);mount_eject_button_.IsEnabled(valid);});
     body_.Children().Append(mount_list_);refresh_mounts();
@@ -607,14 +607,17 @@ void MainWindow::device_page(){
         }catch(...){report(std::current_exception());}
     };
     refresh_button.Click([refresh](auto const&,auto const&){refresh();});
-    auto root_buttons=panel(true);
-    for(auto const& kind:{std::u16string(u"mtp"),std::u16string(u"adb"),std::u16string(u"adb.r")}){
+    std::vector<UIElement> root_actions;
+    auto add_root_action=[this,&root_actions](std::u16string kind,hstring title,std::wstring_view id){
         auto path=u"\\\\afr$\\"+kind;
-        root_buttons.Children().Append(button(text(kind),[this,path]{
+        root_actions.push_back(button(title,[this,path]{
             run([path](std::stop_token token){start_agent(token);open_in_explorer(path);return std::function<void()>{};},tr(L"Opening device namespace",L"正在打开设备目录"));
-        },kind==u"mtp"?L"OpenMtp":kind==u"adb"?L"OpenAdb":L"OpenAdbRoot"));
-    }
-    children.Append(root_buttons);
+        },id));
+    };
+    add_root_action(u"mtp",tr(L"Open MTP files",L"打开 MTP 文件"),L"OpenMtp");
+    add_root_action(u"adb",tr(L"Open ADB files",L"打开 ADB 文件"),L"OpenAdb");
+    add_root_action(u"adb.r",tr(L"Open ADB Root files",L"打开 ADB Root 文件"),L"OpenAdbRoot");
+    children.Append(responsive_grid(root_actions,3,150));
     page_actions_.Children().Append(refresh_button);
     page_actions_.Children().Append(button(tr(L"Open selected",L"打开选中设备"),[this,list,paths]{
         auto i=list.SelectedIndex();if(i<0||static_cast<std::size_t>(i)>=paths->size()||(*paths)[i].empty())return;auto path=(*paths)[i];
