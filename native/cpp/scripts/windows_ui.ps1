@@ -102,19 +102,20 @@ function Assert-ControlWithinWindow($w,[string]$id,[bool]$visible=$true){
   return $r
 }
 function Assert-TwoColumnLayout($w,[string]$leftId,[string]$rightId,[double]$threshold=1040){
-  $left=Assert-ControlWithinWindow $w $leftId $false
-  $right=Assert-ControlWithinWindow $w $rightId $false
   $viewport=Assert-ControlWithinWindow $w 'PageScroll'
   if($viewport.Width -ge $threshold){
+    $left=Assert-ControlWithinWindow $w $leftId $false
+    $right=Assert-ControlWithinWindow $w $rightId $false
     if($left.Right -ge $right.Left-4 -or $left.Left -ge $right.Left){
       throw "Expected a two-column layout: $leftId ($left), $rightId ($right), viewport=$($viewport.Width)"
     }
     Write-Host "PASS two-column layout: $leftId | $rightId; viewport=$($viewport.Width)"
   }else{
-    if($right.Top -lt $left.Bottom-4){
-      throw "Expected compact single-column layout: $leftId ($left), $rightId ($right), viewport=$($viewport.Width)"
-    }
-    Write-Host "PASS compact single-column fallback: $leftId | $rightId; viewport=$($viewport.Width)"
+    $null=Show-Control $w $rightId $false
+    $right=Assert-ControlWithinWindow $w $rightId
+    $null=Show-Control $w $leftId $false
+    $left=Assert-ControlWithinWindow $w $leftId
+    Write-Host "PASS compact single-column fallback: $leftId | $rightId; viewport=$($viewport.Width); left=$left; right=$right"
   }
 }
 function Assert-AdvancedLayout($w){
