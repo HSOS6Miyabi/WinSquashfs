@@ -760,6 +760,7 @@ try{
   Navigate $w 'NavUnc'
   $scroll=(Control $w 'PageScroll').GetCurrentPattern([System.Windows.Automation.ScrollPattern]::Pattern)
   if($scroll.Current.VerticallyScrollable){$scroll.SetScrollPercent(-1,0)}
+  Assert-TwoColumnLayout $w 'UncStatus' 'UncRoot'
   $editor=Control $w 'ExtraShareEditor'
   $editor.GetCurrentPattern([System.Windows.Automation.ExpandCollapsePattern]::Pattern).Expand()
   foreach($id in @('ExtraShareName','ExtraSharePath','AddExtraShare')){
@@ -780,7 +781,6 @@ try{
     throw "Directory alias addition failed: $((Control $w 'StatusText' $false).Current.Name)"
   }
   Save-WindowScreenshot $p 'unc-alias-editor'
-  Assert-TwoColumnLayout $w 'UncStatus' 'UncRoot'
   Save-WindowScreenshot $p 'unc-compact' 820 560
   foreach($id in @('ApplyUnc','StartUnc','StopUnc')){$null=Assert-ControlWithinWindow $w $id}
   Save-WindowScreenshot $p 'unc-restored'
