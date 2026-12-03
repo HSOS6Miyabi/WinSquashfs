@@ -24,7 +24,7 @@ Regular files and directories are projected into Windows. Symbolic links and spe
 
 ### Archive browser
 
-The archive browser uses an Explorer-style layout. The top row contains one-level-up navigation, the current archive path and search. Typing in the search box filters the current directory; pressing Enter searches subdirectories. The main area shows archive contents beside the preview and property pane on wide windows and stacks them on compact windows.
+The archive browser uses an Explorer-style layout. The top row contains one-level-up navigation, the current archive path and search. Typing in the search box filters the current directory; pressing Enter searches subdirectories. The main area shows archive contents in Name, Type and Size columns beside the preview and property pane on wide windows and stacks the two panes on compact windows.
 
 Archive operations are available from the browser context menu instead of a persistent row of action buttons. Right-click the file list or preview area to open an archive, choose a recent archive, batch extract, open a selected directory, extract selected or all entries, search subdirectories, mount or verify the archive, open or copy its UNC path, manage the archive password, or close the archive. Right-clicking a file-list item selects it before the menu opens. Directories can also be entered by double-clicking.
 
