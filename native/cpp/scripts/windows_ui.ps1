@@ -494,7 +494,7 @@ try{
     & $cli unc-start
     if($LASTEXITCODE){throw 'Cannot start UNC agent'}
     $p=Start-Process $gui -WorkingDirectory $AppDirectory -PassThru
-    $w=Window $p 'OpenImage'
+    $w=Window $p 'FileList'
     Assert-LargeDefaultWindow $p $w
   }else{
   $encrypted=Join-Path $root 'encrypted.zip'
@@ -527,7 +527,7 @@ try{
   Set-ArchivePassword $dialog '12345678'
   Submit-ArchivePasswordDialog $dialog
   $null=Wait-Until {foreach($item in (Items $w 'FileList')){if($item.Current.Name -like 'foo.txt*'){return $item}}} 'unlocked archive entries'
-  $null=Control $w 'BrowserContentSplit'
+  $null=Control $w 'FileList'
   Close-Gui
   & $cli verify $encrypted
   if($LASTEXITCODE){throw 'Session password was not shared with CLI'}
@@ -641,7 +641,7 @@ try{
   $p=Start-Process $gui -ArgumentList @('--open',('"'+$image+'"')) -PassThru
   $w=Window $p 'FileList'
   Assert-WindowDpiAwareness $p
-  $null=Control $w 'BrowserContentSplit'
+  $null=Control $w 'FileList'
   Set-Value $w 'FileFilter' 'hello.txt'
   if(!(Activate-TestWindow $p)){throw 'Cannot activate browser search'}
   (Control $w 'FileFilter').SetFocus()
