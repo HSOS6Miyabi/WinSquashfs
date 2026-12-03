@@ -1,15 +1,21 @@
-# WinArchiveFSPro 0.2.3
+# WinArchiveFSPro 0.2.4
 
-- Splits UNC access into the read-only `\\afr$` namespace and the writable `\\afw$` namespace. Local archives, portable devices and read-only remote connections use `\\afr$`; writable remote connections use `\\afw$`.
-- Retires the former `\\$sfs`, `\\sfs$` and `\\sfs.localhost` entry points. Shortcuts, scripts and mapped locations using those names should be updated to the corresponding `\\afr$` or `\\afw$` path.
-- Normalizes WinFsp network prefixes at the native mount boundary so the split namespaces work consistently across x64, x86 and ARM64, including the tested ODX and S3 server-side copy paths.
-- Preserves existing WinArchiveFSPro settings during upgrade from v0.2.2 while switching UNC access to the new namespace names.
-- Improves release validation with parallel architecture tests, isolated full-validation runs, early PowerShell syntax checks and verified dependency bundles restored from the latest published product Release. Formal publication attaches the verified cache bundles to the newly published latest Release and re-validates them on x64, x86 and ARM64.
+- Improves compatibility with third-party S3-compatible storage. The signing region is optional; when left blank, SigV4 uses `us-east-1` as the compatibility signing scope.
+- Adds explicit S3 addressing selection. Path-style addressing is the default for compatible third-party services, while virtual-hosted-style addressing remains available when required.
+- Fixes path-style bucket listing URLs so requests use `endpoint/bucket?list-type=2...` without an extra slash before the query string.
+- Shows S3 authorization details returned by the server, including error codes such as `SignatureDoesNotMatch`, server messages and reported bucket regions.
+- Exposes native S3 Multipart Upload settings per connection. The default multipart threshold is 64 MiB and the default preferred part size is 16 MiB; very large objects automatically increase the part size to remain within the S3 10,000-part limit.
+- Shows S3 addressing, signing region and multipart settings in saved connection details.
+- Increases the default application window to a target size of 1360 × 900 while adapting to the available Windows work area.
+- Validated with strict path-style S3 tests, configurable multipart uploads, WinFsp S3 mounted I/O, x64/x86/ARM64 localized UI tests, installer/portable validation, Linux sanitizers and ARM64 ODX integration.
 
 ## 简体中文
 
-- UNC 访问拆分为只读命名空间 `\\afr$` 和可写命名空间 `\\afw$`。本地存档、便携设备及只读远程连接使用 `\\afr$`，可写远程连接使用 `\\afw$`。
-- 停用原有的 `\\$sfs`、`\\sfs$` 和 `\\sfs.localhost` 入口。已有快捷方式、脚本和映射位置应改用对应的 `\\afr$` 或 `\\afw$` 路径。
-- 在 WinFsp 原生挂载入口统一规范网络前缀，使 x64、x86 和 ARM64 的拆分命名空间行为一致，并覆盖 ODX 与 S3 服务器端复制测试。
-- 从 v0.2.2 升级时保留现有 WinArchiveFSPro 设置，同时切换至新的 UNC 命名空间。
-- 改进发行验证流程，包括三架构并行测试、互不受快速验证影响的完整验证、PowerShell 语法预检，以及从最新正式产品 Release 恢复并验证依赖缓存。正式发布后会把经验证的缓存包附加到新的最新 Release，并在 x64、x86、ARM64 上重新验证。
+- 改进第三方 S3 兼容存储支持。签名区域现在可以留空；留空时使用 `us-east-1` 作为 SigV4 兼容签名范围。
+- 新增明确的 S3 地址形式选择。第三方兼容服务默认使用路径形式，也可根据服务要求选择虚拟主机形式。
+- 修复路径形式的存储桶列目录 URL，请求现在使用 `endpoint/bucket?list-type=2...`，查询参数前不再出现多余斜杠。
+- S3 授权失败时显示服务器返回的详细信息，包括 `SignatureDoesNotMatch` 等错误代码、错误消息以及服务器报告的存储桶区域。
+- 在每个连接中公开 S3 原生 Multipart Upload 参数。默认分块上传阈值为 64 MiB，首选分块大小为 16 MiB；超大对象会自动增大分块，以满足 S3 最多 10,000 个分块的限制。
+- 已保存连接的详情页会显示 S3 地址形式、签名区域和 Multipart 参数。
+- 启动窗口目标尺寸调整为 1360 × 900，并根据 Windows 可用工作区自动缩小。
+- 已通过严格 Path-style S3、可配置 Multipart Upload、WinFsp S3 挂载读写、x64/x86/ARM64 三架构中英文界面、安装版与便携版、Linux Sanitizer 和 ARM64 ODX 集成测试。
