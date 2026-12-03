@@ -93,7 +93,8 @@ def s3(winfsp=False):
             keys = {obj["Key"]: obj["Size"] for obj in client.list_objects_v2(Bucket="archivefs-test").get("Contents", [])}
             assert keys == {"mounted/": 0}, keys
             return
-        test("s3", endpoint=url, root="/", bucket="archivefs-test", user="test", secret="local-test-password")
+        test("s3", endpoint=url, root="/", bucket="archivefs-test", user="test", secret="local-test-password",
+             s3_multipart_threshold_mib=5, s3_part_mib=5)
         assert not client.list_multipart_uploads(Bucket="archivefs-test").get("Uploads")
         assert not client.list_objects_v2(Bucket="archivefs-test").get("Contents")
         # Inspect raw object keys between separate processes, so an in-memory
