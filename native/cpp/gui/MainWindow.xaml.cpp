@@ -304,12 +304,13 @@ void MainWindow::navigate(int page){
     }
     remote_dirty_={};page_=page;++preview_revision_;preview_stop_.request_stop();device_stop_.request_stop();
     if(nav_host_.SelectedItem()!=nav_items_[page])nav_host_.SelectedItem(nav_items_[page]);
-    pack_sources_changed_={};body_.Children().Clear();page_actions_.Children().Clear();page_actions_.Orientation(Orientation::Horizontal);
+    pack_sources_changed_={};body_.Children().Clear();page_actions_.Children().Clear();page_actions_.Orientation(Orientation::Horizontal);page_actions_host_.Visibility(Visibility::Visible);
     body_.AllowDrop(false);scroll_.ChangeView(nullptr,0.0,nullptr,true);
     try{switch(page){case 0:browser();break;case 1:creator();break;case 2:mount_page();break;case 3:unc_page();break;case 4:about_page();break;case 5:device_page();break;default:remote_page();}}
     catch(...){report(std::current_exception());}
 }
 void MainWindow::browser(){
+    page_actions_host_.Visibility(Visibility::Collapsed);
     auto children=body_.Children();
     children.Append(label(tr(L"Archive browser",L"存档浏览器"),24));
     image_summary_=identify(label(L""),L"ImageSummary");children.Append(image_summary_);
