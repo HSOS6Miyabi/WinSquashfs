@@ -640,6 +640,8 @@ try{
   $null=Wait-Until {!(Control $w 'UnmountImage' $false).Current.IsEnabled} 'eject disabled after unmount'
   if((Control $w 'OpenMountedImage' $false).Current.IsEnabled){throw 'Open mount enabled without selection'}
   if((Control $w 'MountEmpty' $false).Current.IsOffscreen){throw 'Empty mounted-image guidance is not visible'}
+  $emptyList=Find-Id $w 'MountedList'
+  if($emptyList -and !$emptyList.Current.IsOffscreen){throw 'Empty mounted-image list still occupies page space'}
   Save-WindowScreenshot $p 'mount-empty'
   Navigate $w 'NavTools'
   Save-WindowScreenshot $p 'settings-light'

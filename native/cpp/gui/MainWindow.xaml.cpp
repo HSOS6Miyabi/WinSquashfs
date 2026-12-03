@@ -552,6 +552,7 @@ void MainWindow::refresh_mounts(){
         mount_list_.Items().Append(item);
     }
     mount_empty_.Visibility(mounts_.empty()?Visibility::Visible:Visibility::Collapsed);
+    mount_list_.Visibility(mounts_.empty()?Visibility::Collapsed:Visibility::Visible);
     mount_open_button_.IsEnabled(false);mount_eject_button_.IsEnabled(false);
 }
 void MainWindow::mount_page(){
