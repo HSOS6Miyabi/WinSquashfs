@@ -689,16 +689,17 @@ void MainWindow::unc_page(){
 void MainWindow::device_page(){
     auto children=body_.Children();children.Append(label(tr(L"Connected devices",L"设备管理"),24));
     try{settings_=Settings::load();}catch(...){report(std::current_exception());}
-    children.Append(label(tr(L"Browse portable devices and Android files through UNC paths. ADB uses the existing server; Root access requires authorization on the device.",L"通过 UNC 路径浏览便携设备及 Android 文件。ADB 连接已有服务，Root 访问需要在设备上授权。")));
+    children.Append(label(tr(L"Browse connected devices on the left and configure device access on the right. ADB uses the existing local server; Root access requires authorization on the device.",L"左侧浏览已连接设备，右侧配置设备访问。ADB 使用现有本地服务，Root 访问需要在设备上授权。")));
+
     auto mtp=identify(check(tr(L"Enable MTP / PTP",L"启用 MTP / PTP"),settings_.enable_mtp),L"DeviceMtp");
     auto adb=identify(check(tr(L"Enable ADB",L"启用 ADB"),settings_.enable_adb),L"DeviceAdb");
     auto root=identify(check(tr(L"Enable ADB Root access (su)",L"启用 ADB Root 访问（su）"),settings_.enable_adb_root),L"DeviceAdbRoot");
-    children.Append(mtp);children.Append(adb);children.Append(root);
-    auto port=identify(numeric(tr(L"Local ADB Server port",L"本地 ADB Server 端口"),1,65535,settings_.adb_port),L"AdbPort");children.Append(port);
-    auto notification=identify(check(tr(L"Show progress notifications for slow archive opens",L"镜像打开耗时较长时显示进度通知"),settings_.show_open_progress),L"OpenProgress");children.Append(notification);
-    auto list=identify(ListView(),L"DeviceList");list.Height(180);children.Append(list);
+    auto port=identify(numeric(tr(L"Local ADB Server port",L"本地 ADB Server 端口"),1,65535,settings_.adb_port),L"AdbPort");
+    auto notification=identify(check(tr(L"Show progress notifications for slow archive opens",L"镜像打开耗时较长时显示进度通知"),settings_.show_open_progress),L"OpenProgress");
+
+    auto list=identify(ListView(),L"DeviceList");list.Height(260);
     auto paths=std::make_shared<std::vector<std::u16string>>();
-    auto device_status=identify(label(tr(L"Refreshing devices",L"正在刷新设备")),L"DeviceStatus");children.Append(device_status);
+    auto device_status=identify(label(tr(L"Refreshing devices",L"正在刷新设备")),L"DeviceStatus");
     Button refresh_button;refresh_button.Content(box_value(tr(L"Refresh",L"刷新")));identify(refresh_button,L"RefreshDevices");
     auto refresh=[this,list,paths,port,mtp,adb,root,device_status,weak=make_weak(refresh_button)]{
         try{
@@ -709,17 +710,23 @@ void MainWindow::device_page(){
         }catch(...){report(std::current_exception());}
     };
     refresh_button.Click([refresh](auto const&,auto const&){refresh();});
+
+    auto left=panel();left.Children().Append(label(tr(L"Connected device list",L"已连接设备"),18));left.Children().Append(device_status);left.Children().Append(list);
     std::vector<UIElement> root_actions;
     auto add_root_action=[this,&root_actions](std::u16string kind,hstring title,std::wstring_view id){
         auto path=u"\\\\afr$\\"+kind;
-        root_actions.push_back(button(title,[this,path]{
-            run([path](std::stop_token token){start_agent(token);open_in_explorer(path);return std::function<void()>{};},tr(L"Opening device namespace",L"正在打开设备目录"));
-        },id));
+        root_actions.push_back(button(title,[this,path]{run([path](std::stop_token token){start_agent(token);open_in_explorer(path);return std::function<void()>{};},tr(L"Opening device namespace",L"正在打开设备目录"));},id));
     };
     add_root_action(u"mtp",tr(L"Open MTP files",L"打开 MTP 文件"),L"OpenMtp");
     add_root_action(u"adb",tr(L"Open ADB files",L"打开 ADB 文件"),L"OpenAdb");
     add_root_action(u"adb.r",tr(L"Open ADB Root files",L"打开 ADB Root 文件"),L"OpenAdbRoot");
-    children.Append(responsive_grid(root_actions,3,150));
+    left.Children().Append(responsive_grid(root_actions,3,150));
+
+    auto right=panel();right.Children().Append(label(tr(L"Device access settings",L"设备访问设置"),18));
+    right.Children().Append(mtp);right.Children().Append(adb);right.Children().Append(root);right.Children().Append(port);right.Children().Append(notification);
+
+    auto split=identify(management_split(remote_card(left),remote_card(right),1000,1.05,0.95),L"DeviceManagementSplit");children.Append(split);
+
     page_actions_.Children().Append(refresh_button);
     page_actions_.Children().Append(button(tr(L"Open selected",L"打开选中设备"),[this,list,paths]{
         auto i=list.SelectedIndex();if(i<0||static_cast<std::size_t>(i)>=paths->size()||(*paths)[i].empty())return;auto path=(*paths)[i];
