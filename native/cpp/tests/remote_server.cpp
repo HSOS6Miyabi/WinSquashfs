@@ -478,7 +478,7 @@ int main(int argc,char** argv){
             t->rename("/source","/destination",false);
             check(t->list("/").size()==1&&t->stat("/destination/empty").directory,"directory rename including empty marker");
             auto info=t->stat("/destination/nested/file +%.bin");check(info.size==length,"multipart copy size");
-            for(auto offset:std::array<std::uint64_t,3>{0,(16ULL<<20)-100,length-100}){
+            for(auto offset:std::array<std::uint64_t,3>{0,length/2,length-100}){
                 std::array<std::byte,100> out{},expected{};input(offset,expected);
                 t->read("/destination/nested/file +%.bin",offset,out,info.revision);check(out==expected,"multipart content");
             }
