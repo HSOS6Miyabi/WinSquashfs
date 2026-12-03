@@ -41,6 +41,10 @@ try:
         filename = "中文 '文件\n😀.bin"
         run("push", os.fspath(path), directory + "/" + filename)
     shell("mkdir " + shlex.quote(directory + "/空目录"))
+    # Prepare all entries before the client measures directory enumeration.
+    shell("p=" + shlex.quote(directory + "/large") + "; mkdir \"$p\" || exit 1; "
+          "i=0; while [ \"$i\" -lt 2000 ]; do "
+          "printf entry > \"$p/file-$i.bin\" || exit 1; i=$((i+1)); done")
     # Create a sparse file and write a small marker beyond the 4 GiB boundary.
     # No multi-gigabyte transfer or allocation is needed.
     shell("printf ADB-large | dd of=" + shlex.quote(directory + "/sparse.bin") +

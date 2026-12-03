@@ -39,6 +39,7 @@ struct Api {
     decltype(&FspFileSystemStartDispatcher) start=nullptr;
     decltype(&FspFileSystemStopDispatcher) stop=nullptr;
     decltype(&FspFileSystemAddDirInfo) add_dir=nullptr;
+    decltype(&FspFileSystemGetOperationContext) operation_context=nullptr;
     decltype(&FspNtStatusFromWin32) from_win32=nullptr;
     template<class T>T get(const char* name){auto p=GetProcAddress(module,name);if(!p)throw std::runtime_error(std::string("WinFsp missing export: ")+name);T value;static_assert(sizeof(value)==sizeof(p));std::memcpy(&value,&p,sizeof(value));return value;}
     Api(){
@@ -61,11 +62,21 @@ struct Api {
         if(major!=2||minor<2||(minor==2&&build<26323))throw std::runtime_error("WinFsp 2.2.26323 or newer 2.x is required; installed: "+version);
         module=LoadLibraryExW(dll.c_str(),nullptr,LOAD_LIBRARY_SEARCH_DLL_LOAD_DIR|LOAD_LIBRARY_SEARCH_SYSTEM32);
         if(!module)fail("LoadLibraryExW WinFsp");
-        try{create=get<decltype(create)>("FspFileSystemCreate");destroy=get<decltype(destroy)>("FspFileSystemDelete");mount=get<decltype(mount)>("FspFileSystemSetMountPointEx");start=get<decltype(start)>("FspFileSystemStartDispatcher");stop=get<decltype(stop)>("FspFileSystemStopDispatcher");add_dir=get<decltype(add_dir)>("FspFileSystemAddDirInfo");from_win32=get<decltype(from_win32)>("FspNtStatusFromWin32");}catch(...){FreeLibrary(module);throw;}
+        try{create=get<decltype(create)>("FspFileSystemCreate");destroy=get<decltype(destroy)>("FspFileSystemDelete");mount=get<decltype(mount)>("FspFileSystemSetMountPointEx");start=get<decltype(start)>("FspFileSystemStartDispatcher");stop=get<decltype(stop)>("FspFileSystemStopDispatcher");add_dir=get<decltype(add_dir)>("FspFileSystemAddDirInfo");operation_context=get<decltype(operation_context)>("FspFileSystemGetOperationContext");from_win32=get<decltype(from_win32)>("FspNtStatusFromWin32");}catch(...){FreeLibrary(module);throw;}
     }
     ~Api(){if(module)FreeLibrary(module);}
 };
 Api& api(){static Api instance;return instance;}
+constexpr UINT32 metadata_access=FILE_READ_ATTRIBUTES|FILE_READ_EA|READ_CONTROL|SYNCHRONIZE;
+bool metadata_only_operation(){
+    auto context=api().operation_context();
+    if(!context||!context->Request||context->Request->Kind!=FspFsctlTransactCreateKind)return false;
+    const auto& request=context->Request->Req.Create;
+    if(((request.CreateOptions>>24)&0xff)!=FILE_OPEN)return false;
+    if(request.CreateOptions&(FILE_DIRECTORY_FILE|FILE_NON_DIRECTORY_FILE|FILE_DELETE_ON_CLOSE))return false;
+    if(request.HasTrailingBackslash||request.OpenTargetDirectory||request.NamedStream)return false;
+    return ((request.DesiredAccess|request.GrantedAccess)&~metadata_access)==0;
+}
 struct Security {
     PSECURITY_DESCRIPTOR descriptor=nullptr;
     explicit Security(bool writable=false){
@@ -118,13 +129,13 @@ struct NativeMount::Impl {
     static NTSTATUS volume(FSP_FILE_SYSTEM* fs,FSP_FSCTL_VOLUME_INFO* info)noexcept{return protect([&]()->NTSTATUS{*info={};info->TotalSize=self(fs).projection->capacity();info->FreeSize=self(fs).projection->writable_volume()?info->TotalSize:0;constexpr wchar_t label[]=L"WinArchiveFSPro";std::copy_n(label,std::size(label)-1,info->VolumeLabel);info->VolumeLabelLength=static_cast<UINT16>((std::size(label)-1)*sizeof(wchar_t));return STATUS_SUCCESS;});}
     static void file_info(Impl& self,const ProjectedNodePtr& node,FSP_FSCTL_FILE_INFO& result){fill_info(self.projection->query_info(node),result,self.projection->writable(node));}
     static NTSTATUS security_name(FSP_FILE_SYSTEM* fs,PWSTR name,PUINT32 attrs,PSECURITY_DESCRIPTOR sd,SIZE_T* size)noexcept{return protect([&]()->NTSTATUS{
-        auto& s=self(fs);auto node=s.projection->open(narrow(name));if(!node)return STATUS_OBJECT_NAME_NOT_FOUND;
+        auto& s=self(fs);auto node=metadata_only_operation()?s.projection->open_metadata(narrow(name)):s.projection->open(narrow(name));if(!node)return STATUS_OBJECT_NAME_NOT_FOUND;
         if(attrs){FSP_FSCTL_FILE_INFO info{};file_info(s,node,info);*attrs=info.FileAttributes;}
         return (s.projection->writable(node)?s.write_security:s.security).copy(sd,size);
     });}
     static NTSTATUS open(FSP_FILE_SYSTEM* fs,PWSTR name,UINT32 options,UINT32 access,PVOID* out,FSP_FSCTL_FILE_INFO* info)noexcept{return protect([&]()->NTSTATUS{
         auto& s=self(fs);if((access&forbidden)&&!s.projection->writable_volume())return STATUS_MEDIA_WRITE_PROTECTED;
-        auto node=s.projection->open(narrow(name));if(!node)return STATUS_OBJECT_NAME_NOT_FOUND;
+        auto node=metadata_only_operation()&&(access&~metadata_access)==0?s.projection->open_metadata(narrow(name)):s.projection->open(narrow(name));if(!node)return STATUS_OBJECT_NAME_NOT_FOUND;
         if((access&forbidden)&&!s.projection->writable(node))return STATUS_MEDIA_WRITE_PROTECTED;
         if(node->info.unavailable&&(access&(FILE_READ_DATA|FILE_EXECUTE)))return STATUS_NOT_SUPPORTED;
         if((options&FILE_DIRECTORY_FILE)&&!node->info.directory)return STATUS_NOT_A_DIRECTORY;

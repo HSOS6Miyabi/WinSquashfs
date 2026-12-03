@@ -21,6 +21,7 @@
 #include <cerrno>
 #include <fcntl.h>
 #include <netinet/in.h>
+#include <netinet/tcp.h>
 #include <poll.h>
 #include <sys/socket.h>
 #include <unistd.h>
@@ -56,6 +57,8 @@ public:
 #endif
         if(socket_==invalid)throw DeviceFailure(DeviceError::unavailable,"Cannot create ADB socket");
         try{
+            const int no_delay=1;
+            if(setsockopt(socket_,IPPROTO_TCP,TCP_NODELAY,reinterpret_cast<const char*>(&no_delay),sizeof(no_delay)))protocol("Cannot configure ADB socket");
 #ifdef _WIN32
             u_long nonblocking=1;if(ioctlsocket(socket_,FIONBIO,&nonblocking))protocol("Cannot configure ADB socket");
 #else
@@ -87,7 +90,7 @@ public:
         if(name.empty()||name.size()>65535||name.find('\0')!=name.npos)protocol("Invalid ADB service");
         constexpr char digits[]="0123456789ABCDEF";std::array<char,4> length{};auto n=name.size();
         for(int i=3;i>=0;--i){length[static_cast<std::size_t>(i)]=digits[n&15];n>>=4;}
-        write(std::string_view(length.data(),length.size()));write(name);
+        std::string request(length.data(),length.size());request+=name;write(request);
         auto status=read_string(4);
         if(status=="FAIL"){
             auto error=message();auto code=DeviceError::protocol;
@@ -147,11 +150,14 @@ std::uint64_t little64(std::string_view s,std::size_t at){
 std::uint32_t number32(std::string_view s,std::size_t at){
     return little32(std::as_bytes(std::span(s.data()+at,4)));
 }
-void sync_request(Connection& c,std::string_view command,std::string_view path){
+std::string sync_request_bytes(std::string_view command,std::string_view path){
     if(path.size()>1024)throw DeviceFailure(DeviceError::unsupported,"Android sync path exceeds 1024 bytes");
     std::string request(command);auto n=static_cast<std::uint32_t>(path.size());
     for(unsigned i=0;i<4;++i)request+=static_cast<char>(n>>(8*i));
-    c.write(request);c.write(path);
+    request+=path;return request;
+}
+void sync_request(Connection& c,std::string_view command,std::string_view path){
+    c.write(sync_request_bytes(command,path));
 }
 std::string sync_header(Connection& c){
     auto tag=c.read_string(4);
@@ -168,8 +174,10 @@ RemoteObject sync_metadata(std::string_view id,std::string_view name,std::string
     if(error)throw DeviceFailure(error==2?DeviceError::missing:error==1||error==13?DeviceError::permission:DeviceError::protocol,"Android stat failed ("+std::to_string(error)+")");
     auto mode=number32(data,20)&0170000u;
     if(mode!=0040000u&&mode!=0100000u)throw DeviceFailure(DeviceError::unsupported,"Android object is not a regular file or directory");
+    auto revision=std::to_string(little64(data,4))+" "+std::to_string(little64(data,12));
+    if(mode!=0040000u)revision+=" "+std::to_string(std::bit_cast<std::int64_t>(little64(data,60)));
     return {std::string(id),std::string(name),mode==0040000u,mode==0040000u?0:little64(data,36),
-        std::bit_cast<std::int64_t>(little64(data,52)),std::to_string(little64(data,4))+" "+std::to_string(little64(data,12))+" "+std::to_string(std::bit_cast<std::int64_t>(little64(data,60)))};
+        std::bit_cast<std::int64_t>(little64(data,52)),std::move(revision)};
 }
 std::string path_join(std::string_view base,std::string_view child){
     if(child.empty()||child=="."||child==".."||child.find('/')!=child.npos||child.find('\0')!=child.npos)protocol("Invalid device directory entry");
@@ -191,7 +199,9 @@ RemoteObject parse_stat(std::string_view id,std::string_view name,std::string_vi
     if(parts.size()!=6)protocol("Invalid Android stat response");
     auto mode=integer<unsigned>(parts[0],16)&0170000u;
     if(mode!=0040000u&&mode!=0100000u)throw DeviceFailure(DeviceError::unsupported,"Android object is not a regular file or directory");
-    return {std::string(id),std::string(name),mode==0040000u,mode==0040000u?0:integer<std::uint64_t>(parts[1]),integer<std::int64_t>(parts[2]),std::string(parts[3])+" "+std::string(parts[4])+" "+std::string(parts[5])};
+    auto revision=std::string(parts[3])+" "+std::string(parts[4]);
+    if(mode!=0040000u)revision+=" "+std::string(parts[5]);
+    return {std::string(id),std::string(name),mode==0040000u,mode==0040000u?0:integer<std::uint64_t>(parts[1]),integer<std::int64_t>(parts[2]),std::move(revision)};
 }
 class Adb final:public DeviceProvider {
 public:
@@ -230,12 +240,32 @@ public:
             // empty result using the shell so an inaccessible folder is not reported as empty.
             if(!result.empty())return result;
         }
-        // NUL-delimited names and numeric metadata preserve all filename bytes.
-        const auto command="p="+adb_shell_quote(parent)+"; [ -d \"$p\" ] && [ -r \"$p\" ] && [ -x \"$p\" ] || exit 77; "
-            "for f in \"$p\"/* \"$p\"/.[!.]* \"$p\"/..?*; do "
-            "[ -e \"$f\" ] || continue; "
-            "m=$(stat -L -c '%f %s %Y %d %i %Z' \"$f\" 2>/dev/null) || continue; "
-            "printf '%s\\000%s\\000' \"$" "{f##*/}\" \"$m\"; done";
+        // Batch stat processes while keeping filenames out of its line-delimited output.
+        // A failed batch is retried one file at a time to retain readable entries.
+        const auto command="p="+adb_shell_quote(parent)+R"(; [ -d "$p" ] && [ -r "$p" ] && [ -x "$p" ] || exit 77;
+LC_ALL=C; export LC_ALL; nl='
+';
+emit() {
+    [ "$#" -gt 0 ] || return 0;
+    if m=$(stat -L -c '%f %s %Y %d %i %Z' "$@" 2>/dev/null); then
+        for f; do
+            printf '%s\000%s\000' "${f##*/}" "${m%%"$nl"*}";
+            m=${m#*"$nl"};
+        done;
+    else
+        for f; do
+            m=$(stat -L -c '%f %s %Y %d %i %Z' "$f" 2>/dev/null) || continue;
+            printf '%s\000%s\000' "${f##*/}" "$m";
+        done;
+    fi;
+}
+set --; bytes=0;
+for f in "$p"/* "$p"/.[!.]* "$p"/..?*; do
+    [ -e "$f" ] || continue;
+    set -- "$@" "$f"; bytes=$((bytes+${#f}+1));
+    if [ "$#" -ge 64 ] || [ "$bytes" -ge 32768 ]; then emit "$@"; set --; bytes=0; fi;
+done;
+emit "$@")";
         auto data=shell(device,command,32u<<20);
         auto parts=fields(data,'\0');if(parts.empty()||!parts.back().empty()||parts.size()%2!=1)protocol("Incomplete Android directory record");
         std::vector<RemoteObject> result;result.reserve(parts.size()/2);
@@ -252,7 +282,7 @@ public:
             if(offset>std::numeric_limits<std::uint64_t>::max()-size)throw std::out_of_range("Android read offset");
             auto cmd="dd if="+adb_shell_quote(object)+" bs=262144 iflag=skip_bytes,count_bytes skip="+std::to_string(offset)+" count="+std::to_string(size)+" status=none";
             auto data=shell(device,cmd,size);
-            if(data.size()!=size)throw DeviceFailure(DeviceError::offline,"Android file ended before the requested byte range");
+            if(data.size()!=size)throw DeviceFailure(DeviceError::missing,"Android file ended before the requested byte range");
             std::memcpy(output.data(),data.data(),size);offset+=size;output=output.subspan(size);
         }
     }
@@ -288,6 +318,9 @@ private:
     }
     RemoteObject sync_stat(Connection& c,std::string_view path){
         sync_request(c,"STA2",path);
+        return read_sync_stat(c,path);
+    }
+    RemoteObject read_sync_stat(Connection& c,std::string_view path){
         if(sync_header(c)!="STA2")protocol("Invalid ADB stat packet");
         return sync_metadata(path,name_of(path),c.read_string(68));
     }
@@ -313,10 +346,19 @@ private:
             try{result.push_back(sync_metadata(child,name,metadata));}
             catch(const DeviceFailure& e){if(e.code()!=DeviceError::unsupported)throw;}
         }
-        for(const auto& symlink_path:symlinks){
-            if(symlink_path.size()>1024)continue;
-            try{result.push_back(sync_stat(c,symlink_path));}
-            catch(const DeviceFailure& e){if(e.code()!=DeviceError::permission&&e.code()!=DeviceError::missing&&e.code()!=DeviceError::unsupported)throw;}
+        // Bounded groups avoid one transport round trip for each symbolic link.
+        for(std::size_t begin=0;begin<symlinks.size();){
+            auto end=std::min(begin+32,symlinks.size());
+            std::string requests;
+            for(auto i=begin;i<end;++i)if(symlinks[i].size()<=1024)requests+=sync_request_bytes("STA2",symlinks[i]);
+            c.write(requests);
+            for(auto i=begin;i<end;++i){
+                const auto& symlink_path=symlinks[i];
+                if(symlink_path.size()>1024)continue;
+                try{result.push_back(read_sync_stat(c,symlink_path));}
+                catch(const DeviceFailure& e){if(e.code()!=DeviceError::permission&&e.code()!=DeviceError::missing&&e.code()!=DeviceError::unsupported)throw;}
+            }
+            begin=end;
         }
         return result;
     }

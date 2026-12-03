@@ -83,6 +83,7 @@ jobs:
           if($LASTEXITCODE){exit $LASTEXITCODE}
           ctest --test-dir build/architecture --output-on-failure --parallel $jobs
           if($LASTEXITCODE){exit $LASTEXITCODE}
+          Get-Content build/architecture/Testing/Temporary/LastTest.log | Where-Object { $_ -match '^(METRIC |PASS MTP |PASS WinFsp)' }
       - name: Restore verified 7-Zip test installer
         uses: actions/cache@v6
         with:

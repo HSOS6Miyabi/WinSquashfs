@@ -91,6 +91,7 @@ if (!$SkipCoreTests) {
     Invoke-Checked cmake (@('-S','native/cpp','-B',$test,'-DARCHIVEFS_WITH_DWARFS=OFF','-DBUILD_TESTING=ON','-DVCPKG_MANIFEST_MODE=OFF')+$flags)
     Invoke-Checked cmake @('--build',$test,'--parallel',"$jobs")
     Invoke-Checked ctest @('--test-dir',$test,'--output-on-failure','--parallel',"$jobs")
+    Get-Content (Join-Path $test 'Testing/Temporary/LastTest.log') | Where-Object { $_ -match '^(METRIC |PASS MTP |PASS WinFsp)' }
 }
 if ($Stage -eq 'Tests') { return }
 Invoke-Checked cmake (@('-S','native/cpp','-B',$build,'-DARCHIVEFS_WITH_DWARFS=ON','-DBUILD_TESTING=OFF','-DARCHIVEFS_BUILD_BENCHMARKS=ON','-DVCPKG_MANIFEST_MODE=OFF',"-DCMAKE_PREFIX_PATH=$prefix")+$flags)

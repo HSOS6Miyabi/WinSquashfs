@@ -53,6 +53,7 @@ private:
 struct ProjectionInfo {bool directory;std::uint64_t size;std::int64_t modified;std::uint64_t index;bool unavailable=false;std::optional<std::int64_t> accessed{};};
 class Projection;
 struct RemoteFileState;
+struct DeviceNodeState;
 struct ProjectedNode {
     std::u16string name,path;
     std::filesystem::path physical;
@@ -63,6 +64,7 @@ struct ProjectedNode {
     bool synthetic=false;
     std::shared_ptr<const RandomAccessSource> source;
     std::string device_id,object_id;
+    std::shared_ptr<const DeviceNodeState> device;
     std::shared_ptr<RemoteFileState> remote;
     std::shared_ptr<Projection> route;
     std::shared_ptr<const ProjectedNode> routed;
@@ -78,6 +80,7 @@ class Projection {
 public:
     virtual ~Projection()=default;
     virtual ProjectedNodePtr open(std::u16string_view path)const=0;
+    virtual ProjectedNodePtr open_metadata(std::u16string_view path)const{return open(path);}
     virtual std::vector<ProjectedNodePtr> list(const ProjectedNodePtr& directory)const=0;
     virtual std::uint64_t capacity()const=0;
     virtual void validate(const ProjectedNodePtr& node)const;

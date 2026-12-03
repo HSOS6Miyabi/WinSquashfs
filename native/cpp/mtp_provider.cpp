@@ -17,6 +17,7 @@
 #include <atomic>
 #include <chrono>
 #include <cstring>
+#include <functional>
 #include <iostream>
 #include <map>
 #include <set>
@@ -36,6 +37,10 @@ using Clock=std::chrono::steady_clock;
 using namespace std::chrono_literals;
 constexpr std::size_t max_message=32u<<20;
 constexpr std::size_t max_read=8u<<20;
+constexpr std::size_t enumeration_batch=512;
+constexpr auto bulk_idle_timeout=10s;
+constexpr auto bulk_total_timeout=10min;
+constexpr auto bulk_retry_delay=30s;
 std::wstring wide(std::string_view utf8){auto s=to_utf16(utf8);return {s.begin(),s.end()};}
 std::string utf8(std::wstring_view value){return to_utf8(std::u16string(value.begin(),value.end()));}
 [[noreturn]] void failure(DeviceError kind,std::string message){throw DeviceFailure(kind,std::move(message));}
@@ -118,27 +123,70 @@ RemoteObject parse(IPortableDeviceValues* v){
 }
 class BulkCallback final:public RuntimeClass<RuntimeClassFlags<ClassicCom>,IPortableDevicePropertiesBulkCallback> {
 public:
-    BulkCallback():event_(CreateEventW(nullptr,TRUE,FALSE,nullptr)){}
+    BulkCallback():event_(CreateEventW(nullptr,FALSE,FALSE,nullptr)){}
     HANDLE event()const{return event_.h;}
     HRESULT STDMETHODCALLTYPE OnStart(REFGUID)override{return S_OK;}
     HRESULT STDMETHODCALLTYPE OnProgress(REFGUID,IPortableDeviceValuesCollection* values)override{
         try{
+            if(!values)return E_POINTER;
             DWORD n=0;auto hr=values->GetCount(&n);if(FAILED(hr))return hr;
             std::lock_guard lock(mutex_);
-            for(DWORD i=0;i<n;++i){ComPtr<IPortableDeviceValues> item;if(SUCCEEDED(values->GetAt(i,item.GetAddressOf()))){try{auto entry=parse(item.Get());items_[entry.id]=std::move(entry);}catch(DeviceFailure const&){}}}
+            if(!accepting_)return HRESULT_FROM_WIN32(ERROR_CANCELLED);
+            bool progress=false;
+            for(DWORD i=0;i<n;++i){
+                ComPtr<IPortableDeviceValues> item;if(FAILED(values->GetAt(i,item.GetAddressOf()))||!item)continue;
+                auto id=string_value(item.Get(),WPD_OBJECT_ID);if(id.empty())continue;
+                auto& merged=items_[id];if(!merged)merged=create<IPortableDeviceValues>(CLSID_PortableDeviceValues);
+                DWORD count=0;check(item->GetCount(&count),"Count portable device properties");
+                // WPD can return one object's properties in several OnProgress calls.
+                for(DWORD j=0;j<count;++j){
+                    PROPERTYKEY key{};PROPVARIANT value;PropVariantInit(&value);
+                    auto fetched=item->GetAt(j,&key,&value);
+                    if(SUCCEEDED(fetched)&&value.vt!=VT_ERROR){
+                        auto copied=merged->SetValue(key,&value);PropVariantClear(&value);
+                        check(copied,"Collect portable device properties");progress=true;
+                    }else PropVariantClear(&value);
+                }
+            }
+            if(progress&&event_)SetEvent(event_.h);
             return S_OK;
         }catch(...){return E_FAIL;}
     }
-    HRESULT STDMETHODCALLTYPE OnEnd(REFGUID,HRESULT status)override{status_.store(status);if(event_)SetEvent(event_.h);return S_OK;}
-    HRESULT status()const{return status_.load();}
-    std::map<std::string,RemoteObject> take(){std::lock_guard lock(mutex_);return std::move(items_);}
+    HRESULT STDMETHODCALLTYPE OnEnd(REFGUID,HRESULT status)override{status_.store(status);finished_.store(true);if(event_)SetEvent(event_.h);return S_OK;}
+    bool finished()const{return finished_.load();}
+    HRESULT wait(const std::function<void()>& progress){
+        const auto limit=Clock::now()+bulk_total_timeout;
+        auto deadline=std::min(limit,Clock::now()+bulk_idle_timeout);
+        while(!finished()){
+            auto now=Clock::now();if(now>=deadline)return HRESULT_FROM_WIN32(ERROR_TIMEOUT);
+            auto remaining=std::chrono::duration_cast<std::chrono::milliseconds>(deadline-now);
+            auto result=WaitForSingleObject(event_.h,static_cast<DWORD>(std::max<std::int64_t>(remaining.count(),1)));
+            if(result==WAIT_FAILED)return HRESULT_FROM_WIN32(GetLastError());
+            if(result==WAIT_OBJECT_0){
+                deadline=std::min(limit,Clock::now()+bulk_idle_timeout);
+                if(progress)progress();
+            }
+        }
+        return status_.load();
+    }
+    std::map<std::string,RemoteObject> take(){
+        std::map<std::string,ComPtr<IPortableDeviceValues>> values;
+        {std::lock_guard lock(mutex_);accepting_=false;values=std::move(items_);}
+        std::map<std::string,RemoteObject> result;
+        for(auto& [id,value]:values){try{result.emplace(id,parse(value.Get()));}catch(DeviceFailure const&){}}
+        return result;
+    }
 private:
-    Handle event_;std::atomic<HRESULT> status_{E_FAIL};std::mutex mutex_;std::map<std::string,RemoteObject> items_;
+    Handle event_;std::atomic<HRESULT> status_{E_FAIL};std::atomic<bool> finished_{false};
+    std::mutex mutex_;bool accepting_=true;std::map<std::string,ComPtr<IPortableDeviceValues>> items_;
 };
 class Session {
 public:
+    Session()=default;
+    Session(IPortableDeviceContent* content,IPortableDeviceProperties* properties):content_(content),properties_(properties){}
     void connect(std::string const& device){
         if(id_==device&&device_)return;
+        requested_.Reset();bulk_.Reset();bulk_checked_=false;bulk_retry_at_={};
         streams_.clear();resources_.Reset();properties_.Reset();content_.Reset();device_.Reset();id_.clear();
         auto instance=create<IPortableDevice>(CLSID_PortableDeviceFTM);
         auto client=create<IPortableDeviceValues>(CLSID_PortableDeviceValues);
@@ -154,37 +202,47 @@ public:
         device_=std::move(instance);content_=std::move(content);properties_=std::move(properties);resources_=std::move(resources);id_=device;
     }
     RemoteObject stat(std::string_view id){
-        auto requested=keys();ComPtr<IPortableDeviceValues> value;
-        check(properties_->GetValues(wide(id).c_str(),requested.Get(),value.GetAddressOf()),"Get portable device object properties");
+        ComPtr<IPortableDeviceValues> value;
+        check(properties_->GetValues(wide(id).c_str(),requested_keys(),value.GetAddressOf()),"Get portable device object properties");
         return parse(value.Get());
     }
-    std::vector<RemoteObject> list(std::string_view id){
+    std::vector<RemoteObject> list(std::string_view id,const std::function<void()>& progress={}){
         ComPtr<IEnumPortableDeviceObjectIDs> iterator;
         check(content_->EnumObjects(0,wide(id).c_str(),nullptr,iterator.GetAddressOf()),"Enumerate portable device objects");
         std::vector<std::string> ids;
         for(;;){
-            std::array<PWSTR,128> names{};DWORD count=0;auto hr=iterator->Next(static_cast<DWORD>(names.size()),names.data(),&count);
-            struct Free{std::array<PWSTR,128>& values;~Free(){for(auto item:values)CoTaskMemFree(item);}}free{names};
+            std::array<PWSTR,enumeration_batch> names{};DWORD count=0;auto hr=iterator->Next(static_cast<DWORD>(names.size()),names.data(),&count);
+            struct Free{std::array<PWSTR,enumeration_batch>& values;~Free(){for(auto item:values)CoTaskMemFree(item);}}free{names};
             check(hr,"Enumerate portable device object identifiers");
             for(DWORD i=0;i<count&&i<names.size();++i)if(names[i])ids.push_back(utf8(names[i]));
             if(ids.size()>1000000)failure(DeviceError::protocol,"Portable device directory is too large");
+            if(count&&progress)progress();
             if(hr==S_FALSE||!count)break;
         }
         std::map<std::string,RemoteObject> bulk_result;
-        ComPtr<IPortableDevicePropertiesBulk> bulk;
-        if(SUCCEEDED(properties_.As(&bulk))&&!ids.empty()){
+        if(!ids.empty()&&!bulk_checked_){properties_.As(&bulk_);bulk_checked_=true;}
+        if(bulk_&&!ids.empty()&&Clock::now()>=bulk_retry_at_){
             auto collection=create<IPortableDevicePropVariantCollection>(CLSID_PortableDevicePropVariantCollection);
             for(auto& object:ids){auto value=wide(object);PROPVARIANT variant;PropVariantInit(&variant);variant.vt=VT_LPWSTR;variant.pwszVal=value.data();check(collection->Add(&variant),"Queue portable device identifier");}
-            auto callback=Make<BulkCallback>();auto requested=keys();GUID context{};
-            if(callback&&callback->event()&&SUCCEEDED(bulk->QueueGetValuesByObjectList(collection.Get(),requested.Get(),callback.Get(),&context))&&SUCCEEDED(bulk->Start(context))){
-                if(WaitForSingleObject(callback->event(),10000)==WAIT_OBJECT_0&&SUCCEEDED(callback->status()))bulk_result=callback->take();
-                else bulk->Cancel(context);
+            auto callback=Make<BulkCallback>();GUID context{};
+            if(callback&&callback->event()){
+                auto hr=bulk_->QueueGetValuesByObjectList(collection.Get(),requested_keys(),callback.Get(),&context);
+                bool queued=SUCCEEDED(hr);
+                if(queued)hr=bulk_->Start(context);
+                if(SUCCEEDED(hr))hr=callback->wait(progress);
+                bulk_result=callback->take();
+                if(FAILED(hr)){
+                    if(queued&&!callback->finished())bulk_->Cancel(context);
+                    if(hr==E_NOTIMPL||hr==E_NOINTERFACE||hr==HRESULT_FROM_WIN32(ERROR_NOT_SUPPORTED))bulk_.Reset();
+                    else bulk_retry_at_=Clock::now()+bulk_retry_delay;
+                }
             }
         }
         std::vector<RemoteObject> result;result.reserve(ids.size());
         for(auto& object:ids){
             if(auto it=bulk_result.find(object);it!=bulk_result.end()){result.push_back(std::move(it->second));continue;}
             try{result.push_back(stat(object));}catch(DeviceFailure const& e){if(e.code()!=DeviceError::missing&&e.code()!=DeviceError::unsupported)throw;}
+            if(progress)progress();
         }
         return result;
     }
@@ -218,13 +276,13 @@ public:
                 if(!positioned){
                     if(offset<state.position)reopen();
                     std::vector<std::byte> scratch(std::clamp<std::size_t>(state.buffer,64u<<10,4u<<20));
-                    while(state.position<offset){auto amount=static_cast<ULONG>(std::min<std::uint64_t>(scratch.size(),offset-state.position));ULONG got=0;check(state.stream->Read(scratch.data(),amount,&got),"Seek portable device stream");if(!got||got>amount)failure(DeviceError::offline,"Portable device stream ended while seeking");state.position+=got;report();}
+                    while(state.position<offset){auto amount=static_cast<ULONG>(std::min<std::uint64_t>(scratch.size(),offset-state.position));ULONG got=0;check(state.stream->Read(scratch.data(),amount,&got),"Seek portable device stream");if(!got)failure(DeviceError::missing,"Portable device stream ended while seeking");if(got>amount)failure(DeviceError::protocol,"Portable device stream returned an invalid byte count");state.position+=got;report();}
                 }
             }
             std::vector<std::byte> result(size);std::size_t done=0;
             while(done<size){auto amount=static_cast<ULONG>(std::min<std::size_t>(size-done,std::clamp<std::size_t>(state.buffer,64u<<10,4u<<20)));ULONG got=0;
                 check(state.stream->Read(result.data()+done,amount,&got),"Read portable device stream");
-                if(!got||got>amount)failure(DeviceError::offline,"Portable device stream ended unexpectedly");state.position+=got;done+=got;report();}
+                if(!got)failure(DeviceError::missing,"Portable device stream ended unexpectedly");if(got>amount)failure(DeviceError::protocol,"Portable device stream returned an invalid byte count");state.position+=got;done+=got;report();}
             report(true);
             return result;
         }catch(...){streams_.erase(object);throw;}
@@ -234,8 +292,12 @@ private:
     std::string id_;
     ComPtr<IPortableDevice> device_;ComPtr<IPortableDeviceContent> content_;
     ComPtr<IPortableDeviceProperties> properties_;ComPtr<IPortableDeviceResources> resources_;
+    ComPtr<IPortableDeviceKeyCollection> requested_;ComPtr<IPortableDevicePropertiesBulk> bulk_;
+    bool bulk_checked_=false;Clock::time_point bulk_retry_at_{};
     std::map<std::string,Stream> streams_;
+    IPortableDeviceKeyCollection* requested_keys(){if(!requested_)requested_=keys();return requested_.Get();}
 };
+#ifndef ARCHIVEFS_MTP_LISTING_TEST
 struct Response{Json meta;std::vector<std::byte> bytes;};
 void write_all(HANDLE pipe,const void* raw,std::size_t size){
     auto p=static_cast<const std::byte*>(raw);
@@ -281,6 +343,9 @@ public:
                 if(length>max_message)failure(DeviceError::protocol,"Portable device response is too large");
                 std::string metadata(length,'\0');timed_read(output_.h,process_.h,metadata.data(),metadata.size(),deadline,stop_);
                 meta=Json::parse(metadata);
+                if(meta.value("progress",false)){
+                    deadline=std::min(absolute,Clock::now()+30s);continue;
+                }
                 if(!meta.contains("seek"))break;
                 if(progress)progress(meta.at("seek").get<std::uint64_t>());
                 // Keep a bounded idle deadline while a sequential device is making progress.
@@ -386,7 +451,9 @@ private:
         auto result=std::make_shared<Worker>(stop_.get_token());workers_.emplace(std::move(id),Entry{result,now});return result;
     }
 };
+#endif
 }
+#ifndef ARCHIVEFS_MTP_LISTING_TEST
 std::shared_ptr<DeviceProvider> make_mtp_provider(){return std::make_shared<Mtp>();}
 int run_mtp_worker(){
     if(FAILED(CoInitializeEx(nullptr,COINIT_MULTITHREADED)))return 1;
@@ -409,7 +476,18 @@ int run_mtp_worker(){
                     result["result"]=std::move(values);
                 }else{
                     session.connect(request.at("device").get<std::string>());auto object=request.at("object").get<std::string>();
-                    if(op=="list"){auto values=Json::array();for(auto& item:session.list(object))values.push_back(to_json(item));result["result"]=std::move(values);}
+                    if(op=="list"){
+                        auto reported=Clock::time_point::min();
+                        auto progress=[&]{
+                            auto now=Clock::now();if(reported!=Clock::time_point::min()&&now-reported<250ms)return;
+                            const auto text=Json{{"progress",true}}.dump();auto size=static_cast<std::uint32_t>(text.size());
+                            std::cout.write(reinterpret_cast<const char*>(&size),sizeof(size));
+                            std::cout.write(text.data(),static_cast<std::streamsize>(text.size()));std::cout.flush();
+                            if(!std::cout)failure(DeviceError::offline,"Portable device progress pipe closed");
+                            reported=now;
+                        };
+                        auto values=Json::array();for(auto& item:session.list(object,progress))values.push_back(to_json(item));result["result"]=std::move(values);
+                    }
                     else if(op=="stat")result["result"]=to_json(session.stat(object));
                     else if(op=="read"){
                         auto seek=[](std::uint64_t position){
@@ -435,4 +513,5 @@ int run_mtp_worker(){
         }
     }catch(...){return 1;}
 }
+#endif
 }

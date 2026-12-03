@@ -2,6 +2,8 @@
 #include "../device_provider.hpp"
 #include <algorithm>
 #include <array>
+#include <charconv>
+#include <chrono>
 #include <future>
 #include <iostream>
 #include <stdexcept>
@@ -36,6 +38,23 @@ int main(int argc,char** argv) {
         std::string serial=argv[1], parent=argv[2];
         auto devices=provider->devices();
         check(std::any_of(devices.begin(),devices.end(),[&](const auto& d){return d.id==serial&&d.state=="device";}),"Requested device is not online");
+        const auto large_path=parent+"/large";
+        const auto list_started=std::chrono::steady_clock::now();
+        const auto large_entries=provider->children(serial,large_path);
+        const auto list_elapsed=std::chrono::steady_clock::now()-list_started;
+        check(large_entries.size()==2000,"Large directory entry count incorrect");
+        std::array<bool,2000> listed{};
+        for(const auto& entry:large_entries){
+            check(entry.name.starts_with("file-")&&entry.name.ends_with(".bin"),"Large directory filename incorrect");
+            const auto index_text=std::string_view(entry.name).substr(5,entry.name.size()-9);
+            unsigned index=0;
+            const auto parsed=std::from_chars(index_text.data(),index_text.data()+index_text.size(),index);
+            check(parsed.ec==std::errc{}&&parsed.ptr==index_text.data()+index_text.size()&&index<listed.size(),"Large directory file index incorrect");
+            check(!listed[index],"Duplicate large directory entry");listed[index]=true;
+            check(entry.id==large_path+"/"+entry.name&&!entry.directory&&entry.size==5&&entry.modified>0&&!entry.revision.empty(),"Large directory metadata incorrect");
+        }
+        std::cout<<"PASS actual adbd 2000-file directory ("<<mode<<"): "
+            <<std::chrono::duration<double,std::milli>(list_elapsed).count()<<" ms\n";
         auto entries=provider->children(serial,parent);
         auto lookup=[&](std::string_view name)->RemoteObject {
             auto found=std::find_if(entries.begin(),entries.end(),[&](const auto& o){return o.name==name;});

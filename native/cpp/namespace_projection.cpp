@@ -21,6 +21,11 @@ public:
         auto [name,p,rest]=resolve(path);if(!p)return {};
         auto node=p->open(rest);return node?wrap(name,p,node):ProjectedNodePtr{};
     }
+    ProjectedNodePtr open_metadata(std::u16string_view path)const override{
+        if(path.empty()||path==u"\\")return open(path);
+        auto [name,p,rest]=resolve(path);if(!p)return {};
+        auto node=p->open_metadata(rest);return node?wrap(name,p,node):ProjectedNodePtr{};
+    }
     std::vector<ProjectedNodePtr> list(const ProjectedNodePtr& node)const override{
         if(!node)throw std::invalid_argument("Missing namespace node");
         std::vector<ProjectedNodePtr> result;
