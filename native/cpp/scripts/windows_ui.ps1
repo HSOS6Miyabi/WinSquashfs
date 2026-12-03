@@ -63,10 +63,11 @@ function Browser-MenuItem($w,[string]$id){
   $y=[int]($bounds.Bottom-16)
   [WindowCapture]::RightClick($x,$y)
   $desktop=[System.Windows.Automation.AutomationElement]::RootElement
-  $condition=New-Object System.Windows.Automation.PropertyCondition([System.Windows.Automation.AutomationElement]::AutomationIdProperty,$id)
+  $processCondition=New-Object System.Windows.Automation.PropertyCondition([System.Windows.Automation.AutomationElement]::ProcessIdProperty,$p.Id)
   return Wait-Until {
-    foreach($element in $desktop.FindAll([System.Windows.Automation.TreeScope]::Descendants,$condition)){
-      if($element.Current.ProcessId -eq $p.Id -and !$element.Current.IsOffscreen){return $element}
+    foreach($window in $desktop.FindAll([System.Windows.Automation.TreeScope]::Children,$processCondition)){
+      $element=Find-Id $window $id
+      if($element -and !$element.Current.IsOffscreen){return $element}
     }
   } "browser context menu item $id" 8
 }
@@ -675,9 +676,10 @@ try{
   [WindowCapture]::RightClick([int](($entryBounds.Left+$entryBounds.Right)/2),[int](($entryBounds.Top+$entryBounds.Bottom)/2))
   $menuItem=Wait-Until {
     $desktop=[System.Windows.Automation.AutomationElement]::RootElement
-    $condition=New-Object System.Windows.Automation.PropertyCondition([System.Windows.Automation.AutomationElement]::AutomationIdProperty,'BrowserExtractSelected')
-    foreach($element in $desktop.FindAll([System.Windows.Automation.TreeScope]::Descendants,$condition)){
-      if($element.Current.ProcessId -eq $p.Id -and !$element.Current.IsOffscreen){return $element}
+    $processCondition=New-Object System.Windows.Automation.PropertyCondition([System.Windows.Automation.AutomationElement]::ProcessIdProperty,$p.Id)
+    foreach($window in $desktop.FindAll([System.Windows.Automation.TreeScope]::Children,$processCondition)){
+      $element=Find-Id $window 'BrowserExtractSelected'
+      if($element -and !$element.Current.IsOffscreen){return $element}
     }
   } 'selected-file browser context menu'
   if(!$menuItem.Current.IsEnabled){throw 'Right-clicked file did not enable Extract selected'}
