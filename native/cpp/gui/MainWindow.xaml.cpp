@@ -144,7 +144,7 @@ void management_split_columns(Grid const& grid,bool wide,double left_weight,doub
         }
     }
 }
-Grid management_split(UIElement const& left,UIElement const& right,double threshold=1040,double left_weight=0.82,double right_weight=1.18){
+Grid management_split(UIElement const& left,UIElement const& right,double threshold=1040,double left_weight=0.9,double right_weight=1.1){
     Grid grid;grid.ColumnSpacing(14);grid.RowSpacing(12);
     for(auto const& element:{left,right}){
         if(auto field=element.try_as<FrameworkElement>())field.HorizontalAlignment(HorizontalAlignment::Stretch);
@@ -608,7 +608,7 @@ void MainWindow::mount_page(){
     mount_list_=identify(ListView(),L"MountedList");mount_list_.MinHeight(72);mount_list_.MaxHeight(320);mount_list_.HorizontalContentAlignment(HorizontalAlignment::Stretch);
     mounted.Children().Append(mount_list_);
 
-    auto controls=panel();controls.Children().Append(label(tr(L"Mount and volume actions",L"挂载与卷操作"),18));
+    auto controls=panel();controls.Children().Append(label(tr(L"Settings and actions",L"设置与操作"),18));
     drive_choice_=identify(combo(tr(L"Drive letter",L"盘符"),{tr(L"Automatic",L"自动")}),L"DriveChoice");refresh_drive_choices();
     auto mount=button(tr(L"Mount archive",L"挂载存档"),[this]{try{auto p=pick(false,false,false,true);if(!p.empty())mount_path(p.front(),drive_choice_.SelectedIndex()>0?u16(unbox_value<hstring>(drive_choice_.SelectedItem())):std::u16string{});}catch(...){report(std::current_exception());}},L"MountOtherImage");accent(mount);mount.VerticalAlignment(VerticalAlignment::Bottom);
     mount_open_button_=button(tr(L"Open",L"打开"),[this]{auto i=mount_list_.SelectedIndex();if(i>=0&&static_cast<size_t>(i)<mounts_.size())try{open_in_explorer(mounts_[i]->drive()+u"\\");}catch(...){report(std::current_exception());}},L"OpenMountedImage");mount_open_button_.VerticalAlignment(VerticalAlignment::Bottom);
@@ -618,7 +618,7 @@ void MainWindow::mount_page(){
     controls.Children().Append(remote_grid({mount_open_button_,mount_eject_button_},2,150));
 
     mount_list_.SelectionChanged([this](auto const&,auto const&){auto i=mount_list_.SelectedIndex();bool valid=i>=0&&static_cast<size_t>(i)<mounts_.size();mount_open_button_.IsEnabled(valid);mount_eject_button_.IsEnabled(valid);});
-    auto split=identify(management_split(remote_card(mounted),remote_card(controls),1000,0.9,1.1),L"MountManagementSplit");
+    auto split=identify(management_split(remote_card(mounted),remote_card(controls)),L"MountManagementSplit");
     children.Append(split);
     refresh_mounts();
 }
@@ -662,7 +662,7 @@ void MainWindow::unc_page(){
     auto alias_expander=identify(Expander(),L"ExtraShareEditor");alias_expander.Header(box_value(tr(L"Additional directory aliases",L"其他目录别名")));alias_expander.Content(alias_editor);left.Children().Append(alias_expander);
     left.Children().Append(label(L"\\\\afr$\\path\\image.squashfs\n\\\\afr$\\UNC\\server\\share\\image.dwarfs\n\\\\afr$\\C\\image.erofs"));
 
-    auto right=panel();right.Children().Append(label(tr(L"UNC settings",L"UNC 设置"),18));
+    auto right=panel();right.Children().Append(label(tr(L"Settings and actions",L"设置与操作"),18));
     Grid root_row;root_row.ColumnSpacing(8);ColumnDefinition root_column;root_column.Width(GridLength{1,GridUnitType::Star});root_row.ColumnDefinitions().Append(root_column);ColumnDefinition browse_column;browse_column.Width(GridLength{1,GridUnitType::Auto});root_row.ColumnDefinitions().Append(browse_column);root_row.Children().Append(root);
     auto browse_root=button(tr(L"Browse",L"浏览"),[this,root]{try{auto p=pick(true);if(!p.empty())root.Text(text(p.front().u16string()));}catch(...){report(std::current_exception());}},L"BrowseUncRoot");browse_root.VerticalAlignment(VerticalAlignment::Bottom);Grid::SetColumn(browse_root,1);root_row.Children().Append(browse_root);
     right.Children().Append(root_row);right.Children().Append(alias);
@@ -678,7 +678,7 @@ void MainWindow::unc_page(){
     right.Children().Append(drives);right.Children().Append(login);right.Children().Append(tray);right.Children().Append(language);
     identify(root,L"UncRoot");identify(alias,L"UncAlias");identify(drives,L"UncDrives");identify(login,L"UncLogin");identify(language,L"LanguageChoice");
 
-    auto split=identify(management_split(remote_card(left),remote_card(right),1040,0.9,1.1),L"UncManagementSplit");children.Append(split);
+    auto split=identify(management_split(remote_card(left),remote_card(right)),L"UncManagementSplit");children.Append(split);
 
     auto row=panel(true);
     row.Children().Append(button(tr(L"Save and apply",L"保存并应用"),[=,this]{try{auto s=settings_;s.root=fs::path(u16(root.Text()));s.alias=u16(alias.Text());s.idle_seconds=number(idle,86400);s.max_idle_images=number(max,1024);s.cache_mib=number(memory,4096);s.total_cache_mib=number(total_memory,4096);s.include_drives=checked(drives);s.start_at_login=checked(login);s.show_tray_icon=checked(tray);s.language=selected_text(language);s.extra_shares=*extra;run([this,s,state](std::stop_token t){bool running=agent_running();s.save();if(running){stop_agent(t);start_agent(t);}return [this,s,state]{settings_=s;state.Text(agent_running()?tr(L"Running",L"运行中"):tr(L"Stopped",L"已停止"));};},tr(L"Applying settings",L"正在应用设置"));}catch(...){report(std::current_exception());}},L"ApplyUnc"));
@@ -722,10 +722,10 @@ void MainWindow::device_page(){
     add_root_action(u"adb.r",tr(L"Open ADB Root files",L"打开 ADB Root 文件"),L"OpenAdbRoot");
     left.Children().Append(responsive_grid(root_actions,3,150));
 
-    auto right=panel();right.Children().Append(label(tr(L"Device access settings",L"设备访问设置"),18));
+    auto right=panel();right.Children().Append(label(tr(L"Settings and actions",L"设置与操作"),18));
     right.Children().Append(mtp);right.Children().Append(adb);right.Children().Append(root);right.Children().Append(port);right.Children().Append(notification);
 
-    auto split=identify(management_split(remote_card(left),remote_card(right),1000,1.05,0.95),L"DeviceManagementSplit");children.Append(split);
+    auto split=identify(management_split(remote_card(left),remote_card(right)),L"DeviceManagementSplit");children.Append(split);
 
     page_actions_.Children().Append(refresh_button);
     page_actions_.Children().Append(button(tr(L"Open selected",L"打开选中设备"),[this,list,paths]{
@@ -900,7 +900,7 @@ void MainWindow::remote_page(){
         list.Visibility(Visibility::Collapsed);
     }
     saved.Children().Append(list);auto saved_card=remote_card(saved);
-    auto details=panel();auto title=identify(label(L"",20),L"RemoteSelectedName");
+    auto details=panel();details.Children().Append(label(tr(L"Settings and actions",L"设置与操作"),18));auto title=identify(label(L"",20),L"RemoteSelectedName");
     auto subtitle=identify(label(L""),L"RemoteSelectedDetails");
     details.Children().Append(title);details.Children().Append(subtitle);
     auto path=identify(box(tr(L"UNC path",L"UNC 路径")),L"RemoteUncPath");path.IsReadOnly(true);details.Children().Append(path);
@@ -957,7 +957,7 @@ void MainWindow::remote_page(){
     advanced.HorizontalAlignment(HorizontalAlignment::Stretch);advanced.HorizontalContentAlignment(HorizontalAlignment::Stretch);
     advanced.Content(maintenance);details.Children().Append(advanced);
     auto card=remote_card(details);
-    auto split=identify(management_split(saved_card,card,1020,0.78,1.22),L"RemoteManagementSplit");children.Append(split);
+    auto split=identify(management_split(saved_card,card),L"RemoteManagementSplit");children.Append(split);
     auto refresh=[this,profiles,card,title,subtitle,path,summary,copy_group,copy,retry,copy_from,copy_to,retry_path,advanced](int i){
         remote_selection_=i;
         bool valid=i>=0&&static_cast<std::size_t>(i)<profiles->size();
@@ -1110,7 +1110,7 @@ void MainWindow::remote_editor(std::vector<RemoteConnection> profiles,int index)
     Expander advanced;identify(advanced,L"RemoteAdvanced");advanced.Header(box_value(tr(L"Advanced connection options",L"高级连接选项")));
     advanced.HorizontalAlignment(HorizontalAlignment::Stretch);advanced.HorizontalContentAlignment(HorizontalAlignment::Stretch);advanced.Content(options);right_column.Children().Append(advanced);
     right_column.Children().Append(label(tr(L"Saving applies the settings to the UNC namespace. A running UNC service will briefly restart; pending write data is retained.",L"保存后将应用到 UNC 文件系统。正在运行的 UNC 服务会短暂重启，待上传的写入数据将保留。")));
-    auto editor_split=identify(management_split(left_column,right_column,1040,1.0,1.0),L"RemoteEditorSplit");children.Append(editor_split);
+    auto editor_split=identify(management_split(left_column,right_column),L"RemoteEditorSplit");children.Append(editor_split);
     auto tested_profile=std::make_shared<std::optional<RemoteConnection>>();
     auto save=button(tr(L"Save and apply",L"保存并应用"),[this,read,saved,index,validate]{
         try{auto error=validate();if(!error.empty()){status_.Text(error);return;}auto p=read();auto replacement=*saved;
