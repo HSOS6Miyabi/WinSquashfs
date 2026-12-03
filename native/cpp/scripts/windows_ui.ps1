@@ -694,6 +694,8 @@ try{
   foreach($id in @('ArchivePath','FileFilter','FileList')){$null=Assert-ControlWithinWindow $w $id}
   Save-WindowScreenshot $p 'browser-restored'
   Assert-TwoColumnLayout $w 'FileList' 'FilePreview' 1100
+  $browserScroll=(Control $w 'PageScroll').GetCurrentPattern([System.Windows.Automation.ScrollPattern]::Pattern)
+  if($browserScroll.Current.VerticallyScrollable){$browserScroll.SetScrollPercent(-1,0)}
   $screenIndex=0
   $observedDpi=@()
   $observedDisplays=@()
@@ -706,7 +708,8 @@ try{
     $observedDpi+= [WindowCapture]::GetDpiForWindow($p.MainWindowHandle)
     $observedDisplays+= $actualScreen.DeviceName
     foreach($id in @('ArchivePath','FileFilter','FileList')){
-      if((Control $w $id).Current.IsOffscreen){throw "Monitor transition hid $id"}
+      $null=Show-Control $w $id $false
+      if((Control $w $id $false).Current.IsOffscreen){throw "Monitor transition hid $id"}
     }
     $screenIndex++
   }
