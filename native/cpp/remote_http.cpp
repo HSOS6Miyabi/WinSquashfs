@@ -185,6 +185,24 @@ std::string xml_escape(std::string_view value){
     }
     return result;
 }
+std::string resolve_redirect_url(std::string_view current,std::string_view location,bool path_as_is){
+    struct Url {
+        CURLU* value=curl_url();
+        ~Url(){curl_url_cleanup(value);}
+    } url;
+    if(!url.value)throw std::bad_alloc();
+    auto flags=path_as_is?CURLU_PATH_AS_IS:0u;
+    auto base=std::string(current),target=std::string(location);
+    if(curl_url_set(url.value,CURLUPART_URL,base.c_str(),flags)!=CURLUE_OK)
+        failure(RemoteError::protocol,"Invalid current redirect URL");
+    if(curl_url_set(url.value,CURLUPART_URL,target.c_str(),flags)!=CURLUE_OK)
+        failure(RemoteError::protocol,"Invalid redirect target URL");
+    char* raw=nullptr;
+    if(curl_url_get(url.value,CURLUPART_URL,&raw,0)!=CURLUE_OK||!raw)
+        failure(RemoteError::protocol,"Cannot resolve redirect target URL");
+    struct Free {char* value;~Free(){curl_free(value);}} free{raw};
+    return raw;
+}
 RemoteInput string_input(std::string data){
     return [data=std::move(data)](std::uint64_t offset,std::span<std::byte> out){
         if(offset>data.size())throw std::out_of_range("Upload source offset");
@@ -762,10 +780,10 @@ private:
             if(rc==CURLE_WRITE_ERROR&&t.done){rc=CURLE_OK;if(is_ftp())t.response.status=226;}
             t.response.code=rc;
             if(rc==CURLE_OK&&(is_dav()||is_s3())&&t.response.status>=300&&t.response.status<400){
-                char* target=nullptr;
-                if(curl_easy_getinfo(easy_,CURLINFO_REDIRECT_URL,&target)==CURLE_OK&&target&&*target){
+                auto target=t.response.header("location");
+                if(!target.empty()){
                     if(redirects>=127)failure(RemoteError::protocol,"Remote redirect limit exceeded");
-                    current_url=target;
+                    current_url=resolve_redirect_url(current_url,target,!is_s3());
                     continue;
                 }
             }
