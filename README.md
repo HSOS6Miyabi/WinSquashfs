@@ -6,7 +6,7 @@ A native Windows archive, filesystem-image and remote-filesystem manager. It bro
 
 ## Features
 
-- WinUI 3 interface in English and Simplified Chinese, previews, recursive file search, recent images, appearance settings and drag and drop. The default window targets 1360 × 900 and automatically fits the available Windows work area.
+- WinUI 3 interface in English and Simplified Chinese, previews, recursive file search, recent images, appearance settings and drag and drop. The default window targets 1600 × 1000 and automatically fits the available Windows work area. Management pages switch to a two-column master-detail layout on wide windows and return to a single column when space is limited.
 - Multi-file and directory selection, eight compression presets, format-specific advanced settings, and batch creation and extraction.
 - Native WinFsp read-only mounts for archives and filesystem images, plus writable or read-only remote filesystem projections.
 - WebDAV, S3, FTP, FTPS, SFTP and SCP connections with per-connection authentication, caching, recovery and server-side copy controls.
@@ -91,7 +91,7 @@ S3 connections support AWS S3 and third-party S3-compatible services. The connec
 
 Path-style bucket listing requests use the standard `endpoint/bucket?list-type=2...` form. S3 reads use HTTP Range requests. Objects below the multipart threshold use a normal PUT; larger objects use `CreateMultipartUpload`, numbered part uploads and `CompleteMultipartUpload`. If an upload fails after multipart creation, the client issues `AbortMultipartUpload`. Large or exclusive server-side copies use multipart copy operations when required.
 
-When an S3 service returns an authorization error, the connection test preserves useful server details such as `AccessDenied`, `SignatureDoesNotMatch`, the server message and any reported bucket region. For a third-party service that has no region setting, leave **Signing region** blank and select **Path style** unless the provider explicitly requires virtual-hosted-style addressing.
+When an S3 service returns an authorization error, the connection test preserves useful server details such as `AccessDenied`, `SignatureDoesNotMatch`, the server message and any reported bucket region. WebDAV and S3 follow HTTP 301, 302, 303, 307 and 308 redirects, including redirects to a different host. Redirected requests keep the original credentials, request method and upload body. For a third-party service that has no region setting, leave **Signing region** blank and select **Path style** unless the provider explicitly requires virtual-hosted-style addressing.
 
 WebDAV supports HTTP Range reads and advertised SabreDAV PATCH partial updates; server-specific partial PUT is explicitly opt-in. FTP and FTPS use MLSD listings, REST reads and APPE for append writes. SFTP uses positioned I/O and prefers the negotiated `copy-data` extension for server-side copies. SCP uses SSH commands for positioned access and SCP uploads, with optional authorized non-interactive `sudo`.
 
