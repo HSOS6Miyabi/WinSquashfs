@@ -60,6 +60,11 @@ public static class WindowCapture {
         mouse_event(0x0002,0,0,0,UIntPtr.Zero);
         mouse_event(0x0004,0,0,0,UIntPtr.Zero);
     }
+    public static void RightClick(int x,int y){
+        if(!SetCursorPos(x,y))throw new InvalidOperationException("Cannot position mouse");
+        mouse_event(0x0008,0,0,0,UIntPtr.Zero);
+        mouse_event(0x0010,0,0,0,UIntPtr.Zero);
+    }
     [DllImport("user32.dll")] public static extern IntPtr SetThreadDpiAwarenessContext(IntPtr context);
     [DllImport("user32.dll")] public static extern IntPtr GetWindowDpiAwarenessContext(IntPtr h);
     [DllImport("user32.dll")] public static extern bool AreDpiAwarenessContextsEqual(IntPtr first, IntPtr second);
