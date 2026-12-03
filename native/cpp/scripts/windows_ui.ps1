@@ -695,7 +695,7 @@ try{
   Save-WindowScreenshot $p 'browser-restored'
   Assert-TwoColumnLayout $w 'FileList' 'FilePreview' 1100
   $browserScroll=(Control $w 'PageScroll').GetCurrentPattern([System.Windows.Automation.ScrollPattern]::Pattern)
-  if($browserScroll.Current.VerticallyScrollable){$browserScroll.SetScrollPercent(-1,0)}
+  if($browserScroll.Current.VerticallyScrollable){$browserScroll.SetScrollPercent(-1,0)} # final validation
   $screenIndex=0
   $observedDpi=@()
   $observedDisplays=@()
