@@ -594,19 +594,33 @@ void MainWindow::refresh_mounts(){
     }
     mount_empty_.Visibility(mounts_.empty()?Visibility::Visible:Visibility::Collapsed);
     mount_list_.Visibility(mounts_.empty()?Visibility::Collapsed:Visibility::Visible);
+    mount_list_.Height(std::clamp(12.0+64.0*static_cast<double>(mounts_.size()),72.0,320.0));
     mount_open_button_.IsEnabled(false);mount_eject_button_.IsEnabled(false);
 }
 void MainWindow::mount_page(){
-    body_.Children().Append(label(tr(L"Mounted archives",L"挂载管理"),24));
+    auto children=body_.Children();
+    children.Append(label(tr(L"Mounted archives",L"挂载管理"),24));
+    children.Append(label(tr(L"Manage mounted archives on the left and mount or operate on the selected volume on the right.",L"左侧查看已挂载存档，右侧选择盘符、挂载新存档或操作当前选中的卷。")));
+
+    auto mounted=panel();mounted.Children().Append(label(tr(L"Mounted volumes",L"已挂载的卷"),18));
+    mount_empty_=identify(label(tr(L"No archives are mounted. Select Mount archive to choose a local archive.",L"当前没有已挂载的存档。请选择“挂载存档”选择本地存档。")),L"MountEmpty");
+    mounted.Children().Append(mount_empty_);
+    mount_list_=identify(ListView(),L"MountedList");mount_list_.MinHeight(72);mount_list_.MaxHeight(320);mount_list_.HorizontalContentAlignment(HorizontalAlignment::Stretch);
+    mounted.Children().Append(mount_list_);
+
+    auto controls=panel();controls.Children().Append(label(tr(L"Mount and volume actions",L"挂载与卷操作"),18));
     drive_choice_=identify(combo(tr(L"Drive letter",L"盘符"),{tr(L"Automatic",L"自动")}),L"DriveChoice");refresh_drive_choices();
     auto mount=button(tr(L"Mount archive",L"挂载存档"),[this]{try{auto p=pick(false,false,false,true);if(!p.empty())mount_path(p.front(),drive_choice_.SelectedIndex()>0?u16(unbox_value<hstring>(drive_choice_.SelectedItem())):std::u16string{});}catch(...){report(std::current_exception());}},L"MountOtherImage");accent(mount);mount.VerticalAlignment(VerticalAlignment::Bottom);
     mount_open_button_=button(tr(L"Open",L"打开"),[this]{auto i=mount_list_.SelectedIndex();if(i>=0&&static_cast<size_t>(i)<mounts_.size())try{open_in_explorer(mounts_[i]->drive()+u"\\");}catch(...){report(std::current_exception());}},L"OpenMountedImage");mount_open_button_.VerticalAlignment(VerticalAlignment::Bottom);
     mount_eject_button_=button(tr(L"Eject",L"弹出"),[this]{auto i=mount_list_.SelectedIndex();if(i<0||static_cast<size_t>(i)>=mounts_.size())return;auto m=mounts_[i];run([this,m](std::stop_token){m->unmount();return [this,m]{std::erase(mounts_,m);refresh_mounts();};},tr(L"Ejecting",L"正在弹出"));},L"UnmountImage");mount_eject_button_.VerticalAlignment(VerticalAlignment::Bottom);
-    body_.Children().Append(remote_grid({drive_choice_,mount,mount_open_button_,mount_eject_button_},4,128));
-    mount_empty_=identify(label(tr(L"No archives are mounted. Select Mount archive to choose a local archive.",L"当前没有已挂载的存档。请选择“挂载存档”选择本地存档。")),L"MountEmpty");body_.Children().Append(mount_empty_);
-    mount_list_=identify(ListView(),L"MountedList");mount_list_.MinHeight(72);mount_list_.MaxHeight(320);mount_list_.HorizontalContentAlignment(HorizontalAlignment::Stretch);
+    controls.Children().Append(drive_choice_);
+    controls.Children().Append(mount);
+    controls.Children().Append(remote_grid({mount_open_button_,mount_eject_button_},2,150));
+
     mount_list_.SelectionChanged([this](auto const&,auto const&){auto i=mount_list_.SelectedIndex();bool valid=i>=0&&static_cast<size_t>(i)<mounts_.size();mount_open_button_.IsEnabled(valid);mount_eject_button_.IsEnabled(valid);});
-    body_.Children().Append(mount_list_);refresh_mounts();
+    auto split=identify(management_split(remote_card(mounted),remote_card(controls),1000,0.9,1.1),L"MountManagementSplit");
+    children.Append(split);
+    refresh_mounts();
 }
 void MainWindow::unc_page(){auto children=body_.Children();children.Append(label(tr(L"UNC access",L"UNC 访问"),24));try{settings_=Settings::load();}catch(...){report(std::current_exception());}auto state=identify(label(agent_running()?tr(L"Running",L"运行中"):tr(L"Stopped",L"已停止")),L"UncStatus");children.Append(state);if(!image_.empty()){try{auto unc=Settings::load().unc_path(image_);auto target=identify(box(tr(L"Current archive path",L"当前存档路径"),text(unc)),L"UncImagePath");target.IsReadOnly(true);children.Append(target);auto links=panel(true);links.Children().Append(button(tr(L"Copy UNC path",L"复制 UNC 路径"),[this,unc]{try{Windows::ApplicationModel::DataTransfer::DataPackage d;d.SetText(text(unc));Windows::ApplicationModel::DataTransfer::Clipboard::SetContent(d);}catch(...){report(std::current_exception());}},L"CopyUnc"));links.Children().Append(button(tr(L"Open UNC",L"打开 UNC"),[this]{if(!image_.empty())open_image(image_,4);},L"OpenUnc"));children.Append(links);}catch(...){}}auto root=box(tr(L"Source directory",L"源目录"),text(settings_.root.u16string()));auto alias=box(tr(L"Share name",L"共享名称"),text(settings_.alias));auto idle=numeric(tr(L"Idle timeout (seconds)",L"空闲超时（秒）"),0,86400,settings_.idle_seconds);auto max=numeric(tr(L"Maximum idle archives",L"最大空闲存档数"),0,1024,settings_.max_idle_images);auto memory=numeric(tr(L"Cache per archive (MiB)",L"每个存档的缓存（MiB）"),0,4096,settings_.cache_mib);auto total_memory=numeric(tr(L"Total decoded-data cache (MiB)",L"解压数据缓存总容量（MiB）"),0,4096,settings_.total_cache_mib);auto drives=check(tr(L"Expose local and mapped drives",L"公开本地和映射的驱动器"),settings_.include_drives);auto login=check(tr(L"Start at login",L"登录时启动"),settings_.start_at_login);auto tray=identify(check(tr(L"Show notification area icon",L"显示通知区域图标"),settings_.show_tray_icon),L"UncTray");auto language=combo(tr(L"Language (restart application)",L"语言（重启应用后生效）"),{L"system",L"en-US",L"zh-CN"},settings_.language=="zh-CN"?2:settings_.language=="en-US"?1:0);Grid root_row;root_row.ColumnSpacing(8);ColumnDefinition root_column;root_column.Width(GridLength{1,GridUnitType::Star});root_row.ColumnDefinitions().Append(root_column);ColumnDefinition browse_column;browse_column.Width(GridLength{1,GridUnitType::Auto});root_row.ColumnDefinitions().Append(browse_column);root_row.Children().Append(root);auto browse_root=button(tr(L"Browse",L"浏览"),[this,root]{try{auto p=pick(true);if(!p.empty())root.Text(text(p.front().u16string()));}catch(...){report(std::current_exception());}},L"BrowseUncRoot");browse_root.VerticalAlignment(VerticalAlignment::Bottom);Grid::SetColumn(browse_root,1);root_row.Children().Append(browse_root);children.Append(root_row);children.Append(alias);
     auto alias_editor=panel();
