@@ -22,7 +22,7 @@ The x86 and ARM64 application, installer, and shell test executables are compile
 
 The remote protocol workflow builds the native transport tests on Linux and exercises WebDAV, FTP, FTPS, S3-compatible storage, SFTP and SCP against local protocol servers. S3 validation covers both ordinary object operations and compatibility behavior that commonly differs among third-party providers:
 
-- WebDAV and S3 are tested through cross-host 301, 302, 303, 307 and 308 redirects, with credentials, request methods and upload bodies preserved;
+- WebDAV and S3 are tested through cross-host 300, 301, 302, 303, 305, 307 and 308 redirects, with credentials, request methods and upload bodies preserved;
 - a strict path-style service accepts `/bucket?list-type=2...` and rejects a bucket URL with an extra slash before the query;
 - the client is tested with an empty signing-region setting, which uses `us-east-1` as the SigV4 compatibility scope;
 - authorization responses are checked for preservation of the S3 error code, service message and reported bucket region;
