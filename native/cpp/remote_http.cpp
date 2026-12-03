@@ -720,55 +720,60 @@ private:
     template<class T>void set(CURLoption option,T value){if(curl_easy_setopt(easy_,option,value)!=CURLE_OK)failure(RemoteError::protocol,"Cannot configure remote request");}
     Response request(Request req,bool head=false){
         std::lock_guard lock(mutex_);
-        curl_easy_reset(easy_);
-        Transfer t{req,{},0,0,0,false,{}};
-        List headers,quote;
-        set(CURLOPT_URL,req.url.c_str());set(CURLOPT_NOSIGNAL,1L);if(!is_s3())set(CURLOPT_PATH_AS_IS,1L);
-        set(CURLOPT_PROTOCOLS_STR,is_ftp()?"ftp,ftps":"http,https");
-        const bool follow_redirects=is_dav()||is_s3();
-        set(CURLOPT_FOLLOWLOCATION,follow_redirects?1L:0L);
-        if(follow_redirects){
-            set(CURLOPT_UNRESTRICTED_AUTH,1L);
-            set(CURLOPT_MAXREDIRS,-1L);
-            set(CURLOPT_POSTREDIR,static_cast<long>(CURL_REDIR_POST_ALL));
+        auto current_url=req.url;
+        for(unsigned redirects=0;;++redirects){
+            curl_easy_reset(easy_);
+            Transfer t{req,{},0,0,0,false,{}};
+            List headers,quote;
+            set(CURLOPT_URL,current_url.c_str());set(CURLOPT_NOSIGNAL,1L);if(!is_s3())set(CURLOPT_PATH_AS_IS,1L);
+            set(CURLOPT_PROTOCOLS_STR,is_ftp()?"ftp,ftps":"http,https");
+            set(CURLOPT_FOLLOWLOCATION,0L);
+            set(CURLOPT_CONNECTTIMEOUT,static_cast<long>(std::min(c_.timeout_seconds,30u)));
+            set(CURLOPT_TIMEOUT,static_cast<long>(c_.timeout_seconds));
+            set(CURLOPT_SSL_VERIFYPEER,1L);set(CURLOPT_SSL_VERIFYHOST,2L);
+            if(!c_.ca_file.empty())set(CURLOPT_CAINFO,c_.ca_file.c_str());
+            set(CURLOPT_HEADERFUNCTION,&Transfer::header);set(CURLOPT_HEADERDATA,&t);
+            set(CURLOPT_WRITEFUNCTION,&Transfer::write);set(CURLOPT_WRITEDATA,&t);
+            set(CURLOPT_USERNAME,c_.username.c_str());set(CURLOPT_PASSWORD,c_.secret.c_str());
+            if(is_s3()){
+                auto signature="aws:amz:"+(c_.region.empty()?std::string("us-east-1"):c_.region)+":s3";
+                set(CURLOPT_AWS_SIGV4,signature.c_str());
+                if(!c_.session_token.empty())headers.add("x-amz-security-token: "+c_.session_token);
+                if(req.upload)headers.add("x-amz-content-sha256: UNSIGNED-PAYLOAD");
+            }else if(!is_ftp())set(CURLOPT_HTTPAUTH,static_cast<long>(CURLAUTH_BASIC));
+            if(c_.protocol==RemoteProtocol::ftps)set(CURLOPT_USE_SSL,static_cast<long>(CURLUSESSL_ALL));
+            if(!req.method.empty())set(CURLOPT_CUSTOMREQUEST,req.method.c_str());
+            if(head||req.head)set(CURLOPT_NOBODY,1L);
+            if(!req.range.empty())set(CURLOPT_RANGE,req.range.c_str());
+            if(req.upload){
+                if(req.length>static_cast<std::uint64_t>(std::numeric_limits<curl_off_t>::max()))failure(RemoteError::unsupported,"Upload exceeds signed 64-bit size");
+                set(CURLOPT_UPLOAD,1L);if(req.append)set(CURLOPT_APPEND,1L);set(CURLOPT_INFILESIZE_LARGE,static_cast<curl_off_t>(req.length));
+                set(CURLOPT_READFUNCTION,&Transfer::read);set(CURLOPT_READDATA,&t);
+                set(CURLOPT_SEEKFUNCTION,&Transfer::seek);set(CURLOPT_SEEKDATA,&t);
+                headers.add("Expect:");
+            }
+            for(auto& h:req.headers)headers.add(h);
+            for(auto& q:req.quote)quote.add(q);
+            if(headers.value)set(CURLOPT_HTTPHEADER,headers.value);
+            if(quote.value)set(CURLOPT_QUOTE,quote.value);
+            auto rc=curl_easy_perform(easy_);
+            if(t.error)std::rethrow_exception(t.error);
+            curl_easy_getinfo(easy_,CURLINFO_RESPONSE_CODE,&t.response.status);
+            if(rc==CURLE_WRITE_ERROR&&t.done){rc=CURLE_OK;if(is_ftp())t.response.status=226;}
+            t.response.code=rc;
+            if(rc==CURLE_OK&&(is_dav()||is_s3())&&t.response.status>=300&&t.response.status<400){
+                char* target=nullptr;
+                if(curl_easy_getinfo(easy_,CURLINFO_REDIRECT_URL,&target)==CURLE_OK&&target&&*target){
+                    if(redirects>=127)failure(RemoteError::protocol,"Remote redirect limit exceeded");
+                    current_url=target;
+                    continue;
+                }
+            }
+            if(rc==CURLE_OK&&!req.exact.empty()&&t.received!=req.exact.size()&&
+                (t.response.status==200||t.response.status==206||is_ftp()))
+                failure(RemoteError::protocol,"Short remote file read");
+            return std::move(t.response);
         }
-        set(CURLOPT_CONNECTTIMEOUT,static_cast<long>(std::min(c_.timeout_seconds,30u)));
-        set(CURLOPT_TIMEOUT,static_cast<long>(c_.timeout_seconds));
-        set(CURLOPT_SSL_VERIFYPEER,1L);set(CURLOPT_SSL_VERIFYHOST,2L);
-        if(!c_.ca_file.empty())set(CURLOPT_CAINFO,c_.ca_file.c_str());
-        set(CURLOPT_HEADERFUNCTION,&Transfer::header);set(CURLOPT_HEADERDATA,&t);
-        set(CURLOPT_WRITEFUNCTION,&Transfer::write);set(CURLOPT_WRITEDATA,&t);
-        set(CURLOPT_USERNAME,c_.username.c_str());set(CURLOPT_PASSWORD,c_.secret.c_str());
-        if(is_s3()){
-            auto signature="aws:amz:"+(c_.region.empty()?std::string("us-east-1"):c_.region)+":s3";
-            set(CURLOPT_AWS_SIGV4,signature.c_str());
-            if(!c_.session_token.empty())headers.add("x-amz-security-token: "+c_.session_token);
-            if(req.upload)headers.add("x-amz-content-sha256: UNSIGNED-PAYLOAD");
-        }else if(!is_ftp())set(CURLOPT_HTTPAUTH,static_cast<long>(CURLAUTH_BASIC));
-        if(c_.protocol==RemoteProtocol::ftps)set(CURLOPT_USE_SSL,static_cast<long>(CURLUSESSL_ALL));
-        if(!req.method.empty())set(CURLOPT_CUSTOMREQUEST,req.method.c_str());
-        if(head||req.head)set(CURLOPT_NOBODY,1L);
-        if(!req.range.empty())set(CURLOPT_RANGE,req.range.c_str());
-        if(req.upload){
-            if(req.length>static_cast<std::uint64_t>(std::numeric_limits<curl_off_t>::max()))failure(RemoteError::unsupported,"Upload exceeds signed 64-bit size");
-            set(CURLOPT_UPLOAD,1L);if(req.append)set(CURLOPT_APPEND,1L);set(CURLOPT_INFILESIZE_LARGE,static_cast<curl_off_t>(req.length));
-            set(CURLOPT_READFUNCTION,&Transfer::read);set(CURLOPT_READDATA,&t);
-            set(CURLOPT_SEEKFUNCTION,&Transfer::seek);set(CURLOPT_SEEKDATA,&t);
-            headers.add("Expect:");
-        }
-        for(auto& h:req.headers)headers.add(h);
-        for(auto& q:req.quote)quote.add(q);
-        if(headers.value)set(CURLOPT_HTTPHEADER,headers.value);
-        if(quote.value)set(CURLOPT_QUOTE,quote.value);
-        auto rc=curl_easy_perform(easy_);
-        if(t.error)std::rethrow_exception(t.error);
-        curl_easy_getinfo(easy_,CURLINFO_RESPONSE_CODE,&t.response.status);
-        if(rc==CURLE_WRITE_ERROR&&t.done){rc=CURLE_OK;if(is_ftp())t.response.status=226;}
-        t.response.code=rc;
-        if(rc==CURLE_OK&&!req.exact.empty()&&t.received!=req.exact.size()&&
-            (t.response.status==200||t.response.status==206||is_ftp()))
-            failure(RemoteError::protocol,"Short remote file read");
-        return std::move(t.response);
     }
     std::string s3_error_detail(const Response& response)const{
         std::string code,message,region=response.header("x-amz-bucket-region");
