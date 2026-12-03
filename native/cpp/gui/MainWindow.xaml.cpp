@@ -310,53 +310,110 @@ void MainWindow::navigate(int page){
     catch(...){report(std::current_exception());}
 }
 void MainWindow::browser(){
-    auto children=body_.Children();children.Append(label(tr(L"Archive browser",L"存档浏览器"),24));
+    auto children=body_.Children();
+    children.Append(label(tr(L"Archive browser",L"存档浏览器"),24));
     image_summary_=identify(label(L""),L"ImageSummary");children.Append(image_summary_);
-    std::vector<UIElement> commands;
-    commands.push_back(button(tr(L"Open archive",L"打开存档"),[this]{try{auto p=pick(false,false,false,true);if(!p.empty())open_image(p.front());}catch(...){report(std::current_exception());}},L"OpenImage"));
-    auto recent=button(tr(L"Recent",L"最近打开"),[]{});MenuFlyout menu;for(auto& p:recent_images()){MenuFlyoutItem item;item.Text(text(p.u16string()));item.Click([this,p](auto const&,auto const&){open_image(p);});menu.Items().Append(item);}MenuFlyoutItem clear;clear.Text(tr(L"Clear history",L"清除历史记录"));clear.Click([this](auto const&,auto const&){try{clear_recent_images();navigate(0);}catch(...){report(std::current_exception());}});menu.Items().Append(clear);recent.Flyout(menu);commands.push_back(recent);
-    close_button_=button(tr(L"Close",L"关闭"),[this]{archive_.reset();directory_.reset();image_.clear();refresh_entries();},L"CloseImage");
-    commands.push_back(close_button_);
-    auto passwords=button(tr(L"Passwords",L"存档密码"),[]{});
-    MenuFlyout password_menu;
-    MenuFlyoutItem unlock;unlock.Text(tr(L"Unlock archive",L"解锁存档"));identify(unlock,L"UnlockArchive");
-    unlock.Click([this](auto const&,auto const&){unlock_archive();});password_menu.Items().Append(unlock);
-    MenuFlyoutItem forget;forget.Text(tr(L"Forget saved password",L"删除已保存的密码"));identify(forget,L"ForgetArchivePassword");
-    forget.Click([this](auto const&,auto const&){try{auto p=pick(false,false,false,true);if(!p.empty()){forget_archive_password(p.front());status_.Text(tr(L"Password removed",L"已删除密码"));}}catch(...){report(std::current_exception());}});
-    password_menu.Items().Append(forget);passwords.Flyout(password_menu);commands.push_back(passwords);
-    up_button_=button(tr(L"Up",L"上一级"),[this]{if(directory_)if(auto p=directory_->parent.lock()){directory_=p;refresh_entries();}},L"UpDirectory");
-    commands.push_back(button(tr(L"Batch extract",L"批量提取"),[this]{try{
-        auto images=pick(false,true,false,true);if(images.empty())return;auto destination=pick(true);if(destination.empty())return;auto output=destination.front();
-        extract_batch_gui(std::make_shared<BatchExtraction>(BatchExtraction{std::move(images),std::move(output),{},0}));
-    }catch(...){report(std::current_exception());}},L"BatchExtract"));children.Append(responsive_grid(commands,5,112));
-    drive_choice_=identify(combo(tr(L"Drive letter",L"盘符"),{tr(L"Automatic",L"自动")}),L"DriveChoice");drive_choice_.MinWidth(100);refresh_drive_choices();
-    mount_button_=button(tr(L"Mount archive",L"挂载存档"),[this]{mount_image();},L"MountImage");accent(mount_button_);mount_button_.VerticalAlignment(VerticalAlignment::Bottom);
-    verify_button_=button(tr(L"Verify",L"校验"),[this]{if(!archive_)return;auto tree=archive_;run([this,tree](std::stop_token s){auto r=tree->verify(s);return [this,r]{status_.Text(text(std::to_string(r.files)+" files / "+std::to_string(r.bytes)+" bytes"));};},tr(L"Verifying",L"正在校验"));},L"VerifyImage");
-    verify_button_.VerticalAlignment(VerticalAlignment::Bottom);children.Append(remote_grid({drive_choice_,mount_button_,verify_button_},3,120));
-    extract_selected_button_=button(tr(L"Extract selected",L"提取选中项"),[this]{extract(false);},L"ExtractSelected");
-    extract_all_button_=button(tr(L"Extract all",L"全部提取"),[this]{extract(true);},L"ExtractAll");
-    open_unc_button_=button(tr(L"Open UNC",L"打开 UNC"),[this]{if(!image_.empty())open_image(image_,4);},L"OpenUnc");
-    copy_unc_button_=button(tr(L"Copy UNC path",L"复制 UNC 路径"),[this]{try{if(image_.empty())return;Windows::ApplicationModel::DataTransfer::DataPackage data;data.SetText(text(Settings::load().unc_path(image_)));Windows::ApplicationModel::DataTransfer::Clipboard::SetContent(data);}catch(...){report(std::current_exception());}},L"CopyUnc");
-    page_actions_.Orientation(Orientation::Vertical);
-    page_actions_.Children().Append(remote_grid({extract_selected_button_,extract_all_button_,open_unc_button_,copy_unc_button_},4,126));
-    address_=identify(box(tr(L"Archive path",L"存档内路径")),L"ArchivePath");address_.KeyDown([this](auto const&,Microsoft::UI::Xaml::Input::KeyRoutedEventArgs const& e){if(e.Key()==Windows::System::VirtualKey::Enter&&archive_){try{auto node=archive_->find(u16(address_.Text()));if(node)node=archive_->resolve_link(node);if(!node||node->info.kind!=FileKind::directory)throw std::runtime_error("directory not found");directory_=node;refresh_entries();}catch(...){report(std::current_exception());}}});Grid path_row;path_row.ColumnSpacing(8);ColumnDefinition up_col;up_col.Width(GridLength{1,GridUnitType::Auto});path_row.ColumnDefinitions().Append(up_col);ColumnDefinition address_col;address_col.Width(GridLength{1,GridUnitType::Star});path_row.ColumnDefinitions().Append(address_col);up_button_.VerticalAlignment(VerticalAlignment::Bottom);path_row.Children().Append(up_button_);Grid::SetColumn(address_,1);path_row.Children().Append(address_);children.Append(path_row);
-    filter_=identify(box(tr(L"Filter by name",L"按名称筛选")),L"FileFilter");filter_.TextChanged([this](auto const&,auto const&){if(!busy_){status_.Text(tr(L"Ready",L"就绪"));refresh_entries();}});
-    Grid search_row;search_row.ColumnSpacing(8);ColumnDefinition search_text;search_text.Width(GridLength{1,GridUnitType::Star});search_row.ColumnDefinitions().Append(search_text);ColumnDefinition search_action;search_action.Width(GridLength{1,GridUnitType::Auto});search_row.ColumnDefinitions().Append(search_action);
-    search_row.Children().Append(filter_);search_button_=button(tr(L"Search subfolders",L"搜索子目录"),[this]{search_subtree();},L"SearchSubtree");search_button_.VerticalAlignment(VerticalAlignment::Bottom);Grid::SetColumn(search_button_,1);search_row.Children().Append(search_button_);children.Append(search_row);
-    entries_=identify(ListView(),L"FileList");entries_.Height(204);entries_.SelectionMode(ListViewSelectionMode::Single);entries_.SelectionChanged([this](auto const&,auto const&){if(!busy_){update_browser_buttons();preview_selected();}});entries_.DoubleTapped([this](auto const&,auto const&){try{auto i=entries_.SelectedIndex();if(i>=0&&static_cast<size_t>(i)<visible_.size()&&archive_){auto node=archive_->resolve_link(visible_[i]);if(node&&node->info.kind==FileKind::directory){directory_=node;refresh_entries();}}}catch(...){report(std::current_exception());}});
-    preview_=identify(box(tr(L"Preview / metadata",L"预览及属性")),L"FilePreview");preview_.AcceptsReturn(true);preview_.IsReadOnly(true);preview_.TextWrapping(TextWrapping::Wrap);preview_.Height(204);children.Append(remote_grid({entries_,preview_},2,260));
-    body_.AllowDrop(true);refresh_entries();
+
+    up_button_=button(L"↑",[this]{if(directory_)if(auto p=directory_->parent.lock()){directory_=p;refresh_entries();}},L"UpDirectory");
+    ToolTipService::SetToolTip(up_button_,box_value(tr(L"Up one level",L"上一级")));
+    address_=identify(box(L""),L"ArchivePath");address_.PlaceholderText(tr(L"Archive path",L"存档内路径"));
+    address_.KeyDown([this](auto const&,Microsoft::UI::Xaml::Input::KeyRoutedEventArgs const& e){
+        if(e.Key()==Windows::System::VirtualKey::Enter&&archive_){
+            try{auto node=archive_->find(u16(address_.Text()));if(node)node=archive_->resolve_link(node);if(!node||node->info.kind!=FileKind::directory)throw std::runtime_error("directory not found");directory_=node;refresh_entries();}
+            catch(...){report(std::current_exception());}
+        }
+    });
+    filter_=identify(box(L""),L"FileFilter");filter_.PlaceholderText(tr(L"Search this folder; press Enter to search subfolders",L"搜索当前文件夹；按 Enter 搜索子目录"));
+    filter_.TextChanged([this](auto const&,auto const&){if(!busy_){status_.Text(tr(L"Ready",L"就绪"));refresh_entries();}});
+    filter_.KeyDown([this](auto const&,Microsoft::UI::Xaml::Input::KeyRoutedEventArgs const& e){if(e.Key()==Windows::System::VirtualKey::Enter&&archive_&&!filter_.Text().empty())search_subtree();});
+
+    Grid navigation;navigation.ColumnSpacing(8);
+    ColumnDefinition up_col;up_col.Width(GridLength{1,GridUnitType::Auto});navigation.ColumnDefinitions().Append(up_col);
+    ColumnDefinition path_col;path_col.Width(GridLength{1,GridUnitType::Star});navigation.ColumnDefinitions().Append(path_col);
+    ColumnDefinition search_col;search_col.Width(GridLength{360,GridUnitType::Pixel});navigation.ColumnDefinitions().Append(search_col);
+    navigation.Children().Append(up_button_);Grid::SetColumn(address_,1);navigation.Children().Append(address_);Grid::SetColumn(filter_,2);navigation.Children().Append(filter_);
+    navigation.SizeChanged([filter=filter_](IInspectable const&,SizeChangedEventArgs const& e){filter.Width(e.NewSize().Width>=900?360:240);});
+    children.Append(navigation);
+
+    entries_=identify(ListView(),L"FileList");entries_.SelectionMode(ListViewSelectionMode::Single);entries_.HorizontalContentAlignment(HorizontalAlignment::Stretch);
+    entries_.SelectionChanged([this](auto const&,auto const&){if(!busy_){update_browser_buttons();preview_selected();}});
+    auto open_selected=[this]{
+        try{
+            auto i=entries_.SelectedIndex();
+            if(i<0||static_cast<size_t>(i)>=visible_.size()||!archive_)return;
+            auto node=archive_->resolve_link(visible_[i]);
+            if(node&&node->info.kind==FileKind::directory){directory_=node;refresh_entries();}
+        }catch(...){report(std::current_exception());}
+    };
+    entries_.DoubleTapped([open_selected](auto const&,auto const&){open_selected();});
+    entries_.RightTapped([this](auto const&,Microsoft::UI::Xaml::Input::RightTappedRoutedEventArgs const& e){
+        auto source=e.OriginalSource().try_as<DependencyObject>();
+        auto root=entries_.as<DependencyObject>();
+        while(source&&source!=root){
+            if(auto item=source.try_as<ListViewItem>()){item.IsSelected(true);break;}
+            source=Media::VisualTreeHelper::GetParent(source);
+        }
+    });
+
+    preview_=identify(box(L""),L"FilePreview");preview_.PlaceholderText(tr(L"Preview and properties",L"预览与属性"));preview_.AcceptsReturn(true);preview_.IsReadOnly(true);preview_.TextWrapping(TextWrapping::Wrap);
+
+    auto files_panel=panel();files_panel.Children().Append(label(tr(L"Contents",L"内容"),16));files_panel.Children().Append(entries_);
+    auto preview_panel=panel();preview_panel.Children().Append(label(tr(L"Preview and properties",L"预览与属性"),16));preview_panel.Children().Append(preview_);
+    auto content_split=identify(management_split(remote_card(files_panel),remote_card(preview_panel),1100,1.5,0.5),L"BrowserContentSplit");
+    content_split.SizeChanged([entries=entries_,preview=preview_](IInspectable const&,SizeChangedEventArgs const& e){
+        const bool wide=e.NewSize().Width>=1100;
+        entries.Height(wide?560:320);preview.Height(wide?560:220);
+    });
+    children.Append(content_split);
+
+    MenuFlyout menu;
+    auto item=[this,&menu](hstring title,std::function<void()> action,std::wstring_view id){
+        MenuFlyoutItem value;value.Text(title);identify(value,id);
+        value.Click([action=std::move(action)](auto const&,auto const&){action();});
+        menu.Items().Append(value);return value;
+    };
+    auto open_archive=item(tr(L"Open archive…",L"打开存档…"),[this]{try{auto p=pick(false,false,false,true);if(!p.empty())open_image(p.front());}catch(...){report(std::current_exception());}},L"BrowserOpenArchive");
+    MenuFlyoutSubItem recent;recent.Text(tr(L"Recent archives",L"最近打开"));identify(recent,L"BrowserRecent");
+    auto recent_paths=recent_images();
+    for(auto& p:recent_paths){MenuFlyoutItem entry;entry.Text(text(p.u16string()));entry.Click([this,p](auto const&,auto const&){open_image(p);});recent.Items().Append(entry);}
+    if(!recent_paths.empty()){MenuFlyoutSeparator separator;recent.Items().Append(separator);}
+    MenuFlyoutItem clear_recent;clear_recent.Text(tr(L"Clear history",L"清除历史记录"));clear_recent.Click([this](auto const&,auto const&){try{clear_recent_images();navigate(0);}catch(...){report(std::current_exception());}});recent.Items().Append(clear_recent);
+    menu.Items().Append(recent);
+    auto batch=item(tr(L"Batch extract…",L"批量提取…"),[this]{try{auto images=pick(false,true,false,true);if(images.empty())return;auto destination=pick(true);if(destination.empty())return;extract_batch_gui(std::make_shared<BatchExtraction>(BatchExtraction{std::move(images),destination.front(),{},0}));}catch(...){report(std::current_exception());}},L"BrowserBatchExtract");
+    MenuFlyoutSeparator separator1;menu.Items().Append(separator1);
+    auto open_entry=item(tr(L"Open folder",L"打开文件夹"),open_selected,L"BrowserOpenEntry");
+    auto extract_selected=item(tr(L"Extract selected…",L"提取选中项…"),[this]{extract(false);},L"BrowserExtractSelected");
+    auto extract_all=item(tr(L"Extract all…",L"全部提取…"),[this]{extract(true);},L"BrowserExtractAll");
+    auto search_tree=item(tr(L"Search subfolders",L"搜索子目录"),[this]{search_subtree();},L"BrowserSearchSubtree");
+    MenuFlyoutSeparator separator2;menu.Items().Append(separator2);
+    auto mount=item(tr(L"Mount archive",L"挂载存档"),[this]{if(!image_.empty())mount_path(image_,{});},L"BrowserMount");
+    auto verify=item(tr(L"Verify archive",L"校验存档"),[this]{if(!archive_)return;auto tree=archive_;run([this,tree](std::stop_token s){auto r=tree->verify(s);return [this,r]{status_.Text(text(std::to_string(r.files)+" files / "+std::to_string(r.bytes)+" bytes"));};},tr(L"Verifying",L"正在校验"));},L"BrowserVerify");
+    auto open_unc=item(tr(L"Open UNC",L"打开 UNC"),[this]{if(!image_.empty())open_image(image_,4);},L"BrowserOpenUnc");
+    auto copy_unc=item(tr(L"Copy UNC path",L"复制 UNC 路径"),[this]{try{if(image_.empty())return;Windows::ApplicationModel::DataTransfer::DataPackage data;data.SetText(text(Settings::load().unc_path(image_)));Windows::ApplicationModel::DataTransfer::Clipboard::SetContent(data);status_.Text(tr(L"UNC path copied",L"已复制 UNC 路径"));}catch(...){report(std::current_exception());}},L"BrowserCopyUnc");
+    MenuFlyoutSeparator separator3;menu.Items().Append(separator3);
+    auto unlock=item(tr(L"Unlock archive",L"解锁存档"),[this]{unlock_archive();},L"BrowserUnlock");
+    auto forget=item(tr(L"Forget saved password",L"删除已保存的密码"),[this]{try{if(!image_.empty()){forget_archive_password(image_);status_.Text(tr(L"Password removed",L"已删除密码"));}}catch(...){report(std::current_exception());}},L"BrowserForgetPassword");
+    auto close=item(tr(L"Close archive",L"关闭存档"),[this]{archive_.reset();directory_.reset();image_.clear();refresh_entries();},L"BrowserClose");
+
+    menu.Opening([this,open_entry,extract_selected,extract_all,search_tree,mount,verify,open_unc,copy_unc,unlock,forget,close](auto const&,auto const&){
+        const bool opened=static_cast<bool>(archive_);
+        const auto index=entries_?entries_.SelectedIndex():-1;
+        const bool selected=index>=0&&static_cast<std::size_t>(index)<visible_.size();
+        bool directory=false;
+        if(selected&&archive_)try{auto node=archive_->resolve_link(visible_[index]);directory=node&&node->info.kind==FileKind::directory;}catch(...){}
+        open_entry.IsEnabled(directory);extract_selected.IsEnabled(opened&&selected);extract_all.IsEnabled(opened);
+        search_tree.IsEnabled(opened&&filter_&&!filter_.Text().empty());mount.IsEnabled(opened);verify.IsEnabled(opened);
+        open_unc.IsEnabled(opened);copy_unc.IsEnabled(opened);unlock.IsEnabled(opened);forget.IsEnabled(opened);close.IsEnabled(opened);
+    });
+    content_split.ContextFlyout(menu);
+    body_.AllowDrop(true);
+    refresh_entries();
 }
 void MainWindow::update_browser_buttons(){
     const bool opened=static_cast<bool>(archive_);
-    for(auto const& control:{mount_button_,close_button_,verify_button_,extract_all_button_,open_unc_button_,copy_unc_button_})
-        if(control)control.IsEnabled(opened);
     if(up_button_)up_button_.IsEnabled(opened&&directory_&&!directory_->parent.expired());
-    if(search_button_)search_button_.IsEnabled(opened&&directory_&&filter_&&!filter_.Text().empty());
-    if(extract_selected_button_){
-        const auto index=entries_?entries_.SelectedIndex():-1;
-        extract_selected_button_.IsEnabled(opened&&index>=0&&static_cast<std::size_t>(index)<visible_.size());
-    }
+    if(address_)address_.IsEnabled(opened);
+    if(filter_)filter_.IsEnabled(opened);
 }
 void MainWindow::refresh_entries(){if(!entries_||page_!=0)return;++preview_revision_;preview_stop_.request_stop();entries_.Items().Clear();visible_.clear();if(preview_)preview_.Text(L"");update_browser_buttons();if(!archive_||!directory_){address_.Text(L"");image_summary_.Text(tr(L"Open an archive or filesystem image to browse, extract or mount its files.",L"打开压缩包或文件系统镜像，浏览、提取或挂载其中的文件。"));ToolTipService::SetToolTip(image_summary_,box_value(L""));return;}try{auto info=archive_->info();auto image_title=image_.filename().u16string();if(image_title.empty())image_title=image_.u16string();image_summary_.Text(text(image_title+u" · "+to_utf16(format_name(info.format))+u" · "+to_utf16(std::to_string(info.image_size))+u" B"));ToolTipService::SetToolTip(image_summary_,box_value(text(image_.u16string())));std::u16string path;for(auto p=directory_;p&&p->parent.lock();p=p->parent.lock())path=u"\\"+p->windows_name+path;address_.Text(text(path.empty()?u"\\":path));auto filter=lower(std::wstring(filter_.Text()));for(auto& n:archive_->children(directory_)){auto name=text(display_name(n));if(!filter.empty()&&lower(std::wstring(name)).find(filter)==std::wstring::npos&&lower(std::wstring(text(n->windows_name))).find(filter)==std::wstring::npos)continue;visible_.push_back(n);auto suffix=n->info.kind==FileKind::directory?tr(L"  [Folder]",L"  [文件夹]"):n->info.kind==FileKind::symlink?tr(L"  [Link]",L"  [符号链接]"):n->info.kind==FileKind::special?tr(L"  [Special]",L"  [特殊文件]"):text("  "+std::to_string(n->info.size)+" B");entries_.Items().Append(box_value(hstring(std::wstring(name)+std::wstring(suffix))));}}catch(...){report(std::current_exception());}}
 void MainWindow::search_subtree(){
