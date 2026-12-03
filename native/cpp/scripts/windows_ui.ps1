@@ -1060,7 +1060,7 @@ try{
     $null=Wait-Until {!([IO.Directory]::Exists($unc))} 'UNC released'
     Write-Host "PASS $Language archive GUI and background persistence"
   }
-  if($Suite -ne 'Archive'){Write-Host "PASS $Language remote connection UI and mounted filesystem operations"}
+  if($Suite -ne 'Archive'){Write-Host "PASS $Language remote connection UI, responsive management layouts and mounted filesystem operations"}
 }finally{
   if($p -and !$p.HasExited){$p.CloseMainWindow()|Out-Null;if(!$p.WaitForExit(5000)){$p.Kill()}}
   & $cli unc-stop
