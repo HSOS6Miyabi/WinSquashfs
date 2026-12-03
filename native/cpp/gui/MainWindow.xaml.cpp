@@ -204,8 +204,10 @@ MainWindow::MainWindow(){
     try{
         int width=1360,height=900;RECT work{};
         if(SystemParametersInfoW(SPI_GETWORKAREA,0,&work,0)){
-            width=std::min(width,std::max(720,work.right-work.left-64));
-            height=std::min(height,std::max(600,work.bottom-work.top-64));
+            auto available_width=static_cast<int>(work.right-work.left)-64;
+            auto available_height=static_cast<int>(work.bottom-work.top)-64;
+            width=std::min(width,std::max(720,available_width));
+            height=std::min(height,std::max(600,available_height));
         }
         AppWindow().Resize({width,height});
         AppWindow().SetIcon(text((application_directory()/L"Assets"/L"app-icon.ico").u16string()));
