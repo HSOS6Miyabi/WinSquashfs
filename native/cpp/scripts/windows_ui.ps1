@@ -367,6 +367,12 @@ function Assert-RemoteEnabled($w,[string]$id,[bool]$expected){
 function Remote-DialogButton($w,[string]$id,[string]$name){
   $primary=($name -in @('Discard changes','放弃修改','Remove','删除'))
   Write-Host "Confirm remote dialog $id / $name"
+  $null=Wait-Until {
+    $dialog=Find-Id $w $id
+    $dialog -and !$dialog.Current.IsOffscreen -and $dialog.Current.IsEnabled
+  } "visible remote dialog $id"
+  $variant=if($primary){'primary'}else{'secondary'}
+  Save-WindowScreenshot $p ("remote-dialog-"+$id+"-"+$variant)
   Invoke-DialogAction $w $id $primary
   try{
     $null=Wait-Until {
