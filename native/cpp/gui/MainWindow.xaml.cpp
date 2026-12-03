@@ -125,6 +125,37 @@ Grid responsive_grid(std::vector<UIElement> const& elements,unsigned maximum,dou
 Grid remote_grid(std::initializer_list<UIElement> elements,unsigned maximum=2,double cell_width=260){
     return responsive_grid(std::vector<UIElement>(elements),maximum,cell_width);
 }
+void management_split_columns(Grid const& grid,bool wide,double left_weight,double right_weight){
+    grid.ColumnDefinitions().Clear();grid.RowDefinitions().Clear();
+    if(wide){
+        ColumnDefinition left;left.Width(GridLength{left_weight,GridUnitType::Star});grid.ColumnDefinitions().Append(left);
+        ColumnDefinition right;right.Width(GridLength{right_weight,GridUnitType::Star});grid.ColumnDefinitions().Append(right);
+        RowDefinition row;row.Height(GridLength{1,GridUnitType::Auto});grid.RowDefinitions().Append(row);
+        for(unsigned i=0;i<grid.Children().Size();++i){
+            auto element=grid.Children().GetAt(i).as<FrameworkElement>();
+            Grid::SetRow(element,0);Grid::SetColumn(element,static_cast<int>(i));
+        }
+    }else{
+        ColumnDefinition column;column.Width(GridLength{1,GridUnitType::Star});grid.ColumnDefinitions().Append(column);
+        for(unsigned i=0;i<grid.Children().Size();++i){
+            RowDefinition row;row.Height(GridLength{1,GridUnitType::Auto});grid.RowDefinitions().Append(row);
+            auto element=grid.Children().GetAt(i).as<FrameworkElement>();
+            Grid::SetColumn(element,0);Grid::SetRow(element,static_cast<int>(i));
+        }
+    }
+}
+Grid management_split(UIElement const& left,UIElement const& right,double threshold=1040,double left_weight=0.82,double right_weight=1.18){
+    Grid grid;grid.ColumnSpacing(14);grid.RowSpacing(12);
+    for(auto const& element:{left,right}){
+        if(auto field=element.try_as<FrameworkElement>())field.HorizontalAlignment(HorizontalAlignment::Stretch);
+        grid.Children().Append(element);
+    }
+    management_split_columns(grid,false,left_weight,right_weight);
+    grid.SizeChanged([threshold,left_weight,right_weight](IInspectable const& sender,SizeChangedEventArgs const& args){
+        management_split_columns(sender.as<Grid>(),args.NewSize().Width>=threshold,left_weight,right_weight);
+    });
+    return grid;
+}
 Border remote_card(StackPanel const& content){
     Border card;
     try{
@@ -202,10 +233,10 @@ MainWindow::MainWindow(){
     Title(L"WinArchiveFSPro");
     try{SystemBackdrop(Microsoft::UI::Xaml::Media::MicaBackdrop());}catch(const hresult_error&){}
     try{
-        int width=1360,height=900;RECT work{};
+        int width=1600,height=1000;RECT work{};
         if(SystemParametersInfoW(SPI_GETWORKAREA,0,&work,0)){
-            auto available_width=static_cast<int>(work.right-work.left)-64;
-            auto available_height=static_cast<int>(work.bottom-work.top)-64;
+            auto available_width=static_cast<int>(work.right-work.left)-48;
+            auto available_height=static_cast<int>(work.bottom-work.top)-48;
             width=std::min(width,std::max(720,available_width));
             height=std::min(height,std::max(600,available_height));
         }
@@ -220,8 +251,8 @@ MainWindow::MainWindow(){
     for(int i:{0,1,2,3,5,6,4}){NavigationViewItem item;item.Content(box_value(titles[i]));item.Icon(SymbolIcon(icons[i]));item.Tag(box_value(i));identify(item,ids[i]);nav_items_[i]=item;nav_host_.MenuItems().Append(item);}
     nav_host_.SelectionChanged([this](auto const&,NavigationViewSelectionChangedEventArgs const& args){if(auto item=args.SelectedItem().try_as<NavigationViewItem>()){auto page=unbox_value<int>(item.Tag());if(page!=page_)navigate(page);}});
     Grid content;RowDefinition area;area.Height(GridLength{1,GridUnitType::Star});content.RowDefinitions().Append(area);RowDefinition actions;actions.Height(GridLength{1,GridUnitType::Auto});content.RowDefinitions().Append(actions);
-    scroll_=ScrollViewer();scroll_.VerticalScrollBarVisibility(ScrollBarVisibility::Auto);scroll_.HorizontalScrollBarVisibility(ScrollBarVisibility::Disabled);scroll_.HorizontalScrollMode(ScrollMode::Disabled);scroll_.HorizontalContentAlignment(HorizontalAlignment::Stretch);identify(scroll_,L"PageScroll");body_=panel();body_.HorizontalAlignment(HorizontalAlignment::Stretch);body_.MaxWidth(1320);body_.Spacing(10);body_.DragOver([this](auto const&,DragEventArgs const& args){if(!busy_&&(page_==0||page_==1)&&args.DataView().Contains(Windows::ApplicationModel::DataTransfer::StandardDataFormats::StorageItems()))args.AcceptedOperation(Windows::ApplicationModel::DataTransfer::DataPackageOperation::Copy);});body_.Drop([this](auto const&,DragEventArgs const& args){if(page_==0||page_==1)accept_drop(args,page_==1);});body_.Margin(Thickness{16,12,16,12});scroll_.Content(body_);content.Children().Append(scroll_);
-    page_actions_=panel(true);page_actions_.MaxWidth(1320);page_actions_.Margin(Thickness{16,8,16,8});
+    scroll_=ScrollViewer();scroll_.VerticalScrollBarVisibility(ScrollBarVisibility::Auto);scroll_.HorizontalScrollBarVisibility(ScrollBarVisibility::Disabled);scroll_.HorizontalScrollMode(ScrollMode::Disabled);scroll_.HorizontalContentAlignment(HorizontalAlignment::Stretch);identify(scroll_,L"PageScroll");body_=panel();body_.HorizontalAlignment(HorizontalAlignment::Stretch);body_.MaxWidth(1540);body_.Spacing(10);body_.DragOver([this](auto const&,DragEventArgs const& args){if(!busy_&&(page_==0||page_==1)&&args.DataView().Contains(Windows::ApplicationModel::DataTransfer::StandardDataFormats::StorageItems()))args.AcceptedOperation(Windows::ApplicationModel::DataTransfer::DataPackageOperation::Copy);});body_.Drop([this](auto const&,DragEventArgs const& args){if(page_==0||page_==1)accept_drop(args,page_==1);});body_.Margin(Thickness{16,12,16,12});scroll_.Content(body_);content.Children().Append(scroll_);
+    page_actions_=panel(true);page_actions_.MaxWidth(1540);page_actions_.Margin(Thickness{16,8,16,8});
     page_actions_host_=ContentControl();page_actions_host_.HorizontalContentAlignment(HorizontalAlignment::Stretch);
     page_actions_host_.Content(page_actions_);Grid::SetRow(page_actions_host_,1);content.Children().Append(page_actions_host_);
     nav_host_.Content(content);Grid::SetRow(nav_host_,0);root.Children().Append(nav_host_);
