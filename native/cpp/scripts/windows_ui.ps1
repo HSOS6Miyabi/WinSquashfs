@@ -635,6 +635,9 @@ try{
   $mountBounds=Assert-ControlWithinWindow $w 'MountedList'
   if($mountBounds.Height -gt 180){throw "Mounted image list wastes vertical space for one item: $($mountBounds.Height)"}
   Save-WindowScreenshot $p 'mounted'
+  Save-WindowScreenshot $p 'mounted-compact' 820 560
+  foreach($id in @('MountOtherImage','OpenMountedImage','UnmountImage')){$null=Assert-ControlWithinWindow $w $id}
+  Save-WindowScreenshot $p 'mounted-restored'
   Invoke-Control $w 'UnmountImage'
   $null=Wait-Until {!([IO.Directory]::Exists($drive))} 'eject drive'
   $null=Wait-Until {!(Control $w 'UnmountImage' $false).Current.IsEnabled} 'eject disabled after unmount'
@@ -676,6 +679,9 @@ try{
     throw "Directory alias addition failed: $((Control $w 'StatusText' $false).Current.Name)"
   }
   Save-WindowScreenshot $p 'unc-alias-editor'
+  Save-WindowScreenshot $p 'unc-compact' 820 560
+  foreach($id in @('ApplyUnc','StartUnc','StopUnc')){$null=Assert-ControlWithinWindow $w $id}
+  Save-WindowScreenshot $p 'unc-restored'
   Invoke-Control $w 'ApplyUnc'
   try {
     $null=Wait-Until {@((Get-Content $settings -Raw|ConvertFrom-Json).ExtraShares|Where-Object {$_.Alias -eq 'ui-extra' -and $_.Root -eq $root}).Count -eq 1} 'saved additional share'
@@ -710,6 +716,9 @@ try{
     if((Control $w $id $false).Current.Name -ne $deviceRootLabels[$id]){throw "Device root action has an unclear label: $id"}
   }
   Save-WindowScreenshot $p 'devices'
+  Save-WindowScreenshot $p 'devices-compact' 820 560
+  foreach($id in @('RefreshDevices','OpenDevice','ApplyDevices')){$null=Assert-ControlWithinWindow $w $id}
+  Save-WindowScreenshot $p 'devices-restored'
   }
   if($Suite -ne 'Archive'){
   Navigate $w 'NavRemote'
