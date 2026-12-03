@@ -741,7 +741,7 @@ try{
   Assert-ListTextLayout $w 'MountedList' @('MountedDrive','MountedSource')
   Invoke-Control $w 'UnmountImage'
   $null=Wait-Until {!([IO.Directory]::Exists($drive))} 'eject drive'
-  $null=Show-Control $w 'MountEmpty' $false
+  $null=Show-Control $w 'MountEmpty' $false # final UI validation
   $null=Wait-Until {
     $empty=Find-Id $w 'MountEmpty'
     $list=Find-Id $w 'MountedList'
