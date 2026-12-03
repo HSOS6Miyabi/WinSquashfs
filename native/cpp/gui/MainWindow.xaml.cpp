@@ -869,14 +869,13 @@ void MainWindow::remote_page(){
         auto write_size=p.read_only||p.cache_mode=="direct"?tr(L"Off",L"禁用"):text(std::to_string(p.cache_mib)+" MiB");
         auto detail=tr(L"Write policy: ",L"写入策略：")+write+tr(L"  |  Write cache: ",L"  |  写入缓存：")+write_size+
             tr(L"\nRead cache: ",L"\n读取缓存：")+text(std::to_string(p.read_cache_mib)+" MiB")+tr(L"  |  Metadata: ",L"  |  元数据有效期：")+text(std::to_string(p.metadata_seconds))+tr(L" s",L" 秒");
-        if(p.protocol==RemoteProtocol::s3){
-            detail+=tr(L"\nS3 addressing: ",L"\nS3 地址形式：")+
-                (p.s3_virtual_host?tr(L"Virtual-hosted style",L"虚拟主机形式"):tr(L"Path style",L"路径形式"))+
-                tr(L"  |  Signing region: ",L"  |  签名区域：")+
-                (p.region.empty()?tr(L"Compatibility default (us-east-1)",L"兼容默认值（us-east-1）"):text(p.region))+
-                tr(L"  |  Multipart: ",L"  |  分块上传：")+text(std::to_string(p.s3_multipart_threshold_mib)+" MiB / "+std::to_string(p.s3_part_mib)+" MiB");
-        }
-        summary.Text(detail);
+        if(p.protocol==RemoteProtocol::s3)summary.Text(detail+
+            tr(L"\nS3 addressing: ",L"\nS3 地址形式：")+
+            (p.s3_virtual_host?tr(L"Virtual-hosted style",L"虚拟主机形式"):tr(L"Path style",L"路径形式"))+
+            tr(L"  |  Signing region: ",L"  |  签名区域：")+
+            (p.region.empty()?tr(L"Compatibility default (us-east-1)",L"兼容默认值（us-east-1）"):text(p.region))+
+            tr(L"  |  Multipart: ",L"  |  分块上传：")+text(std::to_string(p.s3_multipart_threshold_mib)+" MiB / "+std::to_string(p.s3_part_mib)+" MiB"));
+        else summary.Text(detail);
         bool server_copy=p.protocol==RemoteProtocol::dav||p.protocol==RemoteProtocol::s3||p.protocol==RemoteProtocol::sftp||p.protocol==RemoteProtocol::scp;
         copy_group.Visibility(server_copy&&!p.read_only?Visibility::Visible:Visibility::Collapsed);
         copy.IsEnabled(!p.read_only);retry.IsEnabled(!p.read_only);retry_path.IsEnabled(!p.read_only);
