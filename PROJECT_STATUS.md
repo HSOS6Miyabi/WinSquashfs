@@ -61,12 +61,12 @@ Android 数据来自[模拟器中的真实 adbd 测试](https://github.com/HSOS6
 
 ## 最近一次正式发行
 
-- 版本：[v0.2.3](https://github.com/HSOS6Miyabi/WinSquashfs/releases/tag/v0.2.3)
-- 源代码提交：`cbdad6a379d13d0fdb42c8c973759e5fd7dec92e`
-- 正式发布任务：GitHub Actions [46962660414](https://github.com/HSOS6Miyabi/WinSquashfs/actions/runs/46962660414) 的 Release 发布任务成功。
+- 版本：[v0.2.4](https://github.com/HSOS6Miyabi/WinSquashfs/releases/tag/v0.2.4)
+- 源代码提交：`c2b0b56672c04b7e21495f2d7155fdc492d75c5f`
+- 正式发布任务：GitHub Actions [47054202188](https://github.com/HSOS6Miyabi/WinSquashfs/actions/runs/47054202188) 的 Release 发布任务成功。
 - Release 状态：正式版，非草稿，非预发行版；版本标签指向上述源代码提交。
 - 用户发行文件共 7 个：x64、x86、ARM64 安装版与便携版，以及 `SHA256SUMS.txt`。
-- Release 另含 7 类经过完整性校验的内部构建缓存。GitHub Actions `47050606540` 已在 x64、x86、ARM64 上重新下载这些缓存，并完成真实归档和 WinFsp 文件系统验证。
+- Release 另含 7 类经过完整性校验的内部构建缓存。GitHub Actions `47054202188` 已发布并重新验证这些缓存；x64、x86、ARM64 均完成真实归档和 WinFsp 文件系统验证。
 - 三份便携版 ZIP 的压缩数据检查通过，`SHA256SUMS.txt` 对六个安装版与便携版文件的校验全部通过。
 
 ## WinFsp ODX 完整流程验证
