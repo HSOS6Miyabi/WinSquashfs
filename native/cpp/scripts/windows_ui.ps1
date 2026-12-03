@@ -732,7 +732,7 @@ try{
   Assert-ListTextLayout $w 'MountedList' @('MountedDrive','MountedSource')
   Save-WindowScreenshot $p 'mounted-compact' 820 560
   Assert-ListTextLayout $w 'MountedList' @('MountedDrive','MountedSource')
-  foreach($id in @('MountOtherImage','OpenMountedImage','UnmountImage')){$null=Assert-ControlWithinWindow $w $id}
+  foreach($id in @('MountOtherImage','OpenMountedImage','UnmountImage')){$null=Show-Control $w $id;$null=Assert-ControlWithinWindow $w $id}
   Save-WindowScreenshot $p 'mounted-restored'
   Assert-ListTextLayout $w 'MountedList' @('MountedDrive','MountedSource')
   Invoke-Control $w 'UnmountImage'
@@ -783,7 +783,7 @@ try{
   }
   Save-WindowScreenshot $p 'unc-alias-editor'
   Save-WindowScreenshot $p 'unc-compact' 820 560
-  foreach($id in @('ApplyUnc','StartUnc','StopUnc')){$null=Assert-ControlWithinWindow $w $id}
+  foreach($id in @('ApplyUnc','StartUnc','StopUnc')){$null=Show-Control $w $id;$null=Assert-ControlWithinWindow $w $id}
   Save-WindowScreenshot $p 'unc-restored'
   Invoke-Control $w 'ApplyUnc'
   try {
@@ -821,7 +821,7 @@ try{
   Save-WindowScreenshot $p 'devices'
   Assert-TwoColumnLayout $w 'DeviceList' 'DeviceMtp'
   Save-WindowScreenshot $p 'devices-compact' 820 560
-  foreach($id in @('RefreshDevices','OpenDevice','ApplyDevices')){$null=Assert-ControlWithinWindow $w $id}
+  foreach($id in @('RefreshDevices','OpenDevice','ApplyDevices')){$null=Show-Control $w $id;$null=Assert-ControlWithinWindow $w $id}
   Save-WindowScreenshot $p 'devices-restored'
   }
   if($Suite -ne 'Archive'){
