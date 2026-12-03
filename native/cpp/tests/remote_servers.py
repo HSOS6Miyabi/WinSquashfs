@@ -10,6 +10,8 @@ import tempfile
 import threading
 import time
 import getpass
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from urllib.parse import urlsplit
 
 
 def execute(*args):
@@ -72,6 +74,68 @@ def ftp(root, tls=False):
              user="test", secret="local-test-password", ca_file=cert)
     finally:
         server.close_all()
+        worker.join(timeout=5)
+
+
+def strict_s3_path_and_error():
+    requests = []
+
+    class Handler(BaseHTTPRequestHandler):
+        def log_message(self, _format, *_args):
+            pass
+
+        def do_GET(self):
+            parsed = urlsplit(self.path)
+            requests.append((parsed.path, parsed.query))
+            if parsed.path == "/denied-bucket":
+                body = (b"<Error><Code>SignatureDoesNotMatch</Code>"
+                        b"<Message>signature mismatch from compatibility server</Message>"
+                        b"<Region>compatibility-region</Region></Error>")
+                self.send_response(403)
+                self.send_header("Content-Type", "application/xml")
+                self.send_header("Content-Length", str(len(body)))
+                self.end_headers()
+                self.wfile.write(body)
+                return
+            if parsed.path != "/strict-bucket":
+                self.send_response(404)
+                self.end_headers()
+                return
+            body = b"<ListBucketResult><IsTruncated>false</IsTruncated></ListBucketResult>"
+            self.send_response(200)
+            self.send_header("Content-Type", "application/xml")
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+
+    server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+    worker = threading.Thread(target=server.serve_forever, daemon=True)
+    worker.start()
+    endpoint = f"http://127.0.0.1:{server.server_port}"
+    try:
+        test("s3", phase="strict-path", endpoint=endpoint, root="/", bucket="strict-bucket",
+             user="test", secret="local-test-password")
+        assert requests and requests[-1][0] == "/strict-bucket", requests
+        assert "list-type=2" in requests[-1][1], requests[-1]
+
+        env = {k: v for k, v in os.environ.items() if not k.startswith("REMOTE_")}
+        env.update({
+            "REMOTE_ENDPOINT": endpoint,
+            "REMOTE_ROOT": "/",
+            "REMOTE_BUCKET": "denied-bucket",
+            "REMOTE_USER": "test",
+            "REMOTE_SECRET": "local-test-password",
+        })
+        failed = subprocess.run([sys.argv[1], "s3", "strict-path"], env=env, text=True,
+                                capture_output=True, timeout=30)
+        assert failed.returncode == 1, failed
+        assert "SignatureDoesNotMatch" in failed.stderr, failed.stderr
+        assert "signature mismatch from compatibility server" in failed.stderr, failed.stderr
+        assert "server region: compatibility-region" in failed.stderr, failed.stderr
+        print("PASS strict path-style S3 bucket URL and detailed authorization error", flush=True)
+    finally:
+        server.shutdown()
+        server.server_close()
         worker.join(timeout=5)
 
 
@@ -215,5 +279,6 @@ elif __name__ == "__main__":
         root = Path(tmp)
         ftp(root)
         ftp(root, True)
+        strict_s3_path_and_error()
         s3()
         ssh(root)
