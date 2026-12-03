@@ -105,7 +105,7 @@ S3 连接既可用于 AWS S3，也可用于第三方 S3 兼容服务。连接编
 
 路径形式的存储桶列目录请求使用标准的 `endpoint/bucket?list-type=2...` URL。S3 读取使用 HTTP Range。小于分块上传阈值的对象使用普通 PUT；达到阈值后，程序依次执行 `CreateMultipartUpload`、编号 Part 上传和 `CompleteMultipartUpload`。如果已经创建 Multipart Upload，而后续步骤失败，程序会执行 `AbortMultipartUpload`。较大的服务器端复制或需要独占写入条件的复制会在需要时使用 S3 分块复制协议。
 
-S3 服务返回授权错误时，连接测试会保留服务端提供的详细信息，包括 `AccessDenied`、`SignatureDoesNotMatch`、错误消息以及服务端报告的存储桶区域。WebDAV 和 S3 会跟随 HTTP 301、302、303、307 和 308 重定向，也接受跳转到其他主机；重定向后的请求继续使用原请求的身份凭据、请求方法和上传数据。第三方服务没有区域设置时，应将“签名区域”留空；除非服务商明确要求虚拟主机形式，否则使用“路径形式”。
+S3 服务返回授权错误时，连接测试会保留服务端提供的详细信息，包括 `AccessDenied`、`SignatureDoesNotMatch`、错误消息以及服务端报告的存储桶区域。WebDAV 和 S3 遇到带有 `Location` 目标的 HTTP 300–399 响应时都会跟随重定向，也接受跳转到其他主机；重定向后的请求继续使用原请求的身份凭据、请求方法和上传数据。第三方服务没有区域设置时，应将“签名区域”留空；除非服务商明确要求虚拟主机形式，否则使用“路径形式”。
 
 WebDAV 支持 HTTP Range 读取和服务器声明的 SabreDAV PATCH 部分更新扩展；服务器特有的部分 PUT 需要手动启用。FTP 和 FTPS 使用 MLSD 列目录、REST 定位读取和 APPE 追加写入。SFTP 使用偏移量读写，并优先采用协商得到的 `copy-data` 扩展执行服务器端复制。SCP 通过 SSH 命令进行偏移量访问，并通过 SCP 上传文件，也可使用服务器已授权的非交互式 `sudo`。
 
