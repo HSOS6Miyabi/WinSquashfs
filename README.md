@@ -6,7 +6,7 @@ A native Windows archive, filesystem-image and remote-filesystem manager. It bro
 
 ## Features
 
-- WinUI 3 interface in English and Simplified Chinese, previews, recursive file search, recent images, appearance settings and drag and drop. The default window targets 1600 × 1000 and automatically fits the available Windows work area. Management pages switch to a two-column master-detail layout on wide windows and return to a single column when space is limited.
+- WinUI 3 interface in English and Simplified Chinese, Explorer-style archive browsing, previews, recursive search, recent archives, appearance settings and drag and drop. The default window targets 1600 × 1000 and automatically fits the available Windows work area. Management pages switch to a two-column master-detail layout on wide windows and return to a single column when space is limited.
 - Multi-file and directory selection, eight compression presets, format-specific advanced settings, and batch creation and extraction.
 - Native WinFsp read-only mounts for archives and filesystem images, plus writable or read-only remote filesystem projections.
 - WebDAV, S3, FTP, FTPS, SFTP and SCP connections with per-connection authentication, caching, recovery and server-side copy controls.
@@ -21,6 +21,12 @@ A native Windows archive, filesystem-image and remote-filesystem manager. It bro
 | EROFS | liberofs, single-device raw images | mkfs.erofs |
 
 Regular files and directories are projected into Windows. Symbolic links and special files are displayed as metadata. Incompatible Windows names are encoded deterministically. Extreme compression uses format-specific high-ratio settings.
+
+### Archive browser
+
+The archive browser uses an Explorer-style layout. The top row contains one-level-up navigation, the current archive path and search. Typing in the search box filters the current directory; pressing Enter searches subdirectories. The main area shows archive contents beside the preview and property pane on wide windows and stacks them on compact windows.
+
+Archive operations are available from the browser context menu instead of a persistent row of action buttons. Right-click the file list or preview area to open an archive, choose a recent archive, batch extract, open a selected directory, extract selected or all entries, search subdirectories, mount or verify the archive, open or copy its UNC path, manage the archive password, or close the archive. Right-clicking a file-list item selects it before the menu opens. Directories can also be entered by double-clicking.
 
 ### Additional archive formats
 
