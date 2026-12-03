@@ -63,6 +63,14 @@ function Assert-ControlWithinWindow($w,[string]$id,[bool]$visible=$true){
   }
   return $r
 }
+function Assert-TwoColumnLayout($w,[string]$leftId,[string]$rightId){
+  $left=Assert-ControlWithinWindow $w $leftId $false
+  $right=Assert-ControlWithinWindow $w $rightId $false
+  if($left.Right -ge $right.Left-4 -or $left.Left -ge $right.Left){
+    throw "Expected a two-column layout: $leftId ($left), $rightId ($right)"
+  }
+  Write-Host "PASS two-column layout: $leftId | $rightId"
+}
 function Assert-AdvancedLayout($w){
   $exp=Assert-ControlWithinWindow $w 'AdvancedParameters' $false
   $scroll=Assert-ControlWithinWindow $w 'PageScroll'
@@ -660,6 +668,7 @@ try{
   $mountBounds=Assert-ControlWithinWindow $w 'MountedList'
   if($mountBounds.Height -gt 180){throw "Mounted image list wastes vertical space for one item: $($mountBounds.Height)"}
   Save-WindowScreenshot $p 'mounted'
+  Assert-TwoColumnLayout $w 'MountedList' 'DriveChoice'
   Assert-ListTextLayout $w 'MountedList' @('MountedDrive','MountedSource')
   Save-WindowScreenshot $p 'mounted-compact' 820 560
   Assert-ListTextLayout $w 'MountedList' @('MountedDrive','MountedSource')
@@ -712,6 +721,7 @@ try{
     throw "Directory alias addition failed: $((Control $w 'StatusText' $false).Current.Name)"
   }
   Save-WindowScreenshot $p 'unc-alias-editor'
+  Assert-TwoColumnLayout $w 'UncStatus' 'UncRoot'
   Save-WindowScreenshot $p 'unc-compact' 820 560
   foreach($id in @('ApplyUnc','StartUnc','StopUnc')){$null=Assert-ControlWithinWindow $w $id}
   Save-WindowScreenshot $p 'unc-restored'
@@ -749,6 +759,7 @@ try{
     if((Control $w $id $false).Current.Name -ne $deviceRootLabels[$id]){throw "Device root action has an unclear label: $id"}
   }
   Save-WindowScreenshot $p 'devices'
+  Assert-TwoColumnLayout $w 'DeviceList' 'DeviceMtp'
   Save-WindowScreenshot $p 'devices-compact' 820 560
   foreach($id in @('RefreshDevices','OpenDevice','ApplyDevices')){$null=Assert-ControlWithinWindow $w $id}
   Save-WindowScreenshot $p 'devices-restored'
@@ -832,6 +843,7 @@ try{
     throw
   }
   Save-WindowScreenshot $p 'remote-webdav-editor'
+  Assert-TwoColumnLayout $w 'RemoteEndpoint' 'RemoteCacheMode'
   Save-WindowScreenshot $p 'remote-editor-compact' 820 560
   foreach($id in @('RemoteSave','RemoteTest','RemoteCancel')){$null=Assert-ControlWithinWindow $w $id}
   $feedback=Assert-ControlWithinWindow $w 'RemoteTestStatus'
@@ -963,6 +975,7 @@ try{
   [IO.File]::Delete($s3Path+'\ui-write.txt')
   Write-Host 'PASS S3 configuration, session credentials, mounted read and write'
   Save-WindowScreenshot $p 'remote-connections-overview'
+  Assert-TwoColumnLayout $w 'RemoteConnections' 'RemoteSelectedName'
   Assert-ListTextLayout $w 'RemoteConnections' @('RemoteConnectionName','RemoteConnectionEndpoint')
   Save-WindowScreenshot $p 'remote-overview-compact' 820 560
   Assert-ListTextLayout $w 'RemoteConnections' @('RemoteConnectionName','RemoteConnectionEndpoint')
