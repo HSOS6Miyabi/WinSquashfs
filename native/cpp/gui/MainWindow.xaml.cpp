@@ -719,6 +719,7 @@ void MainWindow::refresh_mounts(){
     mount_open_button_.IsEnabled(false);mount_eject_button_.IsEnabled(false);
 }
 void MainWindow::mount_page(){
+    page_actions_host_.Visibility(Visibility::Collapsed);
     auto children=body_.Children();
     children.Append(label(tr(L"Mounted archives",L"挂载管理"),24));
     children.Append(label(tr(L"Manage mounted archives on the left and mount or operate on the selected volume on the right.",L"左侧查看已挂载存档，右侧选择盘符、挂载新存档或操作当前选中的卷。")));
@@ -744,6 +745,7 @@ void MainWindow::mount_page(){
     refresh_mounts();
 }
 void MainWindow::unc_page(){
+    page_actions_host_.Visibility(Visibility::Collapsed);
     auto children=body_.Children();
     children.Append(label(tr(L"UNC access",L"UNC 访问"),24));
     children.Append(label(tr(L"Review UNC status and exposed paths on the left. Configure namespace, cache and startup settings on the right.",L"左侧查看 UNC 运行状态和公开路径，右侧配置命名空间、缓存及启动设置。")));
@@ -799,15 +801,16 @@ void MainWindow::unc_page(){
     right.Children().Append(drives);right.Children().Append(login);right.Children().Append(tray);right.Children().Append(language);
     identify(root,L"UncRoot");identify(alias,L"UncAlias");identify(drives,L"UncDrives");identify(login,L"UncLogin");identify(language,L"LanguageChoice");
 
+    auto service_actions=panel(true);
+    auto apply=button(tr(L"Save and apply",L"保存并应用"),[=,this]{try{auto s=settings_;s.root=fs::path(u16(root.Text()));s.alias=u16(alias.Text());s.idle_seconds=number(idle,86400);s.max_idle_images=number(max,1024);s.cache_mib=number(memory,4096);s.total_cache_mib=number(total_memory,4096);s.include_drives=checked(drives);s.start_at_login=checked(login);s.show_tray_icon=checked(tray);s.language=selected_text(language);s.extra_shares=*extra;run([this,s,state](std::stop_token t){bool running=agent_running();s.save();if(running){stop_agent(t);start_agent(t);}return [this,s,state]{settings_=s;state.Text(agent_running()?tr(L"Running",L"运行中"):tr(L"Stopped",L"已停止"));};},tr(L"Applying settings",L"正在应用设置"));}catch(...){report(std::current_exception());}},L"ApplyUnc");accent(apply);
+    service_actions.Children().Append(apply);
+    service_actions.Children().Append(button(tr(L"Start",L"启动"),[this,state]{run([this,state](std::stop_token t){start_agent(t);return [this,state]{state.Text(tr(L"Running",L"运行中"));};},tr(L"Starting UNC agent",L"正在启动后台进程"));},L"StartUnc"));
+    service_actions.Children().Append(button(tr(L"Stop",L"停止"),[this,state]{run([this,state](std::stop_token t){stop_agent(t);return [this,state]{state.Text(tr(L"Stopped",L"已停止"));};},tr(L"Stopping UNC agent",L"正在停止后台进程"));},L"StopUnc"));
+    right.Children().Append(service_actions);
     auto split=identify(management_split(remote_card(left),remote_card(right)),L"UncManagementSplit");children.Append(split);
-
-    auto row=panel(true);
-    row.Children().Append(button(tr(L"Save and apply",L"保存并应用"),[=,this]{try{auto s=settings_;s.root=fs::path(u16(root.Text()));s.alias=u16(alias.Text());s.idle_seconds=number(idle,86400);s.max_idle_images=number(max,1024);s.cache_mib=number(memory,4096);s.total_cache_mib=number(total_memory,4096);s.include_drives=checked(drives);s.start_at_login=checked(login);s.show_tray_icon=checked(tray);s.language=selected_text(language);s.extra_shares=*extra;run([this,s,state](std::stop_token t){bool running=agent_running();s.save();if(running){stop_agent(t);start_agent(t);}return [this,s,state]{settings_=s;state.Text(agent_running()?tr(L"Running",L"运行中"):tr(L"Stopped",L"已停止"));};},tr(L"Applying settings",L"正在应用设置"));}catch(...){report(std::current_exception());}},L"ApplyUnc"));
-    row.Children().Append(button(tr(L"Start",L"启动"),[this,state]{run([this,state](std::stop_token t){start_agent(t);return [this,state]{state.Text(tr(L"Running",L"运行中"));};},tr(L"Starting UNC agent",L"正在启动后台进程"));},L"StartUnc"));
-    row.Children().Append(button(tr(L"Stop",L"停止"),[this,state]{run([this,state](std::stop_token t){stop_agent(t);return [this,state]{state.Text(tr(L"Stopped",L"已停止"));};},tr(L"Stopping UNC agent",L"正在停止后台进程"));},L"StopUnc"));
-    page_actions_.Children().Append(row);
 }
 void MainWindow::device_page(){
+    page_actions_host_.Visibility(Visibility::Collapsed);
     auto children=body_.Children();children.Append(label(tr(L"Connected devices",L"设备管理"),24));
     try{settings_=Settings::load();}catch(...){report(std::current_exception());}
     children.Append(label(tr(L"Browse connected devices on the left and configure device access on the right. ADB uses the existing local server; Root access requires authorization on the device.",L"左侧浏览已连接设备，右侧配置设备访问。ADB 使用现有本地服务，Root 访问需要在设备上授权。")));
@@ -846,18 +849,17 @@ void MainWindow::device_page(){
     auto right=panel();right.Children().Append(label(tr(L"Settings and actions",L"设置与操作"),18));
     right.Children().Append(mtp);right.Children().Append(adb);right.Children().Append(root);right.Children().Append(port);right.Children().Append(notification);
 
-    auto split=identify(management_split(remote_card(left),remote_card(right)),L"DeviceManagementSplit");children.Append(split);
-
-    page_actions_.Children().Append(refresh_button);
-    page_actions_.Children().Append(button(tr(L"Open selected",L"打开选中设备"),[this,list,paths]{
+    auto list_actions=panel(true);list_actions.Children().Append(refresh_button);
+    list_actions.Children().Append(button(tr(L"Open selected",L"打开选中设备"),[this,list,paths]{
         auto i=list.SelectedIndex();if(i<0||static_cast<std::size_t>(i)>=paths->size()||(*paths)[i].empty())return;auto path=(*paths)[i];
         run([path](std::stop_token token){start_agent(token);open_in_explorer(path);return std::function<void()>{};},tr(L"Opening device",L"正在打开设备"));
-    },L"OpenDevice"));
+    },L"OpenDevice"));left.Children().Append(list_actions);
     auto save=button(tr(L"Save and apply",L"保存并应用"),[this,mtp,adb,root,port,notification]{
         try{auto settings=Settings::load();settings.enable_mtp=checked(mtp);settings.enable_adb=checked(adb);settings.enable_adb_root=checked(root);settings.adb_port=number(port,65535);settings.show_open_progress=checked(notification);
             run([this,settings](std::stop_token token){auto running=agent_running();settings.save();if(running){stop_agent(token);start_agent(token);}return [this,settings]{settings_=settings;};},tr(L"Applying device settings",L"正在应用设备设置"));
         }catch(...){report(std::current_exception());}
-    },L"ApplyDevices");accent(save);page_actions_.Children().Append(save);
+    },L"ApplyDevices");accent(save);right.Children().Append(save);
+    auto split=identify(management_split(remote_card(left),remote_card(right)),L"DeviceManagementSplit");children.Append(split);
     refresh();
 }
 fire_and_forget MainWindow::refresh_devices(Settings settings,ListView list,std::shared_ptr<std::vector<std::u16string>> paths,TextBlock state,Button refresh){
@@ -990,6 +992,7 @@ fire_and_forget MainWindow::confirm_remote_remove(std::vector<RemoteConnection> 
 }
 
 void MainWindow::remote_page(){
+    page_actions_host_.Visibility(Visibility::Collapsed);
     auto children=body_.Children();
     children.Append(label(tr(L"Remote connections",L"远程连接"),24));
     children.Append(label(tr(L"Manage saved storage connections and open their files in File Explorer. Passwords and tokens are encrypted for this Windows user.",L"管理已保存的存储连接，并在资源管理器中访问文件。密码和令牌使用当前 Windows 用户的凭据加密。")));
@@ -1001,9 +1004,8 @@ void MainWindow::remote_page(){
     auto open_write_root=button(tr(L"Open writable root",L"打开可写根目录"),[this]{
         run([](std::stop_token stop){start_agent(stop);open_in_explorer(u"\\\\afw$\\root");return std::function<void()>{};},tr(L"Opening writable namespace",L"正在打开可写目录"));
     },L"RemoteOpenWriteRoot");
-    page_actions_.Orientation(Orientation::Vertical);
-    page_actions_.Children().Append(remote_grid({new_button,open_read_root,open_write_root},3,168));
     auto saved=panel();saved.Children().Append(label(tr(L"Saved connections",L"已保存的连接"),18));
+    saved.Children().Append(remote_grid({new_button,open_read_root,open_write_root},3,168));
     auto list=identify(ListView(),L"RemoteConnections");
     list.SelectionMode(ListViewSelectionMode::Single);
     list.Height(std::clamp(static_cast<double>(profiles->size())*64.0,96.0,420.0));
