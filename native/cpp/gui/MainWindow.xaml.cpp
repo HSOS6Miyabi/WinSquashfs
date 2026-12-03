@@ -404,7 +404,7 @@ void MainWindow::browser(){
     auto open_unc=item(tr(L"Open UNC",L"打开 UNC"),[this]{if(!image_.empty())open_image(image_,4);},L"BrowserOpenUnc");
     auto copy_unc=item(tr(L"Copy UNC path",L"复制 UNC 路径"),[this]{try{if(image_.empty())return;Windows::ApplicationModel::DataTransfer::DataPackage data;data.SetText(text(Settings::load().unc_path(image_)));Windows::ApplicationModel::DataTransfer::Clipboard::SetContent(data);status_.Text(tr(L"UNC path copied",L"已复制 UNC 路径"));}catch(...){report(std::current_exception());}},L"BrowserCopyUnc");
     MenuFlyoutSeparator separator3;menu.Items().Append(separator3);
-    auto unlock=item(tr(L"Unlock archive",L"解锁存档"),[this]{unlock_archive();},L"BrowserUnlock");
+    auto unlock=item(tr(L"Unlock an archive…",L"解锁存档…"),[this]{unlock_archive();},L"BrowserUnlock");
     auto forget=item(tr(L"Forget saved password",L"删除已保存的密码"),[this]{try{if(!image_.empty()){forget_archive_password(image_);status_.Text(tr(L"Password removed",L"已删除密码"));}}catch(...){report(std::current_exception());}},L"BrowserForgetPassword");
     auto close=item(tr(L"Close archive",L"关闭存档"),[this]{archive_.reset();directory_.reset();image_.clear();refresh_entries();},L"BrowserClose");
 
@@ -416,7 +416,7 @@ void MainWindow::browser(){
         if(selected&&archive_)try{auto node=archive_->resolve_link(visible_[index]);directory=node&&node->info.kind==FileKind::directory;}catch(...){}
         open_entry.IsEnabled(directory);extract_selected.IsEnabled(opened&&selected);extract_all.IsEnabled(opened);
         search_tree.IsEnabled(opened&&filter_&&!filter_.Text().empty());mount.IsEnabled(opened);verify.IsEnabled(opened);
-        open_unc.IsEnabled(opened);copy_unc.IsEnabled(opened);unlock.IsEnabled(opened);forget.IsEnabled(opened);close.IsEnabled(opened);
+        open_unc.IsEnabled(opened);copy_unc.IsEnabled(opened);unlock.IsEnabled(true);forget.IsEnabled(opened);close.IsEnabled(opened);
     });
     entries_.ContextFlyout(menu);preview_.ContextFlyout(menu);content_split.ContextFlyout(menu);
     body_.AllowDrop(true);
