@@ -250,7 +250,7 @@ fire_and_forget MainWindow::check_source(){
     archive_.reset();directory_.reset();image_.clear();
     ++preview_revision_;preview_stop_.request_stop();
     if(page_==0)refresh_entries();
-    status_.Text(tr(L"Source image removed or modified",L"源镜像已删除或修改"));
+    status_.Text(tr(L"Source archive removed or modified",L"源存档已删除或修改"));
 }
 void MainWindow::report(std::exception_ptr error){try{if(error)std::rethrow_exception(error);}catch(const hresult_error& e){status_.Text(e.message());}catch(const std::exception& e){status_.Text(text(e.what()));}catch(...){status_.Text(tr(L"Operation failed",L"操作失败"));}}
 fire_and_forget MainWindow::run(Task task,hstring message,std::function<void(std::exception_ptr)> on_error,bool cancellable){auto lifetime=get_strong();if(busy_||closing_)co_return;busy_=true;stop_=std::stop_source();auto token=stop_.get_token();nav_host_.IsEnabled(false);scroll_.IsEnabled(false);page_actions_host_.IsEnabled(false);progress_.Visibility(Visibility::Visible);progress_.IsActive(true);cancel_.IsEnabled(cancellable);cancel_.Visibility(cancellable?Visibility::Visible:Visibility::Collapsed);status_.Text(message);apartment_context ui;std::exception_ptr error;std::function<void()> finish;
@@ -458,7 +458,7 @@ void MainWindow::open_image(fs::path path,int mode,std::u16string drive){
             if(mode==1){if(drive.empty())mount_image();else mount_path(path,drive);}
             if(mode==2)extract(true);
         };
-    },(mode==3||mode==4)?tr(L"Opening UNC path",L"正在打开 UNC 路径"):tr(L"Opening image",L"正在打开镜像"),
+    },(mode==3||mode==4)?tr(L"Opening UNC path",L"正在打开 UNC 路径"):tr(L"Opening archive",L"正在打开存档"),
         [this,path,mode,drive](std::exception_ptr error){open_error(path,mode,drive,error);});
 }
 void MainWindow::extract(bool all){try{if(!archive_)return;auto index=entries_.SelectedIndex();auto node=all?archive_->root():(index>=0&&static_cast<size_t>(index)<visible_.size()?visible_[index]:Node{});if(!node)return;auto p=pick(true);if(p.empty())return;auto destination=p.front()/(all?image_.stem():fs::path(node->windows_name));auto tree=archive_;run([tree,node,destination](std::stop_token s){tree->extract(node,destination,s);return std::function<void()>{};},tr(L"Extracting",L"正在提取"));}catch(...){report(std::current_exception());}}
@@ -566,7 +566,7 @@ void MainWindow::mount_page(){
     mount_list_.SelectionChanged([this](auto const&,auto const&){auto i=mount_list_.SelectedIndex();bool valid=i>=0&&static_cast<size_t>(i)<mounts_.size();mount_open_button_.IsEnabled(valid);mount_eject_button_.IsEnabled(valid);});
     body_.Children().Append(mount_list_);refresh_mounts();
 }
-void MainWindow::unc_page(){auto children=body_.Children();children.Append(label(tr(L"UNC access",L"UNC 访问"),24));try{settings_=Settings::load();}catch(...){report(std::current_exception());}auto state=identify(label(agent_running()?tr(L"Running",L"运行中"):tr(L"Stopped",L"已停止")),L"UncStatus");children.Append(state);if(!image_.empty()){try{auto unc=Settings::load().unc_path(image_);auto target=identify(box(tr(L"Current image path",L"当前镜像路径"),text(unc)),L"UncImagePath");target.IsReadOnly(true);children.Append(target);auto links=panel(true);links.Children().Append(button(tr(L"Copy UNC path",L"复制 UNC 路径"),[this,unc]{try{Windows::ApplicationModel::DataTransfer::DataPackage d;d.SetText(text(unc));Windows::ApplicationModel::DataTransfer::Clipboard::SetContent(d);}catch(...){report(std::current_exception());}},L"CopyUnc"));links.Children().Append(button(tr(L"Open UNC",L"打开 UNC"),[this]{if(!image_.empty())open_image(image_,4);},L"OpenUnc"));children.Append(links);}catch(...){}}auto root=box(tr(L"Source directory",L"源目录"),text(settings_.root.u16string()));auto alias=box(tr(L"Share name",L"共享名称"),text(settings_.alias));auto idle=numeric(tr(L"Idle timeout (seconds)",L"空闲超时（秒）"),0,86400,settings_.idle_seconds);auto max=numeric(tr(L"Maximum idle images",L"最大空闲镜像数"),0,1024,settings_.max_idle_images);auto memory=numeric(tr(L"Cache per image (MiB)",L"每个镜像的缓存（MiB）"),0,4096,settings_.cache_mib);auto total_memory=numeric(tr(L"Total decoded-data cache (MiB)",L"解压数据缓存总容量（MiB）"),0,4096,settings_.total_cache_mib);auto drives=check(tr(L"Expose local and mapped drives",L"公开本地和映射的驱动器"),settings_.include_drives);auto login=check(tr(L"Start at login",L"登录时启动"),settings_.start_at_login);auto tray=identify(check(tr(L"Show notification area icon",L"显示通知区域图标"),settings_.show_tray_icon),L"UncTray");auto language=combo(tr(L"Language (restart application)",L"语言（重启应用后生效）"),{L"system",L"en-US",L"zh-CN"},settings_.language=="zh-CN"?2:settings_.language=="en-US"?1:0);Grid root_row;root_row.ColumnSpacing(8);ColumnDefinition root_column;root_column.Width(GridLength{1,GridUnitType::Star});root_row.ColumnDefinitions().Append(root_column);ColumnDefinition browse_column;browse_column.Width(GridLength{1,GridUnitType::Auto});root_row.ColumnDefinitions().Append(browse_column);root_row.Children().Append(root);auto browse_root=button(tr(L"Browse",L"浏览"),[this,root]{try{auto p=pick(true);if(!p.empty())root.Text(text(p.front().u16string()));}catch(...){report(std::current_exception());}},L"BrowseUncRoot");browse_root.VerticalAlignment(VerticalAlignment::Bottom);Grid::SetColumn(browse_root,1);root_row.Children().Append(browse_root);children.Append(root_row);children.Append(alias);
+void MainWindow::unc_page(){auto children=body_.Children();children.Append(label(tr(L"UNC access",L"UNC 访问"),24));try{settings_=Settings::load();}catch(...){report(std::current_exception());}auto state=identify(label(agent_running()?tr(L"Running",L"运行中"):tr(L"Stopped",L"已停止")),L"UncStatus");children.Append(state);if(!image_.empty()){try{auto unc=Settings::load().unc_path(image_);auto target=identify(box(tr(L"Current archive path",L"当前存档路径"),text(unc)),L"UncImagePath");target.IsReadOnly(true);children.Append(target);auto links=panel(true);links.Children().Append(button(tr(L"Copy UNC path",L"复制 UNC 路径"),[this,unc]{try{Windows::ApplicationModel::DataTransfer::DataPackage d;d.SetText(text(unc));Windows::ApplicationModel::DataTransfer::Clipboard::SetContent(d);}catch(...){report(std::current_exception());}},L"CopyUnc"));links.Children().Append(button(tr(L"Open UNC",L"打开 UNC"),[this]{if(!image_.empty())open_image(image_,4);},L"OpenUnc"));children.Append(links);}catch(...){}}auto root=box(tr(L"Source directory",L"源目录"),text(settings_.root.u16string()));auto alias=box(tr(L"Share name",L"共享名称"),text(settings_.alias));auto idle=numeric(tr(L"Idle timeout (seconds)",L"空闲超时（秒）"),0,86400,settings_.idle_seconds);auto max=numeric(tr(L"Maximum idle archives",L"最大空闲存档数"),0,1024,settings_.max_idle_images);auto memory=numeric(tr(L"Cache per archive (MiB)",L"每个存档的缓存（MiB）"),0,4096,settings_.cache_mib);auto total_memory=numeric(tr(L"Total decoded-data cache (MiB)",L"解压数据缓存总容量（MiB）"),0,4096,settings_.total_cache_mib);auto drives=check(tr(L"Expose local and mapped drives",L"公开本地和映射的驱动器"),settings_.include_drives);auto login=check(tr(L"Start at login",L"登录时启动"),settings_.start_at_login);auto tray=identify(check(tr(L"Show notification area icon",L"显示通知区域图标"),settings_.show_tray_icon),L"UncTray");auto language=combo(tr(L"Language (restart application)",L"语言（重启应用后生效）"),{L"system",L"en-US",L"zh-CN"},settings_.language=="zh-CN"?2:settings_.language=="en-US"?1:0);Grid root_row;root_row.ColumnSpacing(8);ColumnDefinition root_column;root_column.Width(GridLength{1,GridUnitType::Star});root_row.ColumnDefinitions().Append(root_column);ColumnDefinition browse_column;browse_column.Width(GridLength{1,GridUnitType::Auto});root_row.ColumnDefinitions().Append(browse_column);root_row.Children().Append(root);auto browse_root=button(tr(L"Browse",L"浏览"),[this,root]{try{auto p=pick(true);if(!p.empty())root.Text(text(p.front().u16string()));}catch(...){report(std::current_exception());}},L"BrowseUncRoot");browse_root.VerticalAlignment(VerticalAlignment::Bottom);Grid::SetColumn(browse_root,1);root_row.Children().Append(browse_root);children.Append(root_row);children.Append(alias);
     auto alias_editor=panel();
     auto extra=std::make_shared<std::vector<LocalAlias>>(settings_.extra_shares);
     auto list=identify(ListView(),L"ExtraShareList");list.Height(120);alias_editor.Children().Append(list);
@@ -590,7 +590,7 @@ void MainWindow::device_page(){
     children.Append(label(tr(L"Browse portable devices and Android files through UNC paths. ADB uses the existing server; Root access requires authorization on the device.",L"通过 UNC 路径浏览便携设备及 Android 文件。ADB 连接已有服务，Root 访问需要在设备上授权。")));
     auto mtp=identify(check(tr(L"Enable MTP / PTP",L"启用 MTP / PTP"),settings_.enable_mtp),L"DeviceMtp");
     auto adb=identify(check(tr(L"Enable ADB",L"启用 ADB"),settings_.enable_adb),L"DeviceAdb");
-    auto root=identify(check(tr(L"Enable ADB Root (su)",L"启用 ADB Root（su）"),settings_.enable_adb_root),L"DeviceAdbRoot");
+    auto root=identify(check(tr(L"Enable ADB Root access (su)",L"启用 ADB Root 访问（su）"),settings_.enable_adb_root),L"DeviceAdbRoot");
     children.Append(mtp);children.Append(adb);children.Append(root);
     auto port=identify(numeric(tr(L"Local ADB Server port",L"本地 ADB Server 端口"),1,65535,settings_.adb_port),L"AdbPort");children.Append(port);
     auto notification=identify(check(tr(L"Show progress notifications for slow archive opens",L"镜像打开耗时较长时显示进度通知"),settings_.show_open_progress),L"OpenProgress");children.Append(notification);
@@ -645,18 +645,19 @@ fire_and_forget MainWindow::refresh_devices(Settings settings,ListView list,std:
         auto query=[&](std::u16string kind){
             std::vector<Row> result;
             if(token.stop_requested())return result;
+            auto title=kind==u"mtp"?std::u16string(u"MTP"):kind==u"adb"?std::u16string(u"ADB"):std::u16string(u"ADB Root");
             try{
                 auto provider=make_device_provider(kind,settings);
                 std::stop_callback cancel(token,[&]{provider->cancel();});
                 auto devices=list_connected_devices(provider);
-                if(devices.empty())result.emplace_back(kind+u": "+(chinese?u"没有连接的设备":u"No connected devices"),u"");
+                if(devices.empty())result.emplace_back(title+u": "+(chinese?u"没有连接的设备":u"No connected devices"),u"");
                 for(auto& d:devices){
                     auto path=u"\\\\afr$\\"+kind+u"\\"+d.component;
                     result.emplace_back(path+u"  ·  "+to_utf16(d.device.state),path);
                 }
             }catch(const std::exception& e){
-                try{result.emplace_back(kind+u": "+to_utf16(e.what()),u"");}
-                catch(...){result.emplace_back(kind+(chinese?u": 无法枚举设备":u": Cannot enumerate devices"),u"");}
+                try{result.emplace_back(title+u": "+to_utf16(e.what()),u"");}
+                catch(...){result.emplace_back(title+(chinese?u": 无法枚举设备":u": Cannot enumerate devices"),u"");}
             }
             return result;
         };
