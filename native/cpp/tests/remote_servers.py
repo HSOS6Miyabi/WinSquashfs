@@ -150,7 +150,7 @@ def http_redirects():
         worker.start()
     try:
         endpoint = f"http://127.0.0.1:{redirect.server_port}"
-        for code in (301, 302, 303, 307, 308):
+        for code in (300, 301, 302, 303, 305, 307, 308):
             redirect_code[0] = code
             for protocol in ("dav", "s3"):
                 records.clear()
@@ -167,7 +167,7 @@ def http_redirects():
                 else:
                     assert records[0][2].startswith("AWS4-HMAC-SHA256 "), (code, records)
                 assert records[1][3] == b"abc", (code, protocol, records)
-        print("PASS WebDAV and S3 cross-host 301/302/303/307/308 redirects with credentials, methods and upload bodies", flush=True)
+        print("PASS WebDAV and S3 cross-host 300/301/302/303/305/307/308 redirects with credentials, methods and upload bodies", flush=True)
     finally:
         redirect.shutdown()
         target.shutdown()
