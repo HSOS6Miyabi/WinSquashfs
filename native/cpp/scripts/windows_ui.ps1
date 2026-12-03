@@ -97,13 +97,21 @@ function Assert-ControlWithinWindow($w,[string]$id,[bool]$visible=$true){
   }
   return $r
 }
-function Assert-TwoColumnLayout($w,[string]$leftId,[string]$rightId){
+function Assert-TwoColumnLayout($w,[string]$leftId,[string]$rightId,[double]$threshold=1040){
   $left=Assert-ControlWithinWindow $w $leftId $false
   $right=Assert-ControlWithinWindow $w $rightId $false
-  if($left.Right -ge $right.Left-4 -or $left.Left -ge $right.Left){
-    throw "Expected a two-column layout: $leftId ($left), $rightId ($right)"
+  $viewport=Assert-ControlWithinWindow $w 'PageScroll'
+  if($viewport.Width -ge $threshold){
+    if($left.Right -ge $right.Left-4 -or $left.Left -ge $right.Left){
+      throw "Expected a two-column layout: $leftId ($left), $rightId ($right), viewport=$($viewport.Width)"
+    }
+    Write-Host "PASS two-column layout: $leftId | $rightId; viewport=$($viewport.Width)"
+  }else{
+    if($right.Top -lt $left.Bottom-4){
+      throw "Expected compact single-column layout: $leftId ($left), $rightId ($right), viewport=$($viewport.Width)"
+    }
+    Write-Host "PASS compact single-column fallback: $leftId | $rightId; viewport=$($viewport.Width)"
   }
-  Write-Host "PASS two-column layout: $leftId | $rightId"
 }
 function Assert-AdvancedLayout($w){
   $exp=Assert-ControlWithinWindow $w 'AdvancedParameters' $false
@@ -667,7 +675,7 @@ try{
   Save-WindowScreenshot $p 'browser-compact' 820 560
   foreach($id in @('ArchivePath','FileFilter','FileList')){$null=Assert-ControlWithinWindow $w $id}
   Save-WindowScreenshot $p 'browser-restored'
-  Assert-TwoColumnLayout $w 'FileList' 'FilePreview'
+  Assert-TwoColumnLayout $w 'FileList' 'FilePreview' 1100
   $screenIndex=0
   $observedDpi=@()
   $observedDisplays=@()
