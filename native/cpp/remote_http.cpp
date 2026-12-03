@@ -192,13 +192,23 @@ RemoteInput string_input(std::string data){
         std::memcpy(out.data(),data.data()+static_cast<std::size_t>(offset),count);return count;
     };
 }
-constexpr std::uint64_t s3_mib=1ULL<<20,s3_part_max=5ULL<<30,s3_multipart_threshold=64*s3_mib;
+constexpr std::uint64_t s3_mib=1ULL<<20,s3_part_max=5ULL<<30;
 struct S3Object {
     std::string key,etag;
     std::uint64_t size;
     bool operator==(const S3Object&)const=default;
 };
 std::string strip_slash(std::string s){while(s.size()>1&&s.back()=='/')s.pop_back();return s;}
+std::string virtual_host_base(std::string endpoint,std::string_view bucket){
+    auto scheme=endpoint.find("://");
+    if(scheme==endpoint.npos)failure(RemoteError::protocol,"Invalid S3 endpoint");
+    auto authority=scheme+3;
+    auto slash=endpoint.find('/',authority);
+    auto prefix=endpoint.substr(0,authority);
+    auto host=slash==endpoint.npos?endpoint.substr(authority):endpoint.substr(authority,slash-authority);
+    auto path=slash==endpoint.npos?std::string{}:endpoint.substr(slash);
+    return prefix+std::string(bucket)+"."+host+path;
+}
 std::string object_path(std::string_view root,std::string_view path){
     validate_remote_path(path);
     if(root=="/")return std::string(path);
@@ -213,7 +223,7 @@ public:
         if(is_ftp()){
             if(c_.protocol==RemoteProtocol::ftps&&c_.implicit_tls&&base_.starts_with("ftp://"))base_.replace(0,3,"ftps");
         }
-        if(is_s3())base_+="/"+c_.bucket;
+        if(is_s3())base_=c_.s3_virtual_host?virtual_host_base(base_,c_.bucket):base_+"/"+c_.bucket;
         easy_=curl_easy_init();if(!easy_)throw std::bad_alloc();
     }
     ~Transport()override{curl_easy_cleanup(easy_);}
@@ -324,7 +334,7 @@ public:
             catch(const RemoteFailure& e){if(e.code()!=RemoteError::missing)throw;}
         }
         if(is_ftp()&&!revision.empty()&&stat(path).revision!=revision)failure(RemoteError::conflict,"FTP file changed");
-        if(is_s3()&&size>=s3_multipart_threshold){
+        if(is_s3()&&size>=static_cast<std::uint64_t>(c_.s3_multipart_threshold_mib)*s3_mib){
             multipart(url(path),size,input,nullptr,revision,exclusive);
             prune_parent_marker(path);return;
         }
@@ -653,7 +663,9 @@ private:
     void multipart(const std::string& target,std::uint64_t size,const RemoteInput& input,
                    const S3Object* source,std::string_view revision,bool exclusive){
         if(!size||size>s3_part_max*10000)failure(RemoteError::unsupported,"S3 object exceeds multipart limits");
-        auto part_size=std::max(16*s3_mib,((size-1)/10000+1+s3_mib-1)/s3_mib*s3_mib);
+        auto configured=static_cast<std::uint64_t>(c_.s3_part_mib)*s3_mib;
+        auto required=((size-1)/10000+1+s3_mib-1)/s3_mib*s3_mib;
+        auto part_size=std::max(configured,required);
         if(part_size>s3_part_max)failure(RemoteError::unsupported,"S3 part exceeds size limit");
         Request init{"POST",target+"?uploads"};init.upload=true;
         auto response=request(std::move(init));success(response);
@@ -721,7 +733,7 @@ private:
         set(CURLOPT_WRITEFUNCTION,&Transfer::write);set(CURLOPT_WRITEDATA,&t);
         set(CURLOPT_USERNAME,c_.username.c_str());set(CURLOPT_PASSWORD,c_.secret.c_str());
         if(is_s3()){
-            auto signature="aws:amz:"+c_.region+":s3";
+            auto signature="aws:amz:"+(c_.region.empty()?std::string("us-east-1"):c_.region)+":s3";
             set(CURLOPT_AWS_SIGV4,signature.c_str());
             if(!c_.session_token.empty())headers.add("x-amz-security-token: "+c_.session_token);
             if(req.upload)headers.add("x-amz-content-sha256: UNSIGNED-PAYLOAD");
@@ -751,7 +763,24 @@ private:
             failure(RemoteError::protocol,"Short remote file read");
         return std::move(t.response);
     }
-    static void success(const Response& response){
+    std::string s3_error_detail(const Response& response)const{
+        std::string code,message,region=response.header("x-amz-bucket-region");
+        if(!response.body.empty()){
+            try{
+                Xml xml(response.body);
+                if(named(xml.root(),"Error")){
+                    code=field(xml.root(),"Code");message=field(xml.root(),"Message");
+                    auto body_region=field(xml.root(),"Region");if(!body_region.empty())region=std::move(body_region);
+                }
+            }catch(const RemoteFailure&){}
+        }
+        std::string detail="S3 request failed";
+        if(!code.empty())detail+=" ("+code+")";
+        if(!message.empty())detail+=": "+message;
+        if(!region.empty())detail+="; server region: "+region;
+        return detail;
+    }
+    void success(const Response& response){
         if(response.code!=CURLE_OK){
             switch(response.code){
             case CURLE_OPERATION_TIMEDOUT:failure(RemoteError::timeout,"Remote request timed out");
@@ -763,6 +792,19 @@ private:
         }
         auto s=response.status;
         if(s>=200&&s<300)return;
+        if(is_s3()){
+            auto detail=s3_error_detail(response);
+            std::string code;
+            if(!response.body.empty()){
+                try{Xml xml(response.body);if(named(xml.root(),"Error"))code=field(xml.root(),"Code");}
+                catch(const RemoteFailure&){}
+            }
+            const bool auth=code=="AccessDenied"||code=="InvalidAccessKeyId"||code=="SignatureDoesNotMatch"||
+                code=="AuthorizationHeaderMalformed"||code=="InvalidToken"||code=="ExpiredToken";
+            if(s==401||s==403||auth)throw RemoteFailure(RemoteError::permission,std::move(detail));
+            if((s==301||s==307)&&!response.header("x-amz-bucket-region").empty())
+                throw RemoteFailure(RemoteError::protocol,std::move(detail));
+        }
         if(s==401||s==403||s==530)failure(RemoteError::permission,"Remote access denied");
         if(s==404||s==410||s==550)failure(RemoteError::missing,"Remote path not found");
         if(s==409||s==412||s==423)failure(RemoteError::conflict,"Remote resource changed or is locked");
