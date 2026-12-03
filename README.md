@@ -2,15 +2,17 @@
 
 [简体中文](README.zh-CN.md)
 
-A native Windows application for browsing, creating, extracting, verifying and mounting SquashFS, DwarFS and EROFS images.
+A native Windows archive, filesystem-image and remote-filesystem manager. It browses, creates, extracts, verifies and mounts supported archives and filesystem images, and exposes configured remote storage through WinFsp.
 
 ## Features
 
-- WinUI 3 interface in English and Simplified Chinese, previews, recursive file search, recent images, appearance settings and drag and drop.
+- WinUI 3 interface in English and Simplified Chinese, previews, recursive file search, recent images, appearance settings and drag and drop. The default window targets 1360 × 900 and automatically fits the available Windows work area.
 - Multi-file and directory selection, eight compression presets, format-specific advanced settings, and batch creation and extraction.
-- Native WinFsp read-only drive mounts and UNC access, with parallel random reads and no temporary extracted file tree.
+- Native WinFsp read-only mounts for archives and filesystem images, plus writable or read-only remote filesystem projections.
+- WebDAV, S3, FTP, FTPS, SFTP and SCP connections with per-connection authentication, caching, recovery and server-side copy controls.
+- Third-party S3 compatibility with path-style or virtual-hosted-style addressing, optional signing region, detailed authorization errors and configurable native Multipart Upload.
 - Shared image caching, configurable per-image and aggregate decoded-data cache capacities and idle expiration.
-- Explorer Open/Edit, multi-selection archive creation and eject commands.
+- Explorer Open/Edit, multi-selection archive creation, server-side remote copy and eject commands.
 
 | Format | Reader | Creator |
 | --- | --- | --- |
@@ -61,7 +63,9 @@ Mounted archives resolve symbolic links within the archive, including absolute P
 
 ### Remote connections
 
-Use **Remote connections → New connection** to configure a storage endpoint, test directory access, and save. Select a saved connection to open its UNC path, copy the path, edit its cache settings, or use the maintenance and recovery tools. The editor confirms unsaved changes before leaving, validates duplicate names, and prevents removing or changing the identity of a connection with pending cached writes. S3 accepts an optional object prefix without a leading or trailing slash, supports path-style and virtual-hosted-style addressing, and can fill in the standard AWS regional endpoint. The signing region is optional for S3-compatible services; leaving it blank uses `us-east-1` as the SigV4 compatibility scope. Browse the six protocol shares:
+Use **Remote connections → New connection** to configure a storage endpoint, credentials, cache policy and protocol-specific options. The editor can test directory access before saving. Saved connections expose their UNC path, connection details, cache and recovery controls, and server-side copy actions. The editor warns about unsaved changes, rejects duplicate names, and prevents removing or changing the identity of a connection while recoverable cached writes still refer to it.
+
+Writable connections appear under `\\afw$\PROTOCOL\CONNECTION`; read-only connections appear under `\\afr$\PROTOCOL\CONNECTION`. Aggregate roots are available at `\\afw$\root` and `\\afr$\root`.
 
     \\afw$\dav
     \\afw$\s3
@@ -70,17 +74,46 @@ Use **Remote connections → New connection** to configure a storage endpoint, t
     \\afw$\sftp
     \\afw$\scp
 
-Writable remote connections are mounted under `\\afw$\PROTOCOL\CONNECTION`; connections configured as read-only are mounted under `\\afr$\PROTOCOL\CONNECTION`. Their aggregate roots are `\\afw$\root` and `\\afr$\root`. The optional signed UNC filter also makes the corresponding server roots directly browsable.
+#### S3-compatible storage
 
-WebDAV supports Range reads and advertised SabreDAV PATCH partial updates. Server-specific partial PUT is explicitly opt-in. FTP and FTPS use MLSD listings, REST reads and APPE for append writes. S3 uses Signature V4, configurable path-style or virtual-hosted-style bucket URLs, ListObjectsV2, Range reads, PUT and CopyObject. Multipart Upload is configurable per connection: the default threshold is 64 MiB and the default preferred part size is 16 MiB; very large objects automatically increase the part size to stay within the S3 10,000-part limit. Exclusive and large copies use multipart server-side copying, with a destination precondition on completion. Directory rename copies every object before checking source versions and conditionally deleting original objects; it is not atomic. Empty directories use zero-byte objects with a trailing `/` key. Creating a file or subdirectory removes the redundant parent marker after the child is committed. Removing or moving the last child recreates the parent marker so that the empty directory remains visible. Cleanup uses conditional deletion and preserves nonempty trailing-slash objects. Concurrent operations by other clients are subject to S3's lack of atomic multi-object transactions.
+S3 connections support AWS S3 and third-party S3-compatible services. The connection editor exposes the settings that affect request signing, URL construction and large-object uploads.
 
-SFTP uses positioned I/O. Server-side copy prefers the negotiated copy-data extension and optionally uses SSH commands when the extension is unavailable. SCP uses positioned SSH commands and SCP upload, with optional authorized non-interactive sudo. The SSH command root can differ from the SFTP-visible root.
+| Setting | Behavior |
+| --- | --- |
+| Server endpoint | HTTP or HTTPS service endpoint. Keep the bucket in the separate Bucket field. |
+| Bucket | Required S3 bucket name. |
+| Object prefix | Optional path inside the bucket. Leading and trailing slashes are normalized. |
+| S3 addressing | **Path style** uses `endpoint/bucket/key` and is the default for third-party services. **Virtual-hosted style** uses `bucket.endpoint/key`. |
+| Signing region | Optional. Leave it blank when the service has no region setting. A blank value uses `us-east-1` as the SigV4 signing scope for compatibility. |
+| Access key ID / Secret access key | SigV4 credentials. A session token can be supplied when the service issues temporary credentials. |
+| Multipart threshold | Object size at which native S3 Multipart Upload begins. Default: 64 MiB. Valid range: 5–5120 MiB. |
+| Preferred part size | Preferred size for each uploaded part. Default: 16 MiB. Valid range: 5–5120 MiB. The application automatically increases the part size when required to stay within the S3 limit of 10,000 parts. |
 
-Connection settings include read-only mode, timeout, metadata expiration and separate read and write cache limits. Automatic mode prefers direct writes; writeback stages a complete file locally and uploads on flush; direct mode rejects operations requiring staging. Writeback data and recovery records are flushed locally before successful cached writes return. After restart or an ambiguous upload failure, intact pending writes can be reopened for reading and explicitly retried. Recovery checks the connection identity and original version, and compares content when the previous upload may have succeeded. Use archivefs remote-retry PROTOCOL CONNECTION /path, or the Retry pending upload action. Use archivefs remote-discard PROTOCOL CONNECTION /path --confirm to explicitly discard an intact pending write. The server-side copy action, archivefs remote-copy command and Explorer's Paste copy on server context-menu command operate through the running UNC agent, sharing its file state and caches. The Explorer command accepts copied files and directories within the same saved connection and does not overwrite existing destinations. WebDAV uses a native collection COPY, S3 copies the objects under the source prefix, and SSH copies directory contents into a server-side staging directory before renaming it into place. SFTP file copies continue to prefer the copy-data extension. WebDAV and S3 collection copies can leave a partial destination if the server fails; the source is retained and errors are reported. Paths for these commands use the displayed Windows names with slash separators. SFTP and SCP support access and modification time updates; FTP/FTPS report MLSD modification times and support updates on servers accepting MFMT. Times have one-second resolution. Creation/change times, Windows-specific attributes and ACL changes are limited. The remote volume capacity is nominal, not the server quota.
+Path-style bucket listing requests use the standard `endpoint/bucket?list-type=2...` form. S3 reads use HTTP Range requests. Objects below the multipart threshold use a normal PUT; larger objects use `CreateMultipartUpload`, numbered part uploads and `CompleteMultipartUpload`. If an upload fails after multipart creation, the client issues `AbortMultipartUpload`. Large or exclusive server-side copies use multipart copy operations when required.
 
-Use \\afr$\archives\PROTOCOL\CONNECTION to browse remote archives, including nested archives, through a read-only view. The original protocol shares retain normal file read/write semantics. Opening an associated remote archive maps to this view. Archive reads use the remote connection's random-access data and memory cache; they do not extract archives to local disk. Numbered volumes such as `.zip.001` and `.7z.001` can be opened from any member of a complete set in the same remote directory. Format-specific spanned ZIP and RAR volumes use the native Windows 7-Zip provider.
+When an S3 service returns an authorization error, the connection test preserves useful server details such as `AccessDenied`, `SignatureDoesNotMatch`, the server message and any reported bucket region. For a third-party service that has no region setting, leave **Signing region** blank and select **Path style** unless the provider explicitly requires virtual-hosted-style addressing.
 
-Credentials use Windows DPAPI. SSH requires a trusted SHA256 host fingerprint; TLS validates certificates and hostnames, optionally using a private CA file. Use HTTPS or FTPS on untrusted networks.
+WebDAV supports HTTP Range reads and advertised SabreDAV PATCH partial updates; server-specific partial PUT is explicitly opt-in. FTP and FTPS use MLSD listings, REST reads and APPE for append writes. SFTP uses positioned I/O and prefers the negotiated `copy-data` extension for server-side copies. SCP uses SSH commands for positioned access and SCP uploads, with optional authorized non-interactive `sudo`.
+
+S3 represents empty directories with zero-byte objects whose keys end in `/`. Creating a child removes a redundant parent marker after the child is committed. Removing or moving the final child recreates the parent marker when required so the empty directory remains visible. S3 directory rename and recursive copy involve multiple object operations and therefore are not atomic.
+
+Connection settings also include read-only mode, request timeout, metadata lifetime, read cache, write cache and write policy. Automatic mode uses direct random writes when the protocol supports them and uses local writeback when necessary. S3 object data does not support in-place random modification, so random writes are staged locally and uploaded when the file is flushed. Writeback recovery records and cached data are flushed locally before a successful cached write returns.
+
+After restart or an ambiguous upload result, an intact pending write can be reopened and retried. Use the GUI recovery actions or:
+
+    archivefs remote-retry PROTOCOL CONNECTION /path
+    archivefs remote-discard PROTOCOL CONNECTION /path --confirm
+
+Server-side copy is available from the GUI, the Explorer remote context menu and the CLI:
+
+    archivefs remote-copy PROTOCOL CONNECTION /source /destination
+    archivefs remote-copy PROTOCOL CONNECTION /source /destination --replace
+
+WebDAV uses collection COPY, S3 copies objects within the bucket, and SSH-backed protocols use their available server-side mechanisms. The original source is retained when a recursive copy cannot complete. SFTP and SCP support access and modification time updates; FTP and FTPS report MLSD modification times and update modification time when the server accepts MFMT. The displayed remote capacity is nominal and does not represent the service quota.
+
+Use `\\afr$\archives\PROTOCOL\CONNECTION` to browse supported archives stored on a remote connection through a read-only archive view. Archive reads use the remote random-access interface and memory cache without extracting the archive to a local file tree. Numbered volumes such as `.zip.001` and `.7z.001` can be opened from any member of a complete set in the same remote directory. Format-specific spanned ZIP and RAR volumes use the Windows 7-Zip provider.
+
+Credentials are protected with Windows DPAPI. SSH requires a verified SHA256 host fingerprint. TLS validates certificates and hostnames and can use a private CA certificate file.
 
 ### Explorer Mount command
 
