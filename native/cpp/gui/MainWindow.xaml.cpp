@@ -156,6 +156,13 @@ Grid management_split(UIElement const& left,UIElement const& right,double thresh
     });
     return grid;
 }
+Grid browser_details_grid(){
+    Grid grid;grid.ColumnSpacing(12);
+    ColumnDefinition name;name.Width(GridLength{1,GridUnitType::Star});grid.ColumnDefinitions().Append(name);
+    ColumnDefinition type;type.Width(GridLength{150,GridUnitType::Pixel});grid.ColumnDefinitions().Append(type);
+    ColumnDefinition size;size.Width(GridLength{120,GridUnitType::Pixel});grid.ColumnDefinitions().Append(size);
+    return grid;
+}
 Border remote_card(StackPanel const& content){
     Border card;
     try{
@@ -358,7 +365,12 @@ void MainWindow::browser(){
 
     preview_=identify(box(L""),L"FilePreview");preview_.PlaceholderText(tr(L"Preview and properties",L"预览与属性"));preview_.AcceptsReturn(true);preview_.IsReadOnly(true);preview_.TextWrapping(TextWrapping::Wrap);
 
-    auto files_panel=panel();files_panel.Children().Append(label(tr(L"Contents",L"内容"),16));files_panel.Children().Append(entries_);
+    auto files_panel=panel();files_panel.Children().Append(label(tr(L"Contents",L"内容"),16));
+    auto header=browser_details_grid();
+    auto name_header=label(tr(L"Name",L"名称"),12);header.Children().Append(name_header);
+    auto type_header=label(tr(L"Type",L"类型"),12);Grid::SetColumn(type_header,1);header.Children().Append(type_header);
+    auto size_header=label(tr(L"Size",L"大小"),12);Grid::SetColumn(size_header,2);header.Children().Append(size_header);
+    files_panel.Children().Append(header);files_panel.Children().Append(entries_);
     auto preview_panel=panel();preview_panel.Children().Append(label(tr(L"Preview and properties",L"预览与属性"),16));preview_panel.Children().Append(preview_);
     auto content_split=identify(management_split(remote_card(files_panel),remote_card(preview_panel),1100,1.5,0.5),L"BrowserContentSplit");
     content_split.SizeChanged([entries=entries_,preview=preview_](IInspectable const&,SizeChangedEventArgs const& e){
@@ -416,7 +428,45 @@ void MainWindow::update_browser_buttons(){
     if(address_)address_.IsEnabled(opened);
     if(filter_)filter_.IsEnabled(opened);
 }
-void MainWindow::refresh_entries(){if(!entries_||page_!=0)return;++preview_revision_;preview_stop_.request_stop();entries_.Items().Clear();visible_.clear();if(preview_)preview_.Text(L"");update_browser_buttons();if(!archive_||!directory_){address_.Text(L"");image_summary_.Text(tr(L"Open an archive or filesystem image to browse, extract or mount its files.",L"打开压缩包或文件系统镜像，浏览、提取或挂载其中的文件。"));ToolTipService::SetToolTip(image_summary_,box_value(L""));return;}try{auto info=archive_->info();auto image_title=image_.filename().u16string();if(image_title.empty())image_title=image_.u16string();image_summary_.Text(text(image_title+u" · "+to_utf16(format_name(info.format))+u" · "+to_utf16(std::to_string(info.image_size))+u" B"));ToolTipService::SetToolTip(image_summary_,box_value(text(image_.u16string())));std::u16string path;for(auto p=directory_;p&&p->parent.lock();p=p->parent.lock())path=u"\\"+p->windows_name+path;address_.Text(text(path.empty()?u"\\":path));auto filter=lower(std::wstring(filter_.Text()));for(auto& n:archive_->children(directory_)){auto name=text(display_name(n));if(!filter.empty()&&lower(std::wstring(name)).find(filter)==std::wstring::npos&&lower(std::wstring(text(n->windows_name))).find(filter)==std::wstring::npos)continue;visible_.push_back(n);auto suffix=n->info.kind==FileKind::directory?tr(L"  [Folder]",L"  [文件夹]"):n->info.kind==FileKind::symlink?tr(L"  [Link]",L"  [符号链接]"):n->info.kind==FileKind::special?tr(L"  [Special]",L"  [特殊文件]"):text("  "+std::to_string(n->info.size)+" B");entries_.Items().Append(box_value(hstring(std::wstring(name)+std::wstring(suffix))));}}catch(...){report(std::current_exception());}}
+void MainWindow::refresh_entries(){
+    if(!entries_||page_!=0)return;
+    ++preview_revision_;preview_stop_.request_stop();entries_.Items().Clear();visible_.clear();
+    if(preview_)preview_.Text(L"");
+    update_browser_buttons();
+    if(!archive_||!directory_){
+        address_.Text(L"");
+        image_summary_.Text(tr(L"Right-click the file area to open an archive or filesystem image.",L"在文件区域单击右键，可以打开存档或文件系统镜像。"));
+        ToolTipService::SetToolTip(image_summary_,box_value(L""));
+        return;
+    }
+    try{
+        auto info=archive_->info();
+        auto image_title=image_.filename().u16string();if(image_title.empty())image_title=image_.u16string();
+        image_summary_.Text(text(image_title+u" · "+to_utf16(format_name(info.format))+u" · "+to_utf16(std::to_string(info.image_size))+u" B"));
+        ToolTipService::SetToolTip(image_summary_,box_value(text(image_.u16string())));
+        std::u16string path;for(auto p=directory_;p&&p->parent.lock();p=p->parent.lock())path=u"\"+p->windows_name+path;
+        address_.Text(text(path.empty()?u"\":path));
+        auto filter=lower(std::wstring(filter_.Text()));
+        auto add=[this](Node const& n,hstring const& name){
+            visible_.push_back(n);
+            auto type=n->info.kind==FileKind::directory?tr(L"Folder",L"文件夹"):
+                n->info.kind==FileKind::symlink?tr(L"Symbolic link",L"符号链接"):
+                n->info.kind==FileKind::special?tr(L"Special object",L"特殊对象"):tr(L"File",L"文件");
+            auto size=n->info.kind==FileKind::regular?text(std::to_string(n->info.size)+" B"):hstring{};
+            ListViewItem item;item.MinHeight(36);item.Padding({8,4,8,4});item.HorizontalContentAlignment(HorizontalAlignment::Stretch);
+            auto row=browser_details_grid();
+            auto name_text=label(name);name_text.TextWrapping(TextWrapping::NoWrap);name_text.TextTrimming(TextTrimming::CharacterEllipsis);row.Children().Append(name_text);
+            auto type_text=label(type);type_text.TextWrapping(TextWrapping::NoWrap);type_text.TextTrimming(TextTrimming::CharacterEllipsis);Grid::SetColumn(type_text,1);row.Children().Append(type_text);
+            auto size_text=label(size);size_text.HorizontalAlignment(HorizontalAlignment::Right);Grid::SetColumn(size_text,2);row.Children().Append(size_text);
+            item.Content(row);AutomationProperties::SetName(item,name+L" — "+type+(size.empty()?L"":L" — "+size));entries_.Items().Append(item);
+        };
+        for(auto& n:archive_->children(directory_)){
+            auto name=text(display_name(n));
+            if(!filter.empty()&&lower(std::wstring(name)).find(filter)==std::wstring::npos&&lower(std::wstring(text(n->windows_name))).find(filter)==std::wstring::npos)continue;
+            add(n,name);
+        }
+    }catch(...){report(std::current_exception());}
+}
 void MainWindow::search_subtree(){
     if(!archive_||!directory_||filter_.Text().empty())return;
     auto tree=archive_;auto directory=directory_;auto query=u16(filter_.Text());
@@ -424,7 +474,20 @@ void MainWindow::search_subtree(){
         auto result=tree->search(directory,query,10000,token);
         return [this,tree,result=std::move(result)]{
             ++preview_revision_;preview_stop_.request_stop();entries_.Items().Clear();visible_.clear();preview_.Text(L"");
-            for(auto& node:result.nodes){visible_.push_back(node);auto name=text(tree->path_of(node));auto suffix=node->info.kind==FileKind::directory?tr(L"  [Folder]",L"  [文件夹]"):node->info.kind==FileKind::symlink?tr(L"  [Link]",L"  [符号链接]"):node->info.kind==FileKind::special?tr(L"  [Special]",L"  [特殊文件]"):text("  "+std::to_string(node->info.size)+" B");entries_.Items().Append(box_value(hstring(std::wstring(name)+std::wstring(suffix))));}
+            for(auto& node:result.nodes){
+                visible_.push_back(node);
+                auto name=text(tree->path_of(node));
+                auto type=node->info.kind==FileKind::directory?tr(L"Folder",L"文件夹"):
+                    node->info.kind==FileKind::symlink?tr(L"Symbolic link",L"符号链接"):
+                    node->info.kind==FileKind::special?tr(L"Special object",L"特殊对象"):tr(L"File",L"文件");
+                auto size=node->info.kind==FileKind::regular?text(std::to_string(node->info.size)+" B"):hstring{};
+                ListViewItem item;item.MinHeight(36);item.Padding({8,4,8,4});item.HorizontalContentAlignment(HorizontalAlignment::Stretch);
+                auto row=browser_details_grid();
+                auto name_text=label(name);name_text.TextWrapping(TextWrapping::NoWrap);name_text.TextTrimming(TextTrimming::CharacterEllipsis);row.Children().Append(name_text);
+                auto type_text=label(type);type_text.TextWrapping(TextWrapping::NoWrap);type_text.TextTrimming(TextTrimming::CharacterEllipsis);Grid::SetColumn(type_text,1);row.Children().Append(type_text);
+                auto size_text=label(size);size_text.HorizontalAlignment(HorizontalAlignment::Right);Grid::SetColumn(size_text,2);row.Children().Append(size_text);
+                item.Content(row);AutomationProperties::SetName(item,name+L" — "+type+(size.empty()?L"":L" — "+size));entries_.Items().Append(item);
+            }
             update_browser_buttons();
             auto count=text(std::to_string(result.nodes.size()));
             auto message=result.truncated?tr(L"+ results; refine the search",L" 个以上结果，请缩小搜索范围"):tr(result.nodes.size()==1?L" result":L" results",L" 个搜索结果");
