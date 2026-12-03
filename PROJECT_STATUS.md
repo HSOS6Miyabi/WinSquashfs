@@ -13,7 +13,7 @@
 | WebDAV、S3、FTP、FTPS、SFTP、SCP | 已完成 | GitHub Actions `46968259900`：六种协议服务器测试、Windows 挂载和中英文远程连接界面测试通过 |
 | 远程缓存、恢复与服务器端复制 | 已完成 | GitHub Actions `46968259900`：缓存策略、恢复、冲突处理和资源管理器服务器端复制通过；ODX/S3 条件服务器端复制专项 `46930422549` 通过 |
 | ADB 协议与 UNC 集成 | 已完成 | GitHub Actions `46968259900`：ADB/Root UNC、Unicode、并发读取和嵌套镜像测试通过；真实 Android adbd 模拟器专项 `46934860713` 通过 |
-| WinUI 中英文界面与常规 DPI | 已完成 | GitHub Actions `46968259900`：x64、x86、ARM64 中英文存档、远程连接、紧凑窗口和安装界面测试通过 |
+| WinUI 中英文界面与常规 DPI | 待测试 | 上一轮完整回归 `46968259900` 已通过；本次根据 x64、x86、ARM64 Actions 截图调整归档摘要、挂载页和远程编辑器布局，并补充界面检查，等待新的完整回归 |
 | Windows 11 资源管理器一级菜单 | 已完成 | GitHub Actions `46968259900`：ARM64 Windows 11 原生一级菜单、实际挂载、读取和卸载测试通过 |
 | NSIS 安装、升级、卸载与发行包 | 已完成 | 正式发行 `46962660414` 与完整回归 `46968259900`：三架构安装包、便携版、全新安装、WinFsp 升级、v0.1.4/v0.2.2 产品升级和卸载测试通过 |
 | UNC 内核组件 | 已完成 | GitHub Actions `46968259900` 的托管 ARM64 内核集成通过；专项 `46935392351` 覆盖 x64、x86、ARM64 三架构驱动构建和别名解析 |
@@ -29,7 +29,7 @@
 
 ## 当前主分支验证
 
-- 当前已验证代码提交：`cfb50ffcb6b8afcc1c77317ea0b16e21fc625319`；后续提交仅更新文档，不改变本次测试覆盖的产品代码或 CI 实现。
+- 最近一次完成完整回归的产品代码提交：`cfb50ffcb6b8afcc1c77317ea0b16e21fc625319`。本次 UI 与 UI 自动化修订正在重新验证，完成前以上一轮结果作为历史记录。
 - 完整回归：[GitHub Actions 46968259900](https://github.com/HSOS6Miyabi/WinSquashfs/actions/runs/46968259900)，结果为成功。
 - 回归范围包括 Windows 核心、Linux Sanitizer、远程协议、x86/ARM64 架构兼容、三架构发行构建、中英文界面、安装与升级、ARM64 Windows 11 Explorer、UNC 内核集成、发行候选组装，以及 x64/x86/ARM64 的正式 Release 缓存恢复和真实 WinFsp 文件系统操作。
 - UNC 过滤器三架构专项：[46935392351](https://github.com/HSOS6Miyabi/WinSquashfs/actions/runs/46935392351)，结果为成功。

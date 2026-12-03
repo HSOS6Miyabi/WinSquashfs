@@ -369,6 +369,7 @@ jobs:
         with:
           name: WinArchiveFSPro-screenshots-${{ matrix.arch }}
           path: artifacts/screenshots/
+          retention-days: 14
           if-no-files-found: ignore
   installer-integration:
     needs: native-readers
@@ -443,6 +444,7 @@ jobs:
         with:
           name: WinArchiveFSPro-installer-screenshots-${{ matrix.arch }}
           path: artifacts/screenshots/
+          retention-days: 14
           if-no-files-found: ignore
   explorer-arm64:
     needs: native-readers
@@ -495,4 +497,5 @@ jobs:
         with:
           name: WinArchiveFSPro-explorer-screenshots-arm64
           path: artifacts/screenshots/
+          retention-days: 14
           if-no-files-found: ignore

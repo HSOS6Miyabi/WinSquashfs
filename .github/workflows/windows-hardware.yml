@@ -111,4 +111,5 @@ jobs:
           path: |
             artifacts/physical/
             artifacts/screenshots/
+          retention-days: 14
           if-no-files-found: warn

@@ -384,6 +384,7 @@ jobs:
         with:
           name: WinArchiveFSPro-UI-screenshots
           path: artifacts/screenshots/
+          retention-days: 14
           if-no-files-found: ignore
       - uses: actions/upload-artifact@v7
         with:

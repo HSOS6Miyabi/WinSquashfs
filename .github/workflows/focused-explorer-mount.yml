@@ -56,4 +56,5 @@ jobs:
           path: |
             artifacts/screenshots/
             ~\AppData\Local\WinArchiveFSPro\explorer-package.log
+          retention-days: 14
           if-no-files-found: ignore

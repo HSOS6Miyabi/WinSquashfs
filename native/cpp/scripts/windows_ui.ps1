@@ -614,6 +614,9 @@ try{
   }
   Write-Host "PASS monitor transitions: $($observedDisplays -join ', '); DPI: $($observedDpi -join ', ')"
   Save-WindowScreenshot $p 'browser-primary'
+  $summary=(Control $w 'ImageSummary' $false).Current.Name
+  if($summary.Contains($root)){throw 'Archive summary exposes the full source path instead of a compact file identity'}
+  if($summary -notlike (([IO.Path]::GetFileName($image))+' *')){throw "Archive summary does not start with the file name: $summary"}
   $before=@([IO.DriveInfo]::GetDrives().Name)
   Invoke-Control $w 'MountImage'
   $drive=Wait-Until {foreach($d in [IO.DriveInfo]::GetDrives()){if($d.Name -notin $before -and [IO.File]::Exists($d.Name+'extra.txt')){return $d.Name}}} 'mounted drive'
@@ -621,11 +624,14 @@ try{
   Navigate $w 'NavMount'
   $item=Wait-Until {foreach($i in (Items $w 'MountedList')){return $i}} 'mounted image list'
   $item.GetCurrentPattern([System.Windows.Automation.SelectionItemPattern]::Pattern).Select()
+  $mountBounds=Assert-ControlWithinWindow $w 'MountedList'
+  if($mountBounds.Height -gt 180){throw "Mounted image list wastes vertical space for one item: $($mountBounds.Height)"}
   Save-WindowScreenshot $p 'mounted'
   Invoke-Control $w 'UnmountImage'
   $null=Wait-Until {!([IO.Directory]::Exists($drive))} 'eject drive'
   $null=Wait-Until {!(Control $w 'UnmountImage' $false).Current.IsEnabled} 'eject disabled after unmount'
   if((Control $w 'OpenMountedImage' $false).Current.IsEnabled){throw 'Open mount enabled without selection'}
+  if((Control $w 'MountEmpty' $false).Current.IsOffscreen){throw 'Empty mounted-image guidance is not visible'}
   Save-WindowScreenshot $p 'mount-empty'
   Navigate $w 'NavTools'
   Save-WindowScreenshot $p 'settings-light'
@@ -770,9 +776,10 @@ try{
   }
   Save-WindowScreenshot $p 'remote-webdav-editor'
   Save-WindowScreenshot $p 'remote-editor-compact' 820 560
-  foreach($id in @('RemoteSave','RemoteTest','RemoteCancel')){
-    if((Control $w $id).Current.IsOffscreen){throw "Remote editor action is offscreen: $id"}
-  }
+  foreach($id in @('RemoteSave','RemoteTest','RemoteCancel')){$null=Assert-ControlWithinWindow $w $id}
+  $feedback=Assert-ControlWithinWindow $w 'RemoteTestStatus'
+  $viewport=Assert-ControlWithinWindow $w 'PageScroll'
+  if($feedback.Top -lt $viewport.Top-3 -or $feedback.Bottom -gt $viewport.Bottom+3){throw 'Remote connection feedback is outside the scrollable form'}
   Save-WindowScreenshot $p 'remote-editor-restored'
   Invoke-Control $w 'RemoteSave'
   $null=Wait-Until {
