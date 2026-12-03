@@ -1072,6 +1072,7 @@ void MainWindow::remote_editor(std::vector<RemoteConnection> profiles,int index)
     };
     auto test_status=identify(label(tr(L"Connection not tested",L"尚未测试连接"),12),L"RemoteTestStatus");
     auto validation=identify(label(L"",12),L"RemoteValidation");validation.Visibility(Visibility::Collapsed);
+    auto left_column=panel(),right_column=panel();
     auto general=panel();general.Children().Append(label(tr(L"Connection",L"连接"),18));
     general.Children().Append(remote_grid({name,protocol}));general.Children().Append(endpoint);
     auto s3_fields=panel();s3_fields.Children().Append(remote_grid({bucket,region}));
@@ -1085,7 +1086,7 @@ void MainWindow::remote_editor(std::vector<RemoteConnection> profiles,int index)
         endpoint.Text(text("https://s3."+r+(r.starts_with("cn-")?".amazonaws.com.cn":".amazonaws.com")));
     },L"RemoteAwsEndpoint");
     s3_fields.Children().Append(aws_endpoint);general.Children().Append(s3_fields);general.Children().Append(root);
-    auto unc=identify(label(L""),L"RemoteUncPreview");general.Children().Append(unc);general.Children().Append(validation);general.Children().Append(test_status);children.Append(remote_card(general));
+    auto unc=identify(label(L""),L"RemoteUncPreview");general.Children().Append(unc);general.Children().Append(validation);general.Children().Append(test_status);left_column.Children().Append(remote_card(general));
     auto credentials=panel();credentials.Children().Append(label(tr(L"Authentication",L"身份验证"),18));credentials.Children().Append(remote_grid({user,secret}));
     credentials.Children().Append(session);
     auto ssh_fields=panel();ssh_fields.Children().Append(fingerprint);
@@ -1095,20 +1096,21 @@ void MainWindow::remote_editor(std::vector<RemoteConnection> profiles,int index)
     },L"RemoteProbeKey");
     ssh_fields.Children().Append(probe);
     auto pick_key=button(tr(L"Browse private key",L"选择私钥"),[this,key]{try{auto p=pick(false);if(!p.empty())key.Text(text(p.front().u16string()));}catch(...){report(std::current_exception());}},L"RemoteBrowseKey");
-    ssh_fields.Children().Append(key);ssh_fields.Children().Append(pick_key);credentials.Children().Append(ssh_fields);children.Append(remote_card(credentials));
+    ssh_fields.Children().Append(key);ssh_fields.Children().Append(pick_key);credentials.Children().Append(ssh_fields);left_column.Children().Append(remote_card(credentials));
     auto cache_fields=panel();cache_fields.Children().Append(label(tr(L"Cache and file access",L"缓存与文件访问"),18));cache_fields.Children().Append(readonly);
     cache_fields.Children().Append(remote_grid({mode,cache}));cache_fields.Children().Append(remote_grid({read_cache,ttl}));
     auto policy_note=label(L"");identify(policy_note,L"RemoteCacheHint");cache_fields.Children().Append(policy_note);
     cache_fields.Children().Append(label(tr(L"Read cache and metadata lifetime can be set to 0 to disable caching. Limits apply only to this connection.",L"读取缓存容量或元数据有效期设为 0 时禁用对应缓存。所有限制均仅适用于当前连接。")));
-    children.Append(remote_card(cache_fields));
+    right_column.Children().Append(remote_card(cache_fields));
     auto options=panel();options.Children().Append(timeout);
     auto tls_fields=panel();tls_fields.Children().Append(ca);
     tls_fields.Children().Append(button(tr(L"Browse CA certificate",L"选择 CA 证书"),[this,ca]{try{auto p=pick(false);if(!p.empty())ca.Text(text(p.front().u16string()));}catch(...){report(std::current_exception());}},L"RemoteBrowseCa"));
     options.Children().Append(tls_fields);options.Children().Append(partial);options.Children().Append(implicit_tls);
     auto ssh_options=panel();ssh_options.Children().Append(ssh);ssh_options.Children().Append(shell_root);ssh_options.Children().Append(sudo);options.Children().Append(ssh_options);
     Expander advanced;identify(advanced,L"RemoteAdvanced");advanced.Header(box_value(tr(L"Advanced connection options",L"高级连接选项")));
-    advanced.HorizontalAlignment(HorizontalAlignment::Stretch);advanced.HorizontalContentAlignment(HorizontalAlignment::Stretch);advanced.Content(options);children.Append(advanced);
-    children.Append(label(tr(L"Saving applies the settings to the UNC namespace. A running UNC service will briefly restart; pending write data is retained.",L"保存后将应用到 UNC 文件系统。正在运行的 UNC 服务会短暂重启，待上传的写入数据将保留。")));
+    advanced.HorizontalAlignment(HorizontalAlignment::Stretch);advanced.HorizontalContentAlignment(HorizontalAlignment::Stretch);advanced.Content(options);right_column.Children().Append(advanced);
+    right_column.Children().Append(label(tr(L"Saving applies the settings to the UNC namespace. A running UNC service will briefly restart; pending write data is retained.",L"保存后将应用到 UNC 文件系统。正在运行的 UNC 服务会短暂重启，待上传的写入数据将保留。")));
+    auto editor_split=identify(management_split(left_column,right_column,1040,1.0,1.0),L"RemoteEditorSplit");children.Append(editor_split);
     auto tested_profile=std::make_shared<std::optional<RemoteConnection>>();
     auto save=button(tr(L"Save and apply",L"保存并应用"),[this,read,saved,index,validate]{
         try{auto error=validate();if(!error.empty()){status_.Text(error);return;}auto p=read();auto replacement=*saved;
