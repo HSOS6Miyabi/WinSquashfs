@@ -7,7 +7,7 @@
 namespace {
 using namespace archivefs;
 constexpr GUID test_context{};
-enum class Mode { split, partial_failure, unsupported, stalled, progressing };
+enum class Mode { split, partial_failure, incomplete_failure, incomplete_success, property_errors, unsupported, stalled, progressing };
 struct Scenario {
     std::size_t count=10;
     Mode mode=Mode::split;
@@ -39,6 +39,13 @@ ComPtr<IPortableDeviceValues> object_values(std::size_t i,unsigned fields,std::u
     if(fields&8){
         check(result->SetErrorValue(WPD_OBJECT_ORIGINAL_FILE_NAME,E_FAIL),"Set test unavailable filename");
         check(result->SetErrorValue(WPD_OBJECT_SIZE,E_FAIL),"Set test unavailable size");
+    }
+    if(fields&16)check(result->SetUnsignedLargeIntegerValue(WPD_OBJECT_SIZE,100+i+version),"Set test size without optional metadata");
+    if(fields&32){
+        check(result->SetStringValue(WPD_OBJECT_NAME,object_name(i).c_str()),"Set test alternate filename");
+        check(result->SetErrorValue(WPD_OBJECT_ORIGINAL_FILE_NAME,E_NOTIMPL),"Set test original filename result");
+        check(result->SetErrorValue(WPD_OBJECT_DATE_MODIFIED,E_NOTIMPL),"Set test modified date result");
+        check(result->SetErrorValue(WPD_OBJECT_PERSISTENT_UNIQUE_ID,E_NOTIMPL),"Set test persistent ID result");
     }
     return result;
 }
@@ -118,7 +125,16 @@ public:
                 });
                 return S_OK;
             }
-            if(state_->mode==Mode::split){
+            if(state_->mode==Mode::incomplete_failure||state_->mode==Mode::incomplete_success){
+                send(callback_.Get(),1,7);
+                auto values=create<IPortableDeviceValuesCollection>(CLSID_PortableDeviceValuesCollection);
+                auto attributes=object_values(1,2|16,state_->version);
+                check(values->Add(attributes.Get()),"Append test incomplete object");
+                check(callback_->OnProgress(context,values.Get()),"Report test incomplete properties");
+                callback_->OnEnd(context,state_->mode==Mode::incomplete_failure?E_FAIL:S_OK);
+            }else if(state_->mode==Mode::property_errors){
+                send(callback_.Get(),state_->count,2|16|32);callback_->OnEnd(context,E_FAIL);
+            }else if(state_->mode==Mode::split){
                 send(callback_.Get(),state_->count,1);send(callback_.Get(),state_->count,2);
                 send(callback_.Get(),state_->count,4);send(callback_.Get(),state_->count,8);
                 callback_->OnEnd(context,S_OK);
@@ -231,6 +247,28 @@ void partial_failure(){
     require(f.state->bulk_calls==1&&f.state->single_calls==12,"A failed bulk request must observe its retry interval");
     std::cout<<"PASS MTP partial bulk result: 8 retained objects, 2 GetValues calls; retry interval honored\n";
 }
+void incomplete_metadata(){
+    Fixture f;f.state->count=2;f.state->mode=Mode::incomplete_failure;
+    auto items=f.session->list("parent");verify(items,2);
+    require(f.state->single_calls==1,"An interrupted object without optional metadata must be fetched again");
+    require(items[1].name=="file-1.bin"&&items[1].modified==1704067200&&items[1].revision=="revision-1-1","Fallback must supply the filename, modified date and persistent ID");
+    Fixture success;success.state->count=2;success.state->mode=Mode::incomplete_success;
+    items=success.session->list("parent");
+    require(items.size()==2&&success.state->single_calls==0,"Successful bulk retrieval must retain optional-property compatibility");
+    require(items[1].name=="object-1"&&items[1].size==102&&items[1].modified==0&&items[1].revision=="object-1","Successfully omitted optional properties must retain their defaults");
+    std::cout<<"PASS MTP interrupted optional metadata: 1 GetValues call restores filename/date/revision; successful omissions remain compatible\n";
+}
+void reported_property_errors(){
+    Fixture f;f.state->count=2;f.state->mode=Mode::property_errors;
+    auto items=f.session->list("parent");
+    require(items.size()==2&&f.state->single_calls==0,"Explicit results for all requested keys must avoid per-object reads after bulk failure");
+    for(std::size_t i=0;i<items.size();++i){
+        require(items[i].id==utf8(object_id(i))&&items[i].name==utf8(object_name(i)),"Reported filename errors must use the alternate name");
+        require(items[i].directory==(i==0)&&items[i].size==(i==0?0:102),"Required properties must remain intact");
+        require(items[i].modified==0&&items[i].revision==items[i].id,"Explicit optional-property errors must use supported defaults");
+    }
+    std::cout<<"PASS MTP explicit property errors: all 7 keys reported, alternate filenames retained, 0 GetValues calls\n";
+}
 void unsupported_bulk(){
     Fixture f;f.state->mode=Mode::unsupported;
     verify(f.session->list("parent"),10);verify(f.session->list("another-parent"),10);
@@ -277,7 +315,7 @@ int main(){
     if(FAILED(apartment)){std::cerr<<"Cannot initialize COM for MTP listing tests\n";return 1;}
     struct Apartment{~Apartment(){CoUninitialize();}}guard;
     try{
-        split_properties();partial_failure();unsupported_bulk();fallback_errors();empty_directory();continuing_progress();stalled_bulk();
+        split_properties();partial_failure();incomplete_metadata();reported_property_errors();unsupported_bulk();fallback_errors();empty_directory();continuing_progress();stalled_bulk();
         std::cout<<"PASS MTP listing performance and property retrieval tests\n";return 0;
     }catch(std::exception const& error){std::cerr<<"FAIL MTP listing: "<<error.what()<<'\n';return 1;}
 }

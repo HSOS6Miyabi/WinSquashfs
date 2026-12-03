@@ -95,11 +95,17 @@ std::vector<RemoteDevice> attached(){
     }
     return result;
 }
+const PROPERTYKEY object_properties[]={WPD_OBJECT_ID,WPD_OBJECT_NAME,WPD_OBJECT_ORIGINAL_FILE_NAME,WPD_OBJECT_CONTENT_TYPE,
+    WPD_OBJECT_SIZE,WPD_OBJECT_DATE_MODIFIED,WPD_OBJECT_PERSISTENT_UNIQUE_ID};
+constexpr unsigned all_object_properties=(1u<<std::size(object_properties))-1;
+unsigned property_mask(REFPROPERTYKEY key){
+    for(std::size_t i=0;i<std::size(object_properties);++i)
+        if(key.pid==object_properties[i].pid&&IsEqualGUID(key.fmtid,object_properties[i].fmtid))return 1u<<i;
+    return 0;
+}
 ComPtr<IPortableDeviceKeyCollection> keys(){
     auto result=create<IPortableDeviceKeyCollection>(CLSID_PortableDeviceKeyCollection);
-    const PROPERTYKEY list[]={WPD_OBJECT_ID,WPD_OBJECT_NAME,WPD_OBJECT_ORIGINAL_FILE_NAME,WPD_OBJECT_CONTENT_TYPE,
-        WPD_OBJECT_SIZE,WPD_OBJECT_DATE_MODIFIED,WPD_OBJECT_PERSISTENT_UNIQUE_ID};
-    for(auto& key:list)check(result->Add(key),"Add portable device property");
+    for(auto& key:object_properties)check(result->Add(key),"Add portable device property");
     return result;
 }
 RemoteObject parse(IPortableDeviceValues* v){
@@ -122,6 +128,7 @@ RemoteObject parse(IPortableDeviceValues* v){
     return {std::move(id),std::move(name),directory,size,modified,std::move(revision)};
 }
 class BulkCallback final:public RuntimeClass<RuntimeClassFlags<ClassicCom>,IPortableDevicePropertiesBulkCallback> {
+    struct ObjectValues {ComPtr<IPortableDeviceValues> values;unsigned reported=0;};
 public:
     BulkCallback():event_(CreateEventW(nullptr,FALSE,FALSE,nullptr)){}
     HANDLE event()const{return event_.h;}
@@ -136,16 +143,17 @@ public:
             for(DWORD i=0;i<n;++i){
                 ComPtr<IPortableDeviceValues> item;if(FAILED(values->GetAt(i,item.GetAddressOf()))||!item)continue;
                 auto id=string_value(item.Get(),WPD_OBJECT_ID);if(id.empty())continue;
-                auto& merged=items_[id];if(!merged)merged=create<IPortableDeviceValues>(CLSID_PortableDeviceValues);
+                auto& merged=items_[id];if(!merged.values)merged.values=create<IPortableDeviceValues>(CLSID_PortableDeviceValues);
                 DWORD count=0;check(item->GetCount(&count),"Count portable device properties");
                 // WPD can return one object's properties in several OnProgress calls.
                 for(DWORD j=0;j<count;++j){
                     PROPERTYKEY key{};PROPVARIANT property;PropVariantInit(&property);
                     auto fetched=item->GetAt(j,&key,&property);
-                    if(SUCCEEDED(fetched)&&property.vt!=VT_ERROR){
-                        auto copied=merged->SetValue(key,&property);PropVariantClear(&property);
-                        check(copied,"Collect portable device properties");progress=true;
-                    }else PropVariantClear(&property);
+                    bool reported=SUCCEEDED(fetched)&&property.vt!=VT_EMPTY&&property.vt!=VT_NULL;
+                    auto copied=S_OK;
+                    if(reported&&property.vt!=VT_ERROR)copied=merged.values->SetValue(key,&property);
+                    PropVariantClear(&property);check(copied,"Collect portable device properties");
+                    if(reported){merged.reported|=property_mask(key);progress=true;}
                 }
             }
             if(progress&&event_)SetEvent(event_.h);
@@ -169,16 +177,19 @@ public:
         }
         return status_.load();
     }
-    std::map<std::string,RemoteObject> take(){
-        std::map<std::string,ComPtr<IPortableDeviceValues>> values;
+    std::map<std::string,RemoteObject> take(bool require_complete){
+        std::map<std::string,ObjectValues> values;
         {std::lock_guard lock(mutex_);accepting_=false;values=std::move(items_);}
         std::map<std::string,RemoteObject> result;
-        for(auto& [id,attributes]:values){try{result.emplace(id,parse(attributes.Get()));}catch(DeviceFailure const&){}}
+        for(auto& [id,attributes]:values){
+            if(require_complete&&attributes.reported!=all_object_properties)continue;
+            try{result.emplace(id,parse(attributes.values.Get()));}catch(DeviceFailure const&){}
+        }
         return result;
     }
 private:
     Handle event_;std::atomic<HRESULT> status_{E_FAIL};std::atomic<bool> finished_{false};
-    std::mutex mutex_;bool accepting_=true;std::map<std::string,ComPtr<IPortableDeviceValues>> items_;
+    std::mutex mutex_;bool accepting_=true;std::map<std::string,ObjectValues> items_;
 };
 class Session {
 public:
@@ -230,7 +241,7 @@ public:
                 bool queued=SUCCEEDED(hr);
                 if(queued)hr=bulk_->Start(context);
                 if(SUCCEEDED(hr))hr=callback->wait(progress);
-                bulk_result=callback->take();
+                bulk_result=callback->take(FAILED(hr));
                 if(FAILED(hr)){
                     if(queued&&!callback->finished())bulk_->Cancel(context);
                     if(hr==E_NOTIMPL||hr==E_NOINTERFACE||hr==HRESULT_FROM_WIN32(ERROR_NOT_SUPPORTED))bulk_.Reset();

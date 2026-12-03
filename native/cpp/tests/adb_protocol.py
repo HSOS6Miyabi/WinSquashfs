@@ -310,12 +310,14 @@ def shell_batch_tests():
             directory_test(mode)
         return
     real_stat = shutil.which("stat")
-    assert real_stat
+    real_printf = shutil.which("printf")
+    assert real_stat and real_printf
     with tempfile.TemporaryDirectory(prefix="archivefs-adb-") as temporary:
         base = pathlib.Path(temporary)
         tools = base / "tools"
         tools.mkdir()
         counter = base / "stat-calls"
+        print_counter = base / "printf-calls"
         wrapper = tools / "stat"
         wrapper.write_text("#!" + sys.executable + "\n" + r'''
 import json, os, subprocess, sys, time
@@ -330,8 +332,20 @@ result = subprocess.run([os.environ["ADB_REAL_STAT"]] + arguments[:3] + readable
 sys.exit(1 if len(readable) != len(paths) else result.returncode)
 ''', encoding="utf-8")
         wrapper.chmod(0o755)
+        print_wrapper = tools / "printf"
+        print_wrapper.write_text("#!" + sys.executable + "\n" + r'''
+import os, sys, time
+assert sys.argv[1] == r"%s\000%s\000" and (len(sys.argv)-2) % 2 == 0
+with open(os.environ["ADB_PRINTF_COUNTER"], "a", encoding="utf-8") as output:
+    output.write(str((len(sys.argv)-2)//2) + "\n")
+time.sleep(0.005)
+os.execv(os.environ["ADB_REAL_PRINTF"], [os.environ["ADB_REAL_PRINTF"], *sys.argv[1:]])
+''', encoding="utf-8")
+        print_wrapper.chmod(0o755)
         environment = dict(os.environ, PATH=str(tools) + os.pathsep + os.environ.get("PATH", ""),
-                           ADB_STAT_COUNTER=str(counter), ADB_REAL_STAT=real_stat)
+                           ADB_STAT_COUNTER=str(counter), ADB_REAL_STAT=real_stat,
+                           ADB_PRINTF_COUNTER=str(print_counter), ADB_REAL_PRINTF=real_printf,
+                           ADB_EXTERNAL_PRINTF=str(print_wrapper))
 
         def populate(parent):
             parent.mkdir(parents=True)
@@ -345,23 +359,28 @@ sys.exit(1 if len(readable) != len(paths) else result.returncode)
 
         parent = base / "files"
         populate(parent)
-        long_parent = base.joinpath(*(["long-directory-component" * 3] * 8))
+        long_parent = base.joinpath(*(["d" * 96] * 11))
+        assert len(os.fsencode(long_parent)) > 1024
         populate(long_parent)
         empty = base / "empty"
         empty.mkdir()
         for mode, directory in (("large-shell", parent), ("large-root", long_parent),
                                 ("large-shell-error", parent), ("empty-shell", empty)):
             counter.write_text("", encoding="utf-8")
+            print_counter.write_text("", encoding="utf-8")
             environment["ADB_STAT_FAILURE"] = str(directory / "file-0.bin") if mode == "large-shell-error" else ""
 
             def run_shell(command):
-                return subprocess.run(["/bin/sh", "-c", command], env=environment,
+                # Force an external printf even when the host shell has a builtin.
+                external_printf = 'printf() { "$ADB_EXTERNAL_PRINTF" "$@"; };\n'
+                return subprocess.run(["/bin/sh", "-c", external_printf + command], env=environment,
                                       capture_output=True, timeout=15)
 
             directory_test(mode, str(directory), run_shell)
             calls = [json.loads(line) for line in counter.read_text(encoding="utf-8").splitlines()]
+            print_calls = [int(line) for line in print_counter.read_text(encoding="utf-8").splitlines()]
             if mode == "empty-shell":
-                assert not calls, calls
+                assert not calls and not print_calls, (calls, print_calls)
                 continue
             assert all(1 <= len(paths) <= 64 for paths in calls)
             assert all(sum(len(os.fsencode(path))+1 for path in paths[:-1]) < 32768 for paths in calls)
@@ -371,10 +390,13 @@ sys.exit(1 if len(readable) != len(paths) else result.returncode)
             if mode == "large-shell-error":
                 maximum += 64
                 assert sum(map(len, calls)) == 2007 + 64
+                assert len(print_calls) == len(calls)-64 and sum(print_calls) == 2006
             else:
                 assert sum(map(len, calls)) == 2007
+                assert len(print_calls) == len(calls) and sum(print_calls) == 2007
             assert len(calls) <= maximum, (mode, len(calls), maximum)
-            print(f"PASS {mode}: stat processes={len(calls)}, largest batch={max(map(len, calls))}, per-process delay=5ms")
+            assert all(1 <= pairs <= 64 for pairs in print_calls)
+            print(f"PASS {mode}: stat processes={len(calls)}, printf processes={len(print_calls)}, largest batch={max(map(len, calls))}, per-process delay=5ms")
 
 
 for mode in ("absent", "empty", "normal", "sync", "root", "denied", "short-read", "timeout", "cancel"):

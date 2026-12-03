@@ -247,17 +247,23 @@ LC_ALL=C; export LC_ALL; nl='
 ';
 emit() {
     [ "$#" -gt 0 ] || return 0;
+    remaining=$#;
     if m=$(stat -L -c '%f %s %Y %d %i %Z' "$@" 2>/dev/null); then
-        for f; do
-            printf '%s\000%s\000' "${f##*/}" "${m%%"$nl"*}";
-            m=${m#*"$nl"};
+        while [ "$remaining" -gt 0 ]; do
+            f=$1; shift;
+            set -- "$@" "${f##*/}" "${m%%"$nl"*}";
+            m=${m#*"$nl"}; remaining=$((remaining-1));
         done;
     else
-        for f; do
-            m=$(stat -L -c '%f %s %Y %d %i %Z' "$f" 2>/dev/null) || continue;
-            printf '%s\000%s\000' "${f##*/}" "$m";
+        while [ "$remaining" -gt 0 ]; do
+            f=$1; shift; remaining=$((remaining-1));
+            if m=$(stat -L -c '%f %s %Y %d %i %Z' "$f" 2>/dev/null); then
+                set -- "$@" "${f##*/}" "$m";
+            fi;
         done;
     fi;
+    [ "$#" -gt 0 ] || return 0;
+    printf '%s\000%s\000' "$@";
 }
 set --; bytes=0;
 for f in "$p"/* "$p"/.[!.]* "$p"/..?*; do
