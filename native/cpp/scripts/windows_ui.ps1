@@ -807,7 +807,8 @@ try{
   if([IO.File]::ReadAllText($extraUnc) -ne 'second selected file'){throw 'Wrong additional alias data'}
   Save-WindowScreenshot $p 'unc-dark'
   foreach($id in @('UncImagePath','OpenUnc','CopyUnc','ApplyUnc','StartUnc','StopUnc')){
-    if((Control $w $id $false).Current.IsOffscreen){throw "UNC action is offscreen: $id"}
+    $null=Show-Control $w $id $false
+    $null=Assert-ControlWithinWindow $w $id
   }
   Invoke-Control $w 'StopUnc'
   $null=Wait-Until {!([IO.Directory]::Exists($unc))} 'UNC stop'
