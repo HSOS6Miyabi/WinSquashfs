@@ -405,7 +405,7 @@ void MainWindow::browser(){
         search_tree.IsEnabled(opened&&filter_&&!filter_.Text().empty());mount.IsEnabled(opened);verify.IsEnabled(opened);
         open_unc.IsEnabled(opened);copy_unc.IsEnabled(opened);unlock.IsEnabled(opened);forget.IsEnabled(opened);close.IsEnabled(opened);
     });
-    content_split.ContextFlyout(menu);
+    entries_.ContextFlyout(menu);preview_.ContextFlyout(menu);content_split.ContextFlyout(menu);
     body_.AllowDrop(true);
     refresh_entries();
 }
