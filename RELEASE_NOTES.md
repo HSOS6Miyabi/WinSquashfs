@@ -14,8 +14,8 @@
 - 第三方 S3 兼容服务可以将签名区域留空。留空后，SigV4 使用 `us-east-1` 作为兼容签名范围。
 - S3 连接可选择路径形式或虚拟主机形式的地址。第三方兼容服务默认使用路径形式。
 - 路径形式的存储桶列目录请求使用 `endpoint/bucket?list-type=2...`。
-- S3 授权响应会保留服务端提供的有效信息，包括 `SignatureDoesNotMatch` 等错误代码、服务端消息和存储桶区域。
+- S3 授权响应会保留服务端提供的详细信息，包括 `SignatureDoesNotMatch` 等错误代码、服务端消息和存储桶区域。
 - 每个 S3 连接都可以设置原生 Multipart Upload 参数。默认分块上传阈值为 64 MiB，默认首选分块大小为 16 MiB。对象过大时，程序会自动增大 Part，以满足 S3 最多 10,000 个 Part 的限制。
 - 已保存的 S3 连接详情会显示地址形式、签名区域和 Multipart Upload 参数。
 - 程序启动时以 1360 × 900 为目标窗口尺寸，并根据 Windows 可用工作区自动调整。
-- 发行验证覆盖严格 Path-style S3、无区域设置的 SigV4 兼容签名、详细授权响应、可配置 Multipart Upload、WinFsp S3 挂载读写、x64/x86/ARM64 三架构中英文界面、安装版、便携版、Linux Sanitizer 和 ARM64 ODX。
+- 发行验证覆盖严格路径形式（Path-style）的 S3 请求、无区域设置的 SigV4 兼容签名、详细授权响应、可配置 Multipart Upload、WinFsp S3 挂载读写、x64/x86/ARM64 三架构中英文界面、安装版、便携版、Linux Sanitizer 和 ARM64 ODX。
