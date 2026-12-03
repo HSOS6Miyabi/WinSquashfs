@@ -808,7 +808,7 @@ try{
   Save-WindowScreenshot $p 'unc-dark'
   foreach($id in @('UncImagePath','OpenUnc','CopyUnc','ApplyUnc','StartUnc','StopUnc')){
     $null=Show-Control $w $id $false
-    $null=Assert-ControlWithinWindow $w $id
+    $null=Assert-ControlWithinWindow $w $id # final UNC responsive validation
   }
   Invoke-Control $w 'StopUnc'
   $null=Wait-Until {!([IO.Directory]::Exists($unc))} 'UNC stop'
