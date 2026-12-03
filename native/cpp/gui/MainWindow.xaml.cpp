@@ -622,533 +622,69 @@ void MainWindow::mount_page(){
     children.Append(split);
     refresh_mounts();
 }
-void MainWindow::unc_page(){auto children=body_.Children();children.Append(label(tr(L"UNC access",L"UNC 访问"),24));try{settings_=Settings::load();}catch(...){report(std::current_exception());}auto state=identify(label(agent_running()?tr(L"Running",L"运行中"):tr(L"Stopped",L"已停止")),L"UncStatus");children.Append(state);if(!image_.empty()){try{auto unc=Settings::load().unc_path(image_);auto target=identify(box(tr(L"Current archive path",L"当前存档路径"),text(unc)),L"UncImagePath");target.IsReadOnly(true);children.Append(target);auto links=panel(true);links.Children().Append(button(tr(L"Copy UNC path",L"复制 UNC 路径"),[this,unc]{try{Windows::ApplicationModel::DataTransfer::DataPackage d;d.SetText(text(unc));Windows::ApplicationModel::DataTransfer::Clipboard::SetContent(d);}catch(...){report(std::current_exception());}},L"CopyUnc"));links.Children().Append(button(tr(L"Open UNC",L"打开 UNC"),[this]{if(!image_.empty())open_image(image_,4);},L"OpenUnc"));children.Append(links);}catch(...){}}auto root=box(tr(L"Source directory",L"源目录"),text(settings_.root.u16string()));auto alias=box(tr(L"Share name",L"共享名称"),text(settings_.alias));auto idle=numeric(tr(L"Idle timeout (seconds)",L"空闲超时（秒）"),0,86400,settings_.idle_seconds);auto max=numeric(tr(L"Maximum idle archives",L"最大空闲存档数"),0,1024,settings_.max_idle_images);auto memory=numeric(tr(L"Cache per archive (MiB)",L"每个存档的缓存（MiB）"),0,4096,settings_.cache_mib);auto total_memory=numeric(tr(L"Total decoded-data cache (MiB)",L"解压数据缓存总容量（MiB）"),0,4096,settings_.total_cache_mib);auto drives=check(tr(L"Expose local and mapped drives",L"公开本地和映射的驱动器"),settings_.include_drives);auto login=check(tr(L"Start at login",L"登录时启动"),settings_.start_at_login);auto tray=identify(check(tr(L"Show notification area icon",L"显示通知区域图标"),settings_.show_tray_icon),L"UncTray");auto language=combo(tr(L"Language (restart application)",L"语言（重启应用后生效）"),{L"system",L"en-US",L"zh-CN"},settings_.language=="zh-CN"?2:settings_.language=="en-US"?1:0);Grid root_row;root_row.ColumnSpacing(8);ColumnDefinition root_column;root_column.Width(GridLength{1,GridUnitType::Star});root_row.ColumnDefinitions().Append(root_column);ColumnDefinition browse_column;browse_column.Width(GridLength{1,GridUnitType::Auto});root_row.ColumnDefinitions().Append(browse_column);root_row.Children().Append(root);auto browse_root=button(tr(L"Browse",L"浏览"),[this,root]{try{auto p=pick(true);if(!p.empty())root.Text(text(p.front().u16string()));}catch(...){report(std::current_exception());}},L"BrowseUncRoot");browse_root.VerticalAlignment(VerticalAlignment::Bottom);Grid::SetColumn(browse_root,1);root_row.Children().Append(browse_root);children.Append(root_row);children.Append(alias);
+void MainWindow::unc_page(){
+    auto children=body_.Children();
+    children.Append(label(tr(L"UNC access",L"UNC 访问"),24));
+    children.Append(label(tr(L"Review UNC status and exposed paths on the left. Configure namespace, cache and startup settings on the right.",L"左侧查看 UNC 运行状态和公开路径，右侧配置命名空间、缓存及启动设置。")));
+    try{settings_=Settings::load();}catch(...){report(std::current_exception());}
+
+    auto left=panel();left.Children().Append(label(tr(L"Service and published paths",L"服务与公开路径"),18));
+    auto state=identify(label(agent_running()?tr(L"Running",L"运行中"):tr(L"Stopped",L"已停止")),L"UncStatus");
+    left.Children().Append(state);
+    if(!image_.empty()){
+        try{
+            auto unc=Settings::load().unc_path(image_);
+            auto target=identify(box(tr(L"Current archive path",L"当前存档路径"),text(unc)),L"UncImagePath");target.IsReadOnly(true);left.Children().Append(target);
+            auto links=panel(true);
+            links.Children().Append(button(tr(L"Copy UNC path",L"复制 UNC 路径"),[this,unc]{try{Windows::ApplicationModel::DataTransfer::DataPackage d;d.SetText(text(unc));Windows::ApplicationModel::DataTransfer::Clipboard::SetContent(d);}catch(...){report(std::current_exception());}},L"CopyUnc"));
+            links.Children().Append(button(tr(L"Open UNC",L"打开 UNC"),[this]{if(!image_.empty())open_image(image_,4);},L"OpenUnc"));
+            left.Children().Append(links);
+        }catch(...){}
+    }
+
     auto alias_editor=panel();
     auto extra=std::make_shared<std::vector<LocalAlias>>(settings_.extra_shares);
-    auto list=identify(ListView(),L"ExtraShareList");list.Height(120);alias_editor.Children().Append(list);
+    auto list=identify(ListView(),L"ExtraShareList");list.Height(150);alias_editor.Children().Append(list);
     auto refresh=[list,extra]{list.Items().Clear();for(auto const& item:*extra)list.Items().Append(box_value(text(item.name+u"  ·  "+item.root.u16string())));};refresh();
     auto name=identify(box(tr(L"Alias",L"别名")),L"ExtraShareName");auto path=identify(box(tr(L"Directory",L"目录")),L"ExtraSharePath");
     alias_editor.Children().Append(name);alias_editor.Children().Append(path);
     auto extra_actions=panel(true);
     extra_actions.Children().Append(button(tr(L"Browse",L"浏览"),[this,path]{try{auto p=pick(true);if(!p.empty())path.Text(text(p.front().u16string()));}catch(...){report(std::current_exception());}}));
+    auto root=box(tr(L"Source directory",L"源目录"),text(settings_.root.u16string()));
+    auto alias=box(tr(L"Share name",L"共享名称"),text(settings_.alias));
     extra_actions.Children().Append(button(tr(L"Add alias",L"添加别名"),[this,extra,name,path,refresh,alias,root]{try{
         auto n=u16(name.Text());auto p=fs::path(u16(path.Text()));auto duplicate=[&](std::u16string_view other){WindowsNameLess less;return !less(other,n)&&!less(n,other);};
         if(n.empty()||n.size()>64||n.find_first_of(u"\\/:*\"?<>| ")!=std::u16string::npos||n==u"."||n==u".."||n.back()==u'.'||duplicate(u"UNC")||duplicate(u"mtp")||duplicate(u"adb")||duplicate(u"adb.r")||duplicate(u16(alias.Text()))||p.empty()||!p.is_absolute()||extra->size()>=64||std::any_of(extra->begin(),extra->end(),[&](auto const& item){return duplicate(item.name);}))throw std::invalid_argument("invalid or duplicate directory alias");
         extra->push_back({std::move(n),std::move(p)});name.Text(L"");path.Text(L"");refresh();status_.Text(tr(L"Directory alias added. Save and apply to activate it.",L"已添加目录别名，请保存并应用。"));
     }catch(...){report(std::current_exception());}},L"AddExtraShare"));
-    extra_actions.Children().Append(button(tr(L"Remove alias",L"删除别名"),[extra,list,refresh]{auto i=list.SelectedIndex();if(i>=0&&static_cast<std::size_t>(i)<extra->size()){extra->erase(extra->begin()+i);refresh();}},L"RemoveExtraShare"));alias_editor.Children().Append(extra_actions);
-    auto alias_expander=identify(Expander(),L"ExtraShareEditor");alias_expander.Header(box_value(tr(L"Additional directory aliases",L"其他目录别名")));alias_expander.Content(alias_editor);children.Append(alias_expander);
-Grid limits;limits.ColumnSpacing(12);for(int i=0;i<3;++i){ColumnDefinition col;col.Width(GridLength{1,GridUnitType::Star});limits.ColumnDefinitions().Append(col);}limits.Children().Append(idle);Grid::SetColumn(max,1);limits.Children().Append(max);Grid::SetColumn(memory,2);limits.Children().Append(memory);children.Append(limits);children.Append(total_memory);children.Append(drives);children.Append(login);children.Append(tray);children.Append(language);
-    identify(root,L"UncRoot");identify(alias,L"UncAlias");identify(drives,L"UncDrives");identify(login,L"UncLogin");identify(language,L"LanguageChoice");auto row=panel(true);row.Children().Append(button(tr(L"Save and apply",L"保存并应用"),[=,this]{try{auto s=settings_;s.root=fs::path(u16(root.Text()));s.alias=u16(alias.Text());s.idle_seconds=number(idle,86400);s.max_idle_images=number(max,1024);s.cache_mib=number(memory,4096);s.total_cache_mib=number(total_memory,4096);s.include_drives=checked(drives);s.start_at_login=checked(login);s.show_tray_icon=checked(tray);s.language=selected_text(language);s.extra_shares=*extra;run([this,s,state](std::stop_token t){bool running=agent_running();s.save();if(running){stop_agent(t);start_agent(t);}return [this,s,state]{settings_=s;state.Text(agent_running()?tr(L"Running",L"运行中"):tr(L"Stopped",L"已停止"));};},tr(L"Applying settings",L"正在应用设置"));}catch(...){report(std::current_exception());}},L"ApplyUnc"));row.Children().Append(button(tr(L"Start",L"启动"),[this,state]{run([this,state](std::stop_token t){start_agent(t);return [this,state]{state.Text(tr(L"Running",L"运行中"));};},tr(L"Starting UNC agent",L"正在启动后台进程"));},L"StartUnc"));row.Children().Append(button(tr(L"Stop",L"停止"),[this,state]{run([this,state](std::stop_token t){stop_agent(t);return [this,state]{state.Text(tr(L"Stopped",L"已停止"));};},tr(L"Stopping UNC agent",L"正在停止后台进程"));},L"StopUnc"));page_actions_.Children().Append(row);children.Append(label(L"\\\\afr$\\path\\image.squashfs\n\\\\afr$\\UNC\\server\\share\\image.dwarfs\n\\\\afr$\\C\\image.erofs"));}
-void MainWindow::device_page(){
-    auto children=body_.Children();children.Append(label(tr(L"Connected devices",L"设备管理"),24));
-    try{settings_=Settings::load();}catch(...){report(std::current_exception());}
-    children.Append(label(tr(L"Browse portable devices and Android files through UNC paths. ADB uses the existing server; Root access requires authorization on the device.",L"通过 UNC 路径浏览便携设备及 Android 文件。ADB 连接已有服务，Root 访问需要在设备上授权。")));
-    auto mtp=identify(check(tr(L"Enable MTP / PTP",L"启用 MTP / PTP"),settings_.enable_mtp),L"DeviceMtp");
-    auto adb=identify(check(tr(L"Enable ADB",L"启用 ADB"),settings_.enable_adb),L"DeviceAdb");
-    auto root=identify(check(tr(L"Enable ADB Root access (su)",L"启用 ADB Root 访问（su）"),settings_.enable_adb_root),L"DeviceAdbRoot");
-    children.Append(mtp);children.Append(adb);children.Append(root);
-    auto port=identify(numeric(tr(L"Local ADB Server port",L"本地 ADB Server 端口"),1,65535,settings_.adb_port),L"AdbPort");children.Append(port);
-    auto notification=identify(check(tr(L"Show progress notifications for slow archive opens",L"镜像打开耗时较长时显示进度通知"),settings_.show_open_progress),L"OpenProgress");children.Append(notification);
-    auto list=identify(ListView(),L"DeviceList");list.Height(180);children.Append(list);
-    auto paths=std::make_shared<std::vector<std::u16string>>();
-    auto device_status=identify(label(tr(L"Refreshing devices",L"正在刷新设备")),L"DeviceStatus");children.Append(device_status);
-    Button refresh_button;refresh_button.Content(box_value(tr(L"Refresh",L"刷新")));identify(refresh_button,L"RefreshDevices");
-    auto refresh=[this,list,paths,port,mtp,adb,root,device_status,weak=make_weak(refresh_button)]{
-        try{
-            auto settings=settings_;settings.adb_port=number(port,65535);
-            if(!settings.adb_port)throw std::invalid_argument("invalid ADB Server port");
-            settings.enable_mtp=checked(mtp);settings.enable_adb=checked(adb);settings.enable_adb_root=checked(root);
-            if(auto button=weak.get())refresh_devices(std::move(settings),list,paths,device_status,button);
-        }catch(...){report(std::current_exception());}
-    };
-    refresh_button.Click([refresh](auto const&,auto const&){refresh();});
-    std::vector<UIElement> root_actions;
-    auto add_root_action=[this,&root_actions](std::u16string kind,hstring title,std::wstring_view id){
-        auto path=u"\\\\afr$\\"+kind;
-        root_actions.push_back(button(title,[this,path]{
-            run([path](std::stop_token token){start_agent(token);open_in_explorer(path);return std::function<void()>{};},tr(L"Opening device namespace",L"正在打开设备目录"));
-        },id));
-    };
-    add_root_action(u"mtp",tr(L"Open MTP files",L"打开 MTP 文件"),L"OpenMtp");
-    add_root_action(u"adb",tr(L"Open ADB files",L"打开 ADB 文件"),L"OpenAdb");
-    add_root_action(u"adb.r",tr(L"Open ADB Root files",L"打开 ADB Root 文件"),L"OpenAdbRoot");
-    children.Append(responsive_grid(root_actions,3,150));
-    page_actions_.Children().Append(refresh_button);
-    page_actions_.Children().Append(button(tr(L"Open selected",L"打开选中设备"),[this,list,paths]{
-        auto i=list.SelectedIndex();if(i<0||static_cast<std::size_t>(i)>=paths->size()||(*paths)[i].empty())return;auto path=(*paths)[i];
-        run([path](std::stop_token token){start_agent(token);open_in_explorer(path);return std::function<void()>{};},tr(L"Opening device",L"正在打开设备"));
-    },L"OpenDevice"));
-    auto save=button(tr(L"Save and apply",L"保存并应用"),[this,mtp,adb,root,port,notification]{
-        try{auto settings=Settings::load();settings.enable_mtp=checked(mtp);settings.enable_adb=checked(adb);settings.enable_adb_root=checked(root);settings.adb_port=number(port,65535);settings.show_open_progress=checked(notification);
-            run([this,settings](std::stop_token token){auto running=agent_running();settings.save();if(running){stop_agent(token);start_agent(token);}return [this,settings]{settings_=settings;};},tr(L"Applying device settings",L"正在应用设备设置"));
-        }catch(...){report(std::current_exception());}
-    },L"ApplyDevices");accent(save);page_actions_.Children().Append(save);
-    refresh();
-}
-fire_and_forget MainWindow::refresh_devices(Settings settings,ListView list,std::shared_ptr<std::vector<std::u16string>> paths,TextBlock state,Button refresh){
-    auto lifetime=get_strong();
-    if(closing_)co_return;
-    device_stop_.request_stop();device_stop_=std::stop_source();
-    auto token=device_stop_.get_token();auto revision=preview_revision_;auto chinese=chinese_;
-    refresh.IsEnabled(false);list.Items().Clear();paths->clear();state.Text(tr(L"Enumerating devices",L"正在枚举设备"));
-    apartment_context ui;
-    using Row=std::pair<std::u16string,std::u16string>;
-    std::vector<Row> rows;
-    std::exception_ptr error;
-    co_await resume_background();
-    try{
-        auto query=[&](std::u16string kind){
-            std::vector<Row> result;
-            if(token.stop_requested())return result;
-            auto title=kind==u"mtp"?std::u16string(u"MTP"):kind==u"adb"?std::u16string(u"ADB"):std::u16string(u"ADB Root");
-            try{
-                auto provider=make_device_provider(kind,settings);
-                std::stop_callback cancel(token,[&]{provider->cancel();});
-                auto devices=list_connected_devices(provider);
-                if(devices.empty())result.emplace_back(title+u": "+(chinese?u"没有连接的设备":u"No connected devices"),u"");
-                for(auto& d:devices){
-                    auto path=u"\\\\afr$\\"+kind+u"\\"+d.component;
-                    result.emplace_back(path+u"  ·  "+to_utf16(d.device.state),path);
-                }
-            }catch(const std::exception& e){
-                try{result.emplace_back(title+u": "+to_utf16(e.what()),u"");}
-                catch(...){result.emplace_back(title+(chinese?u": 无法枚举设备":u": Cannot enumerate devices"),u"");}
-            }
-            return result;
-        };
-        std::vector<std::future<std::vector<Row>>> requests;
-        for(auto const& kind:enabled_device_shares(settings))requests.push_back(std::async(std::launch::async,query,kind));
-        for(auto& request:requests){auto result=request.get();rows.insert(rows.end(),std::make_move_iterator(result.begin()),std::make_move_iterator(result.end()));}
-    }catch(...){error=std::current_exception();}
-    try{co_await ui;}catch(...){co_return;}
-    if(closing_||page_!=5||revision!=preview_revision_||token.stop_requested())co_return;
-    refresh.IsEnabled(true);
-    if(error){state.Text(tr(L"Cannot enumerate devices",L"无法枚举设备"));report(error);co_return;}
-    for(auto const& row:rows){list.Items().Append(box_value(text(row.first)));paths->push_back(row.second);}
-    state.Text(tr(L"Device list updated",L"设备列表已更新"));
-}
-void MainWindow::finish_remote_confirmation() noexcept{
-    // Keep navigation blocked while restoring the selection. SelectionChanged
-    // may be raised synchronously or later by the NavigationView.
-    if(!closing_){
-        try{
-            if(page_>=0&&page_<=6&&nav_host_.SelectedItem()!=nav_items_[page_])
-                nav_host_.SelectedItem(nav_items_[page_]);
-            nav_host_.IsEnabled(!busy_);
-        }catch(...){}
-    }
-    remote_confirmation_open_=false;
-}
+    extra_actions.Children().Append(button(tr(L"Remove alias",L"删除别名"),[extra,list,refresh]{auto i=list.SelectedIndex();if(i>=0&&static_cast<std::size_t>(i)<extra->size()){extra->erase(extra->begin()+i);refresh();}},L"RemoveExtraShare"));
+    alias_editor.Children().Append(extra_actions);
+    auto alias_expander=identify(Expander(),L"ExtraShareEditor");alias_expander.Header(box_value(tr(L"Additional directory aliases",L"其他目录别名")));alias_expander.Content(alias_editor);left.Children().Append(alias_expander);
+    left.Children().Append(label(L"\\\\afr$\\path\\image.squashfs\n\\\\afr$\\UNC\\server\\share\\image.dwarfs\n\\\\afr$\\C\\image.erofs"));
 
-fire_and_forget MainWindow::confirm_remote_leave(int page){
-    auto lifetime=get_strong();
-    if(remote_confirmation_open_||closing_)co_return;
-    remote_confirmation_open_=true;
-    try{
-        nav_host_.IsEnabled(false);
-        ContentDialog dialog;identify(dialog,L"RemoteDiscardDialog");
-        dialog.Title(box_value(tr(L"Discard unsaved changes?",L"放弃未保存的修改？")));
-        dialog.Content(box_value(tr(L"Your edits to this connection have not been saved.",L"当前连接的修改尚未保存。")));
-        dialog.PrimaryButtonText(tr(L"Discard changes",L"放弃修改"));
-        dialog.CloseButtonText(tr(L"Keep editing",L"继续编辑"));
-        dialog.DefaultButton(ContentDialogButton::Close);
-        auto result=co_await show_window_dialog(LayoutRoot(),dialog,L"RemoteDiscardDialog");
-        finish_remote_confirmation();
-        if(result==ContentDialogResult::Primary&&!closing_){
-            remote_dirty_={};
-            if(page<0)Close();else navigate(page);
-        }
-    }catch(...){finish_remote_confirmation();report(std::current_exception());}
-}
+    auto right=panel();right.Children().Append(label(tr(L"UNC settings",L"UNC 设置"),18));
+    Grid root_row;root_row.ColumnSpacing(8);ColumnDefinition root_column;root_column.Width(GridLength{1,GridUnitType::Star});root_row.ColumnDefinitions().Append(root_column);ColumnDefinition browse_column;browse_column.Width(GridLength{1,GridUnitType::Auto});root_row.ColumnDefinitions().Append(browse_column);root_row.Children().Append(root);
+    auto browse_root=button(tr(L"Browse",L"浏览"),[this,root]{try{auto p=pick(true);if(!p.empty())root.Text(text(p.front().u16string()));}catch(...){report(std::current_exception());}},L"BrowseUncRoot");browse_root.VerticalAlignment(VerticalAlignment::Bottom);Grid::SetColumn(browse_root,1);root_row.Children().Append(browse_root);
+    right.Children().Append(root_row);right.Children().Append(alias);
+    auto idle=numeric(tr(L"Idle timeout (seconds)",L"空闲超时（秒）"),0,86400,settings_.idle_seconds);
+    auto max=numeric(tr(L"Maximum idle archives",L"最大空闲存档数"),0,1024,settings_.max_idle_images);
+    auto memory=numeric(tr(L"Cache per archive (MiB)",L"每个存档的缓存（MiB）"),0,4096,settings_.cache_mib);
+    auto total_memory=numeric(tr(L"Total decoded-data cache (MiB)",L"解压数据缓存总容量（MiB）"),0,4096,settings_.total_cache_mib);
+    right.Children().Append(remote_grid({idle,max,memory},3,180));right.Children().Append(total_memory);
+    auto drives=check(tr(L"Expose local and mapped drives",L"公开本地和映射的驱动器"),settings_.include_drives);
+    auto login=check(tr(L"Start at login",L"登录时启动"),settings_.start_at_login);
+    auto tray=identify(check(tr(L"Show notification area icon",L"显示通知区域图标"),settings_.show_tray_icon),L"UncTray");
+    auto language=combo(tr(L"Language (restart application)",L"语言（重启应用后生效）"),{L"system",L"en-US",L"zh-CN"},settings_.language=="zh-CN"?2:settings_.language=="en-US"?1:0);
+    right.Children().Append(drives);right.Children().Append(login);right.Children().Append(tray);right.Children().Append(language);
+    identify(root,L"UncRoot");identify(alias,L"UncAlias");identify(drives,L"UncDrives");identify(login,L"UncLogin");identify(language,L"LanguageChoice");
 
-void MainWindow::apply_remote_profiles(std::vector<RemoteConnection> expected,std::vector<RemoteConnection> replacement,int selection){
-    run([this,expected=std::move(expected),replacement=std::move(replacement),selection](std::stop_token stop){
-        if(stop.stop_requested())throw std::runtime_error("operation cancelled");
-        if(load_remote_connections()!=expected)throw std::runtime_error("Saved connections changed in another window; reopen the connection list");
-        bool running=agent_running();
-        // Finish the configuration update once the running service has stopped.
-        // This keeps the persisted settings and the mounted namespace consistent.
-        try{
-            if(running)stop_agent();
-            if(load_remote_connections()!=expected)throw std::runtime_error("Saved connections changed in another window; reopen the connection list");
-            for(const auto& old:expected){
-                auto identity=remote_recovery_identity(old);
-                auto retained=std::any_of(replacement.begin(),replacement.end(),[&](const auto& p){return remote_recovery_identity(p)==identity;});
-                if(!retained&&remote_has_pending_cache(old))
-                    throw std::runtime_error("Resolve pending writes for "+old.name+" before changing its connection identity or removing it");
-            }
-            save_remote_connections(replacement);
-        }catch(...){
-            if(running)try{start_agent();}catch(...){}
-            throw;
-        }
-        std::exception_ptr restart_error;
-        if(running)try{start_agent();}catch(...){restart_error=std::current_exception();}
-        return [this,selection,restart_error]{
-            remote_dirty_={};remote_selection_=selection;navigate(6);
-            if(restart_error)status_.Text(tr(L"Connection saved. UNC service could not restart; open the connection to retry.",L"连接已保存，但 UNC 服务未能重新启动。请打开连接以重试。"));
-            else status_.Text(tr(L"Connections saved",L"连接已保存"));
-        };
-    },tr(L"Applying remote connection settings",L"正在应用远程连接设置"),{},false);
-}
+    auto split=identify(management_split(remote_card(left),remote_card(right),1040,0.9,1.1),L"UncManagementSplit");children.Append(split);
 
-fire_and_forget MainWindow::confirm_remote_remove(std::vector<RemoteConnection> profiles,int index){
-    auto lifetime=get_strong();
-    if(remote_confirmation_open_||closing_||index<0||static_cast<std::size_t>(index)>=profiles.size())co_return;
-    remote_confirmation_open_=true;
-    try{
-        nav_host_.IsEnabled(false);
-        ContentDialog dialog;identify(dialog,L"RemoteRemoveDialog");
-        dialog.Title(box_value(tr(L"Remove saved connection?",L"删除已保存的连接？")));
-        auto details=panel();details.Children().Append(label(text(profiles.at(index).name),18));
-        details.Children().Append(label(tr(L"Files on the server will remain unchanged. Resolve pending uploads before removing this connection.",L"服务器上的文件不会被删除。请先处理此连接中尚未上传的文件。")));
-        dialog.Content(details);dialog.PrimaryButtonText(tr(L"Remove",L"删除"));dialog.CloseButtonText(tr(L"Cancel",L"取消"));
-        dialog.DefaultButton(ContentDialogButton::Close);
-        auto result=co_await show_window_dialog(LayoutRoot(),dialog,L"RemoteRemoveDialog");
-        finish_remote_confirmation();
-        if(result==ContentDialogResult::Primary&&!closing_){
-            auto replacement=profiles;replacement.erase(replacement.begin()+index);
-            auto selected=replacement.empty()?-1:std::min(index,static_cast<int>(replacement.size())-1);
-            apply_remote_profiles(std::move(profiles),std::move(replacement),selected);
-        }
-    }catch(...){finish_remote_confirmation();report(std::current_exception());}
-}
-
-void MainWindow::remote_page(){
-    auto children=body_.Children();
-    children.Append(label(tr(L"Remote connections",L"远程连接"),24));
-    children.Append(label(tr(L"Manage saved storage connections and open their files in File Explorer. Passwords and tokens are encrypted for this Windows user.",L"管理已保存的存储连接，并在资源管理器中访问文件。密码和令牌使用当前 Windows 用户的凭据加密。")));
-    auto profiles=std::make_shared<std::vector<RemoteConnection>>(load_remote_connections());
-    auto new_button=button(tr(L"New connection",L"新建连接"),[this,profiles]{try{remote_editor(*profiles,-1);}catch(...){report(std::current_exception());}},L"RemoteNew");accent(new_button);
-    auto open_read_root=button(tr(L"Open read-only root",L"打开只读根目录"),[this]{
-        run([](std::stop_token stop){start_agent(stop);open_in_explorer(u"\\\\afr$\\root");return std::function<void()>{};},tr(L"Opening read-only namespace",L"正在打开只读目录"));
-    },L"RemoteOpenReadRoot");
-    auto open_write_root=button(tr(L"Open writable root",L"打开可写根目录"),[this]{
-        run([](std::stop_token stop){start_agent(stop);open_in_explorer(u"\\\\afw$\\root");return std::function<void()>{};},tr(L"Opening writable namespace",L"正在打开可写目录"));
-    },L"RemoteOpenWriteRoot");
-    page_actions_.Orientation(Orientation::Vertical);
-    page_actions_.Children().Append(remote_grid({new_button,open_read_root,open_write_root},3,168));
-    auto saved=panel();saved.Children().Append(label(tr(L"Saved connections",L"已保存的连接"),18));
-    auto list=identify(ListView(),L"RemoteConnections");
-    list.SelectionMode(ListViewSelectionMode::Single);
-    list.Height(std::clamp(static_cast<double>(profiles->size())*64.0,72.0,240.0));
-    for(auto const& p:*profiles){
-        ListViewItem item;item.MinHeight(60);item.Padding({12,8,12,8});auto line=panel();line.Spacing(3);
-        auto title=identify(label(text(p.name),16),L"RemoteConnectionName");title.TextTrimming(TextTrimming::CharacterEllipsis);title.TextWrapping(TextWrapping::NoWrap);
-        auto subtitle=identify(label(remote_protocol_title(p.protocol)+L"  |  "+text(p.endpoint),12),L"RemoteConnectionEndpoint");
-        subtitle.TextWrapping(TextWrapping::NoWrap);subtitle.TextTrimming(TextTrimming::CharacterEllipsis);
-        line.Children().Append(title);line.Children().Append(subtitle);item.Content(line);
-        AutomationProperties::SetName(item,text(p.name)+L" — "+remote_protocol_title(p.protocol));
-        item.HorizontalContentAlignment(HorizontalAlignment::Stretch);list.Items().Append(item);
-    }
-    if(profiles->empty()){
-        saved.Children().Append(label(tr(L"No saved connections. Create a connection to WebDAV, S3, FTP, FTPS, SFTP or SCP.",L"尚未保存连接。可以新建 WebDAV、S3、FTP、FTPS、SFTP 或 SCP 连接。")));
-        list.Visibility(Visibility::Collapsed);
-    }
-    saved.Children().Append(list);children.Append(remote_card(saved));
-    auto details=panel();auto title=identify(label(L"",20),L"RemoteSelectedName");
-    auto subtitle=identify(label(L""),L"RemoteSelectedDetails");
-    details.Children().Append(title);details.Children().Append(subtitle);
-    auto path=identify(box(tr(L"UNC path",L"UNC 路径")),L"RemoteUncPath");path.IsReadOnly(true);details.Children().Append(path);
-    auto summary=identify(label(L""),L"RemoteCacheSummary");details.Children().Append(summary);
-    auto weak_list=make_weak(list);
-    auto selected=[profiles,weak_list]()->int{
-        if(auto l=weak_list.get()){auto i=l.SelectedIndex();if(i>=0&&static_cast<std::size_t>(i)<profiles->size())return i;}
-        return -1;
-    };
-    auto open=button(tr(L"Open in Explorer",L"在资源管理器中打开"),[this,profiles,selected]{
-        try{auto i=selected();if(i<0)return;auto unc=remote_unc(profiles->at(i));
-            run([unc](std::stop_token stop){start_agent(stop);open_in_explorer(unc);return std::function<void()>{};},tr(L"Opening connection",L"正在打开远程连接"));
-        }catch(...){report(std::current_exception());}
-    },L"RemoteOpen");accent(open);
-    auto edit=button(tr(L"Edit connection",L"编辑连接"),[this,profiles,selected]{
-        try{auto i=selected();if(i>=0)remote_editor(*profiles,i);}catch(...){report(std::current_exception());}
-    },L"RemoteEdit");
-    auto copy_path=button(tr(L"Copy UNC path",L"复制 UNC 路径"),[this,profiles,selected]{
-        try{auto i=selected();if(i<0)return;Windows::ApplicationModel::DataTransfer::DataPackage data;
-            data.SetText(text(remote_unc(profiles->at(i))));Windows::ApplicationModel::DataTransfer::Clipboard::SetContent(data);
-            status_.Text(tr(L"UNC path copied",L"已复制 UNC 路径"));
-        }catch(...){report(std::current_exception());}
-    },L"RemoteCopyPath");
-    auto remove=button(tr(L"Remove connection",L"删除连接"),[this,profiles,selected]{
-        auto i=selected();if(i>=0)confirm_remote_remove(*profiles,i);
-    },L"RemoteRemove");
-    details.Children().Append(remote_grid({open,edit,copy_path,remove},2,190));
-    auto maintenance=panel();maintenance.Children().Append(label(tr(L"Paths are relative to the selected connection. Use a leading slash, for example /documents/report.txt.",L"以下路径均相对于选中的连接，请以斜杠开头，例如 /documents/report.txt。")));
-    auto copy_group=panel();
-    auto copy_from=identify(box(tr(L"Source path",L"源路径")),L"RemoteCopySource");
-    auto copy_to=identify(box(tr(L"Destination path",L"目标路径")),L"RemoteCopyTarget");
-    auto copy=button(tr(L"Copy on server",L"在服务器上复制"),[this,profiles,selected,copy_from,copy_to]{
-        try{auto i=selected();if(i<0)return;auto p=profiles->at(i);auto from=to_utf8(u16(copy_from.Text())),to=to_utf8(u16(copy_to.Text()));
-            validate_remote_path(from);validate_remote_path(to);
-            run([p,from,to](std::stop_token){copy_remote_file(remote_protocol_name(p.protocol),p.name,from,to);return std::function<void()>{};},tr(L"Copying on remote server",L"正在服务器上复制文件"));
-        }catch(...){report(std::current_exception());}
-    },L"RemoteServerCopy");
-    copy_group.Children().Append(label(tr(L"Server-side copy",L"服务器端复制"),16));
-    copy_group.Children().Append(remote_grid({copy_from,copy_to}));copy_group.Children().Append(copy);maintenance.Children().Append(copy_group);
-    auto retry_path=identify(box(tr(L"Pending file path",L"待上传文件路径")),L"RemoteRetryPath");
-    auto retry=button(tr(L"Retry pending upload",L"重试待上传文件"),[this,profiles,selected,retry_path]{
-        try{auto i=selected();if(i<0)return;auto p=profiles->at(i);auto path=to_utf8(u16(retry_path.Text()));validate_remote_path(path);
-            run([p,path](std::stop_token){recover_remote_file(remote_protocol_name(p.protocol),p.name,path);return std::function<void()>{};},tr(L"Recovering pending upload",L"正在恢复待上传文件"));
-        }catch(...){report(std::current_exception());}
-    },L"RemoteRetry");
-    auto recovery=button(tr(L"Open local write cache",L"打开本地写入缓存"),[this,profiles,selected]{
-        try{auto i=selected();if(i<0)return;auto p=profiles->at(i);
-            auto dir=settings_directory()/L"remote-cache"/fs::path(to_utf16(remote_protocol_name(p.protocol)))/fs::path(to_utf16(p.name));
-            fs::create_directories(dir);open_in_explorer(dir.u16string());
-        }catch(...){report(std::current_exception());}
-    },L"RemoteRecovery");
-    maintenance.Children().Append(retry_path);maintenance.Children().Append(remote_grid({retry,recovery},2,180));
-    Expander advanced;identify(advanced,L"RemoteMaintenance");advanced.Header(box_value(tr(L"Maintenance and recovery",L"维护与恢复")));
-    advanced.HorizontalAlignment(HorizontalAlignment::Stretch);advanced.HorizontalContentAlignment(HorizontalAlignment::Stretch);
-    advanced.Content(maintenance);details.Children().Append(advanced);
-    auto card=remote_card(details);children.Append(card);
-    auto refresh=[this,profiles,card,title,subtitle,path,summary,copy_group,copy,retry,copy_from,copy_to,retry_path,advanced](int i){
-        remote_selection_=i;
-        bool valid=i>=0&&static_cast<std::size_t>(i)<profiles->size();
-        card.Visibility(valid?Visibility::Visible:Visibility::Collapsed);
-        if(!valid)return;
-        auto const& p=profiles->at(i);
-        title.Text(text(p.name));subtitle.Text(remote_protocol_title(p.protocol)+L"  |  "+text(p.endpoint)+L"\n"+text(p.root));
-        path.Text(text(remote_unc(p)));
-        auto write=p.read_only?tr(L"Read only",L"只读"):p.cache_mode=="direct"?tr(L"Direct",L"直接"):p.cache_mode=="writeback"?tr(L"Write back",L"写回"):tr(L"Automatic",L"自动");
-        auto write_size=p.read_only||p.cache_mode=="direct"?tr(L"Off",L"禁用"):text(std::to_string(p.cache_mib)+" MiB");
-        auto detail=tr(L"Write policy: ",L"写入策略：")+write+tr(L"  |  Write cache: ",L"  |  写入缓存：")+write_size+
-            tr(L"\nRead cache: ",L"\n读取缓存：")+text(std::to_string(p.read_cache_mib)+" MiB")+tr(L"  |  Metadata: ",L"  |  元数据有效期：")+text(std::to_string(p.metadata_seconds))+tr(L" s",L" 秒");
-        if(p.protocol==RemoteProtocol::s3)summary.Text(detail+
-            tr(L"\nS3 addressing: ",L"\nS3 地址形式：")+
-            (p.s3_virtual_host?tr(L"Virtual-hosted style",L"虚拟主机形式"):tr(L"Path style",L"路径形式"))+
-            tr(L"  |  Signing region: ",L"  |  签名区域：")+
-            (p.region.empty()?tr(L"Compatibility default (us-east-1)",L"兼容默认值（us-east-1）"):text(p.region))+
-            tr(L"  |  Multipart: ",L"  |  分块上传：")+text(std::to_string(p.s3_multipart_threshold_mib)+" MiB / "+std::to_string(p.s3_part_mib)+" MiB"));
-        else summary.Text(detail);
-        bool server_copy=p.protocol==RemoteProtocol::dav||p.protocol==RemoteProtocol::s3||p.protocol==RemoteProtocol::sftp||p.protocol==RemoteProtocol::scp;
-        copy_group.Visibility(server_copy&&!p.read_only?Visibility::Visible:Visibility::Collapsed);
-        copy.IsEnabled(!p.read_only);retry.IsEnabled(!p.read_only);retry_path.IsEnabled(!p.read_only);
-        copy_from.Text(L"");copy_to.Text(L"");retry_path.Text(L"");advanced.IsExpanded(false);
-    };
-    list.SelectionChanged([refresh](IInspectable const& sender,SelectionChangedEventArgs const&){refresh(sender.as<ListView>().SelectedIndex());});
-    if(!profiles->empty())list.SelectedIndex(remote_selection_>=0&&static_cast<std::size_t>(remote_selection_)<profiles->size()?remote_selection_:0);
-    else refresh(-1);
-}
-
-void MainWindow::remote_editor(std::vector<RemoteConnection> profiles,int index){
-    remote_dirty_={};body_.Children().Clear();page_actions_.Children().Clear();
-    page_actions_.Orientation(Orientation::Vertical);scroll_.ChangeView(nullptr,0.0,nullptr,true);
-    auto children=body_.Children();
-    status_.Text(tr(L"Ready",L"就绪"));
-    const bool existing=index>=0;
-    auto initial=existing?profiles.at(static_cast<std::size_t>(index)):RemoteConnection{};
-    children.Append(label(existing?tr(L"Edit connection",L"编辑连接"):tr(L"New connection",L"新建连接"),24));
-    children.Append(label(tr(L"Configure the storage endpoint, authentication and caches for this connection. Test the connection before saving if needed.",L"配置此连接的服务器地址、身份验证和缓存。保存前可以测试连接。")));
-    auto name=identify(box(tr(L"Connection name",L"连接名称"),text(initial.name)),L"RemoteName");name.PlaceholderText(tr(L"e.g. Work storage",L"例如：工作存储"));
-    auto protocol=identify(combo(tr(L"Protocol",L"协议"),{L"WebDAV",L"S3",L"FTP",L"FTPS",L"SFTP",L"SCP"},static_cast<int>(initial.protocol)),L"RemoteProtocol");
-    protocol.IsEnabled(!existing);
-    auto endpoint=identify(box(L"",text(initial.endpoint)),L"RemoteEndpoint");
-    auto root=identify(box(L"",text(initial.root)),L"RemoteRoot");
-    auto user=identify(box(L"",text(initial.username)),L"RemoteUser");
-    PasswordBox secret;identify(secret,L"RemoteSecret");secret.Password(text(initial.secret));
-    PasswordBox session;session.Header(box_value(tr(L"Session token (optional)",L"会话令牌（可选）")));identify(session,L"RemoteSessionToken");session.Password(text(initial.session_token));
-    auto bucket=identify(box(tr(L"Bucket",L"存储桶"),text(initial.bucket)),L"RemoteBucket");bucket.PlaceholderText(L"my-bucket");
-    auto region=identify(box(tr(L"Signing region (optional)",L"签名区域（可选）"),text(initial.region)),L"RemoteRegion");
-    region.PlaceholderText(tr(L"Blank uses us-east-1 for SigV4 compatibility",L"留空时使用 us-east-1 进行 SigV4 兼容签名"));
-    auto addressing=identify(combo(tr(L"S3 addressing",L"S3 地址形式"),
-        {tr(L"Path style (endpoint/bucket)",L"路径形式（endpoint/bucket）"),tr(L"Virtual-hosted style (bucket.endpoint)",L"虚拟主机形式（bucket.endpoint）")},
-        initial.s3_virtual_host?1:0),L"RemoteS3Addressing");
-    auto multipart_threshold=identify(numeric(tr(L"Multipart threshold (MiB)",L"分块上传阈值（MiB）"),5,5120,initial.s3_multipart_threshold_mib),L"RemoteS3MultipartThresholdMiB");
-    auto multipart_part=identify(numeric(tr(L"Preferred part size (MiB)",L"首选分块大小（MiB）"),5,5120,initial.s3_part_mib),L"RemoteS3PartMiB");
-    auto fingerprint=identify(box(tr(L"Host fingerprint (SHA256:…)",L"主机指纹（SHA256:…）"),text(initial.host_key)),L"RemoteHostKey");
-    auto key=identify(box(tr(L"Private key file (optional)",L"私钥文件（可选）"),text(initial.private_key)),L"RemotePrivateKey");
-    auto shell_root=identify(box(tr(L"SSH command root mapping (optional)",L"SSH 命令根目录映射（可选）"),text(initial.shell_root)),L"RemoteShellRoot");
-    auto ssh=identify(check(tr(L"Use SSH for server-side file operations",L"通过 SSH 执行服务器端文件操作"),initial.ssh_helper),L"RemoteSshHelper");
-    auto sudo=identify(check(tr(L"Use non-interactive sudo (requires server permission)",L"使用非交互式 sudo（需要服务器授权）"),initial.sudo),L"RemoteSudo");
-    auto ca=identify(box(tr(L"TLS CA certificate file (optional)",L"TLS CA 证书文件（可选）"),text(initial.ca_file)),L"RemoteCaFile");
-    auto partial=identify(check(tr(L"Enable server-specific partial PUT",L"启用服务器特有的部分 PUT"),initial.partial_put),L"RemotePartialPut");
-    auto implicit_tls=identify(check(tr(L"Use implicit TLS",L"使用隐式 TLS"),initial.implicit_tls),L"RemoteImplicitTls");
-    auto readonly=identify(check(tr(L"Read-only connection",L"只读连接"),initial.read_only),L"RemoteReadOnly");
-    auto mode=identify(combo(tr(L"Write policy",L"写入策略"),{tr(L"Automatic",L"自动"),tr(L"Write back",L"写回"),tr(L"Direct",L"直接")},initial.cache_mode=="writeback"?1:initial.cache_mode=="direct"?2:0),L"RemoteCacheMode");
-    auto cache=identify(numeric(tr(L"Write cache (MiB)",L"写入缓存（MiB）"),0,32768,initial.cache_mib),L"RemoteCacheMiB");
-    auto read_cache=identify(numeric(tr(L"Read cache (MiB)",L"读取缓存（MiB）"),0,1024,initial.read_cache_mib),L"RemoteReadCacheMiB");
-    auto ttl=identify(numeric(tr(L"Metadata lifetime (s)",L"元数据有效期（秒）"),0,3600,initial.metadata_seconds),L"RemoteMetadataSeconds");
-    auto timeout=identify(numeric(tr(L"Request timeout (s)",L"请求超时（秒）"),1,3600,initial.timeout_seconds),L"RemoteTimeoutSeconds");
-    auto read=[=]{
-        RemoteConnection p;
-        p.name=to_utf8(u16(name.Text()));p.protocol=static_cast<RemoteProtocol>(protocol.SelectedIndex());p.endpoint=to_utf8(u16(endpoint.Text()));
-        p.root=normalized_remote_root(to_utf8(u16(root.Text())),p.protocol==RemoteProtocol::s3);
-        p.username=to_utf8(u16(user.Text()));p.secret=to_utf8(u16(secret.Password()));
-        if(p.protocol==RemoteProtocol::s3){
-            p.bucket=to_utf8(u16(bucket.Text()));p.region=to_utf8(u16(region.Text()));p.session_token=to_utf8(u16(session.Password()));
-            p.s3_virtual_host=addressing.SelectedIndex()==1;
-            p.s3_multipart_threshold_mib=number(multipart_threshold,5120);p.s3_part_mib=number(multipart_part,5120);
-        }
-        if(p.protocol==RemoteProtocol::sftp||p.protocol==RemoteProtocol::scp){
-            p.host_key=to_utf8(u16(fingerprint.Text()));p.private_key=to_utf8(u16(key.Text()));
-            p.ssh_helper=p.protocol==RemoteProtocol::scp||checked(ssh);p.sudo=p.protocol==RemoteProtocol::scp&&checked(sudo);
-            if(p.ssh_helper)p.shell_root=to_utf8(u16(shell_root.Text()));
-        }
-        if(p.protocol==RemoteProtocol::dav||p.protocol==RemoteProtocol::s3||p.protocol==RemoteProtocol::ftps)p.ca_file=to_utf8(u16(ca.Text()));
-        p.partial_put=p.protocol==RemoteProtocol::dav&&checked(partial);p.implicit_tls=p.protocol==RemoteProtocol::ftps&&checked(implicit_tls);
-        p.read_only=checked(readonly);p.cache_mode=mode.SelectedIndex()==1?"writeback":mode.SelectedIndex()==2?"direct":"auto";
-        p.cache_mib=number(cache,32768);p.read_cache_mib=number(read_cache,1024);p.metadata_seconds=number(ttl,3600);p.timeout_seconds=number(timeout,3600);return p;
-    };
-    auto saved=std::make_shared<std::vector<RemoteConnection>>(std::move(profiles));
-    auto validate=[this,read,saved,index]()->hstring{
-        try{
-            auto p=read();
-            if(p.name.empty())return tr(L"Enter a connection name.",L"请输入连接名称。");
-            if(p.endpoint.empty())return tr(L"Enter the server address.",L"请输入服务器地址。");
-            if(p.protocol==RemoteProtocol::s3&&p.bucket.empty())return tr(L"Enter the S3 bucket.",L"请输入 S3 存储桶。");
-            if(p.protocol==RemoteProtocol::s3&&((p.username.empty()!=p.secret.empty())||(!p.session_token.empty()&&p.username.empty())))return tr(L"Enter both the S3 access key ID and secret access key.",L"请同时填写 S3 访问密钥 ID 和私有访问密钥。");
-            if((p.protocol==RemoteProtocol::sftp||p.protocol==RemoteProtocol::scp)&&(p.username.empty()||p.host_key.empty()))
-                return tr(L"Enter a username and a verified SSH host fingerprint.",L"请输入用户名及已核验的 SSH 主机指纹。");
-            validate_remote_connection(p);auto n=to_utf16(p.name);
-            if(encode_windows_name(p.name)!=n)return tr(L"Choose a name valid in Windows file paths.",L"请输入符合 Windows 文件路径命名规则的连接名称。");
-            WindowsNameLess less;
-            for(std::size_t i=0;i<saved->size();++i){
-                if(index>=0&&i==static_cast<std::size_t>(index))continue;
-                auto const& other=saved->at(i);if(other.protocol!=p.protocol)continue;
-                auto candidate=to_utf16(other.name);
-                if(!less(n,candidate)&&!less(candidate,n))return tr(L"A connection with this name already exists for this protocol.",L"此协议下已存在同名连接。");
-            }
-            if(index<0&&saved->size()>=256)return tr(L"The maximum of 256 connections has been reached.",L"已达到 256 个连接的数量上限。");
-            return L"";
-        }catch(const std::exception& e){return text(e.what());}
-        catch(...){return tr(L"Check the connection settings.",L"请检查连接设置。");}
-    };
-    auto test_status=identify(label(tr(L"Connection not tested",L"尚未测试连接"),12),L"RemoteTestStatus");
-    auto validation=identify(label(L"",12),L"RemoteValidation");validation.Visibility(Visibility::Collapsed);
-    auto general=panel();general.Children().Append(label(tr(L"Connection",L"连接"),18));
-    general.Children().Append(remote_grid({name,protocol}));general.Children().Append(endpoint);
-    auto s3_fields=panel();s3_fields.Children().Append(remote_grid({bucket,region}));
-    s3_fields.Children().Append(addressing);s3_fields.Children().Append(remote_grid({multipart_threshold,multipart_part}));
-    s3_fields.Children().Append(label(tr(
-        L"Path style is recommended for third-party S3 services. Multipart upload uses the configured threshold and preferred part size; very large objects automatically use larger parts to stay within the S3 10,000-part limit.",
-        L"第三方 S3 服务建议使用路径形式。达到阈值后使用 S3 Multipart Upload；程序优先采用设置的分块大小，超大对象会自动增大分块，以满足 S3 最多 10,000 个分块的限制。")));
-    auto aws_endpoint=button(tr(L"Use AWS regional endpoint",L"使用 AWS 区域地址"),[this,endpoint,region]{
-        auto r=to_utf8(u16(region.Text()));
-        if(r.empty()||r.find_first_not_of("abcdefghijklmnopqrstuvwxyz0123456789-")!=r.npos){status_.Text(tr(L"Enter a valid AWS region first.",L"请先输入有效的 AWS 区域。"));return;}
-        endpoint.Text(text("https://s3."+r+(r.starts_with("cn-")?".amazonaws.com.cn":".amazonaws.com")));
-    },L"RemoteAwsEndpoint");
-    s3_fields.Children().Append(aws_endpoint);general.Children().Append(s3_fields);general.Children().Append(root);
-    auto unc=identify(label(L""),L"RemoteUncPreview");general.Children().Append(unc);general.Children().Append(validation);general.Children().Append(test_status);children.Append(remote_card(general));
-    auto credentials=panel();credentials.Children().Append(label(tr(L"Authentication",L"身份验证"),18));credentials.Children().Append(remote_grid({user,secret}));
-    credentials.Children().Append(session);
-    auto ssh_fields=panel();ssh_fields.Children().Append(fingerprint);
-    auto probe=button(tr(L"Read host fingerprint",L"读取主机指纹"),[this,read,fingerprint]{
-        try{auto p=read();run([p,fingerprint,this](std::stop_token){auto value=probe_ssh_host_key(p);return [this,fingerprint,value]{fingerprint.Text(text(value));status_.Text(tr(L"Compare the fingerprint with a trusted server record before saving.",L"保存前，请与可信的服务器主机指纹记录核对。"));};},tr(L"Reading SSH host key",L"正在读取 SSH 主机密钥"));}
-        catch(...){report(std::current_exception());}
-    },L"RemoteProbeKey");
-    ssh_fields.Children().Append(probe);
-    auto pick_key=button(tr(L"Browse private key",L"选择私钥"),[this,key]{try{auto p=pick(false);if(!p.empty())key.Text(text(p.front().u16string()));}catch(...){report(std::current_exception());}},L"RemoteBrowseKey");
-    ssh_fields.Children().Append(key);ssh_fields.Children().Append(pick_key);credentials.Children().Append(ssh_fields);children.Append(remote_card(credentials));
-    auto cache_fields=panel();cache_fields.Children().Append(label(tr(L"Cache and file access",L"缓存与文件访问"),18));cache_fields.Children().Append(readonly);
-    cache_fields.Children().Append(remote_grid({mode,cache}));cache_fields.Children().Append(remote_grid({read_cache,ttl}));
-    auto policy_note=label(L"");identify(policy_note,L"RemoteCacheHint");cache_fields.Children().Append(policy_note);
-    cache_fields.Children().Append(label(tr(L"Read cache and metadata lifetime can be set to 0 to disable caching. Limits apply only to this connection.",L"读取缓存容量或元数据有效期设为 0 时禁用对应缓存。所有限制均仅适用于当前连接。")));
-    children.Append(remote_card(cache_fields));
-    auto options=panel();options.Children().Append(timeout);
-    auto tls_fields=panel();tls_fields.Children().Append(ca);
-    tls_fields.Children().Append(button(tr(L"Browse CA certificate",L"选择 CA 证书"),[this,ca]{try{auto p=pick(false);if(!p.empty())ca.Text(text(p.front().u16string()));}catch(...){report(std::current_exception());}},L"RemoteBrowseCa"));
-    options.Children().Append(tls_fields);options.Children().Append(partial);options.Children().Append(implicit_tls);
-    auto ssh_options=panel();ssh_options.Children().Append(ssh);ssh_options.Children().Append(shell_root);ssh_options.Children().Append(sudo);options.Children().Append(ssh_options);
-    Expander advanced;identify(advanced,L"RemoteAdvanced");advanced.Header(box_value(tr(L"Advanced connection options",L"高级连接选项")));
-    advanced.HorizontalAlignment(HorizontalAlignment::Stretch);advanced.HorizontalContentAlignment(HorizontalAlignment::Stretch);advanced.Content(options);children.Append(advanced);
-    children.Append(label(tr(L"Saving applies the settings to the UNC namespace. A running UNC service will briefly restart; pending write data is retained.",L"保存后将应用到 UNC 文件系统。正在运行的 UNC 服务会短暂重启，待上传的写入数据将保留。")));
-    auto tested_profile=std::make_shared<std::optional<RemoteConnection>>();
-    auto save=button(tr(L"Save and apply",L"保存并应用"),[this,read,saved,index,validate]{
-        try{auto error=validate();if(!error.empty()){status_.Text(error);return;}auto p=read();auto replacement=*saved;
-            int selection=index;if(index<0){selection=static_cast<int>(replacement.size());replacement.push_back(std::move(p));}else replacement.at(index)=std::move(p);
-            apply_remote_profiles(*saved,std::move(replacement),selection);
-        }catch(...){report(std::current_exception());}
-    },L"RemoteSave");accent(save);
-    auto test=button(tr(L"Test connection",L"测试连接"),[this,read,validate,test_status,tested_profile]{
-        try{auto error=validate();if(!error.empty()){status_.Text(error);test_status.Text(error);test_status.StartBringIntoView();return;}auto p=read();*tested_profile=p;test_status.Text(tr(L"Testing directory access…",L"正在测试目录访问…"));test_status.StartBringIntoView();
-            run([this,p,test_status](std::stop_token stop){
-                auto cancelled=[this,test_status]{
-                    status_.Text(tr(L"Connection test cancelled",L"已取消连接测试"));
-                    test_status.Text(status_.Text());
-                };
-                try{
-                    auto transport=make_remote_transport(p);auto entries=transport->list("/");
-                    if(stop.stop_requested())return std::function<void()>(cancelled);
-                    auto count=entries.size();
-                    return std::function<void()>([this,test_status,count]{
-                        test_status.Text(tr(L"Connection successful. Entries listed: ",L"连接成功。已列出 ")+text(std::to_string(count))+tr(L". Write permission was not tested.",L" 个目录项。尚未测试写入权限。"));
-                        test_status.StartBringIntoView();
-                    });
-                }catch(...){
-                    if(stop.stop_requested())return std::function<void()>(cancelled);
-                    throw;
-                }
-            },tr(L"Testing remote connection",L"正在测试远程连接"),[this,test_status,p](std::exception_ptr error){
-                report(error);
-                auto detail=status_.Text();hstring message;
-                try{std::rethrow_exception(error);}
-                catch(const RemoteFailure& e){
-                    switch(e.code()){
-                    case RemoteError::permission:
-                        message=p.protocol==RemoteProtocol::s3?
-                            tr(L"S3 access denied. Check the access key, signing region, bucket permissions and addressing style.",L"S3 访问被拒绝，请检查访问密钥、签名区域、存储桶权限和地址形式。"):
-                            tr(L"Access denied. Check credentials and directory permissions.",L"访问被拒绝，请检查凭据和目录访问权限。");
-                        break;
-                    case RemoteError::missing:message=tr(L"The bucket or remote directory could not be found.",L"找不到存储桶或远程目录。");break;
-                    case RemoteError::timeout:message=tr(L"The connection test timed out.",L"连接测试超时。");break;
-                    case RemoteError::offline:message=tr(L"Unable to connect to the server.",L"无法连接服务器。");break;
-                    default:message=tr(L"Connection test failed.",L"连接测试失败。");break;
-                    }
-                }catch(...){message=tr(L"Connection test failed.",L"连接测试失败。");}
-                test_status.Text(message+L" "+detail);test_status.StartBringIntoView();
-            });
-        }catch(...){report(std::current_exception());test_status.Text(status_.Text());}
-    },L"RemoteTest");
-    auto cancel=button(tr(L"Cancel edit",L"取消编辑"),[this]{navigate(6);},L"RemoteCancel");
-    page_actions_.Children().Append(remote_grid({save,test,cancel},3,138));
-    auto update=std::make_shared<std::function<void()>>();
-    *update=[=,this]{
-        const auto p=static_cast<RemoteProtocol>(protocol.SelectedIndex());
-        const bool s3=p==RemoteProtocol::s3,ssh_protocol=p==RemoteProtocol::sftp||p==RemoteProtocol::scp;
-        const bool web=p==RemoteProtocol::dav||s3;
-        s3_fields.Visibility(s3?Visibility::Visible:Visibility::Collapsed);session.Visibility(s3?Visibility::Visible:Visibility::Collapsed);
-        ssh_fields.Visibility(ssh_protocol?Visibility::Visible:Visibility::Collapsed);ssh_options.Visibility(ssh_protocol?Visibility::Visible:Visibility::Collapsed);
-        ssh.Visibility(p==RemoteProtocol::sftp?Visibility::Visible:Visibility::Collapsed);sudo.Visibility(p==RemoteProtocol::scp?Visibility::Visible:Visibility::Collapsed);
-        shell_root.IsEnabled(p==RemoteProtocol::scp||checked(ssh));
-        tls_fields.Visibility(web||p==RemoteProtocol::ftps?Visibility::Visible:Visibility::Collapsed);
-        partial.Visibility(p==RemoteProtocol::dav?Visibility::Visible:Visibility::Collapsed);implicit_tls.Visibility(p==RemoteProtocol::ftps?Visibility::Visible:Visibility::Collapsed);
-        endpoint.Header(box_value(ssh_protocol?tr(L"Host and optional port",L"主机及可选端口"):tr(L"Server endpoint",L"服务器地址")));
-        endpoint.PlaceholderText(s3?L"https://s3.us-east-1.amazonaws.com":p==RemoteProtocol::dav?L"https://server.example/dav":ssh_protocol?L"server.example:22":p==RemoteProtocol::ftps?L"ftp://server.example:21":L"ftp://server.example");
-        root.Header(box_value(s3?tr(L"Object prefix (optional)",L"对象前缀（可选）"):tr(L"Remote directory",L"远程目录")));
-        root.PlaceholderText(s3?L"documents/projects":L"/");
-        user.Header(box_value(s3?tr(L"Access key ID",L"Access Key ID"):tr(L"Username",L"用户名")));
-        secret.Header(box_value(s3?tr(L"Secret access key",L"Secret Access Key"):ssh_protocol&&!key.Text().empty()?tr(L"Private key passphrase",L"私钥口令"):tr(L"Password",L"密码")));
-        auto ro=checked(readonly);mode.IsEnabled(!ro);cache.IsEnabled(!ro&&mode.SelectedIndex()!=2);
-        if(ro)policy_note.Text(tr(L"This connection rejects writes. Read and metadata caches remain available.",L"此连接拒绝写入操作，仍可使用读取缓存和元数据缓存。"));
-        else if(mode.SelectedIndex()==2)policy_note.Text(s3?tr(L"Direct mode cannot modify parts of an S3 object. Use Automatic or Write back for normal file editing.",L"直接模式无法修改 S3 对象中的部分数据。常规文件编辑请使用自动或写回模式。"):tr(L"Direct mode rejects operations that require a local write cache.",L"直接模式拒绝需要本地写入缓存的操作。"));
-        else if(s3)policy_note.Text(tr(L"S3 random writes are staged locally and uploaded on flush. Large objects use native S3 Multipart Upload according to the connection settings.",L"S3 随机写入先保存到本地缓存，刷新时上传。大对象按照当前连接的设置使用 S3 原生 Multipart Upload。"));
-        else policy_note.Text(mode.SelectedIndex()==1?tr(L"Changes are staged locally and uploaded on flush.",L"修改先保存到本地缓存，在刷新时上传。"):tr(L"Use native random writes when available, with local writeback as needed.",L"优先使用服务器的随机写入能力，必要时通过本地缓存完成写回。"));
-        auto error=validate();validation.Text(error);validation.Visibility(error.empty()?Visibility::Collapsed:Visibility::Visible);save.IsEnabled(error.empty());test.IsEnabled(error.empty());
-        probe.IsEnabled(ssh_protocol&&!endpoint.Text().empty()&&!user.Text().empty());
-        if(name.Text().empty())unc.Text(tr(L"The UNC path will appear here.",L"将在此处显示 UNC 路径。"));
-        else unc.Text(tr(L"UNC path: ",L"UNC 路径：")+text(u"\\\\"+std::u16string(archive_namespace_host(!ro))+u"\\"+to_utf16(remote_protocol_name(p))+u"\\"+u16(name.Text())));
-        // ValueChanged can be raised while a number editor commits its text.
-        // Retain the result for an unchanged profile and identify stale results.
-        if(*tested_profile){
-            bool changed=true;
-            try{changed=read()!=**tested_profile;}catch(...){}
-            if(changed&&!busy_){tested_profile->reset();test_status.Text(tr(L"Settings changed. Test the connection again.",L"连接设置已修改，请重新测试连接。"));}
-        }
-    };
-    std::weak_ptr<std::function<void()>> weak_update=update;
-    auto changed=[weak_update](auto const&,auto const&){if(auto f=weak_update.lock())(*f)();};
-    for(auto const& field:{name,endpoint,root,user,bucket,region,fingerprint,key,shell_root,ca})field.TextChanged(changed);
-    secret.PasswordChanged(changed);session.PasswordChanged(changed);protocol.SelectionChanged(changed);mode.SelectionChanged(changed);addressing.SelectionChanged(changed);
-    protocol.DropDownClosed(changed);mode.DropDownClosed(changed);addressing.DropDownClosed(changed);
-    for(auto const& field:{ssh,sudo,partial,implicit_tls,readonly}){field.Checked(changed);field.Unchecked(changed);}
-    for(auto const& field:{cache,read_cache,ttl,timeout,multipart_threshold,multipart_part})field.ValueChanged(changed);
-    (*update)();
-    const auto baseline=read();
-    remote_dirty_=[read,baseline,update]{try{return read()!=baseline;}catch(...){return true;}};
-    name.Focus(FocusState::Programmatic);
+    auto row=panel(true);
+    row.Children().Append(button(tr(L"Save and apply",L"保存并应用"),[=,this]{try{auto s=settings_;s.root=fs::path(u16(root.Text()));s.alias=u16(alias.Text());s.idle_seconds=number(idle,86400);s.max_idle_images=number(max,1024);s.cache_mib=number(memory,4096);s.total_cache_mib=number(total_memory,4096);s.include_drives=checked(drives);s.start_at_login=checked(login);s.show_tray_icon=checked(tray);s.language=selected_text(language);s.extra_shares=*extra;run([this,s,state](std::stop_token t){bool running=agent_running();s.save();if(running){stop_agent(t);start_agent(t);}return [this,s,state]{settings_=s;state.Text(agent_running()?tr(L"Running",L"运行中"):tr(L"Stopped",L"已停止"));};},tr(L"Applying settings",L"正在应用设置"));}catch(...){report(std::current_exception());}},L"ApplyUnc"));
+    row.Children().Append(button(tr(L"Start",L"启动"),[this,state]{run([this,state](std::stop_token t){start_agent(t);return [this,state]{state.Text(tr(L"Running",L"运行中"));};},tr(L"Starting UNC agent",L"正在启动后台进程"));},L"StartUnc"));
+    row.Children().Append(button(tr(L"Stop",L"停止"),[this,state]{run([this,state](std::stop_token t){stop_agent(t);return [this,state]{state.Text(tr(L"Stopped",L"已停止"));};},tr(L"Stopping UNC agent",L"正在停止后台进程"));},L"StopUnc"));
+    page_actions_.Children().Append(row);
 }
 void MainWindow::about_page(){body_.Children().Append(label(tr(L"Settings and about",L"设置与关于"),24));auto appearance=panel();appearance.Children().Append(label(tr(L"Appearance",L"外观"),18));auto current_theme=identify(label(L""),L"CurrentTheme");auto theme_label=[this,current_theme](std::string_view value){current_theme.Text(value=="dark"?tr(L"Current appearance: Dark",L"当前外观：深色"):value=="light"?tr(L"Current appearance: Light",L"当前外观：浅色"):tr(L"Current appearance: System",L"当前外观：跟随系统"));};theme_label(settings_.theme);appearance.Children().Append(current_theme);std::vector<UIElement> themes;auto set_theme=[this,theme_label](std::string value){try{auto s=Settings::load();s.theme=std::move(value);s.save();settings_=s;LayoutRoot().RequestedTheme(s.theme=="dark"?ElementTheme::Dark:s.theme=="light"?ElementTheme::Light:ElementTheme::Default);theme_label(s.theme);}catch(...){report(std::current_exception());}};themes.push_back(button(tr(L"System",L"跟随系统"),[set_theme]{set_theme("system");},L"ThemeSystem"));themes.push_back(button(tr(L"Light",L"浅色"),[set_theme]{set_theme("light");},L"ThemeLight"));themes.push_back(button(tr(L"Dark",L"深色"),[set_theme]{set_theme("dark");},L"ThemeDark"));appearance.Children().Append(responsive_grid(themes,3,140));body_.Children().Append(remote_card(appearance));
     auto explorer=panel();explorer.Children().Append(label(tr(L"File Explorer integration",L"资源管理器集成"),18));
