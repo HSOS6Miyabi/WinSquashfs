@@ -1,13 +1,13 @@
 # WinArchiveFSPro 0.2.4
 
-- Third-party S3-compatible storage can leave the signing region blank. SigV4 then uses `us-east-1` as the compatibility signing scope.
+- For third-party S3-compatible storage, the signing region can be left blank. SigV4 then uses `us-east-1` as the compatibility signing scope.
 - S3 connections expose both path-style and virtual-hosted-style addressing. Path style is the default for third-party compatible services.
 - Path-style bucket listing uses `endpoint/bucket?list-type=2...`.
 - S3 authorization responses preserve useful service details, including error codes such as `SignatureDoesNotMatch`, service messages and reported bucket regions.
 - Each S3 connection exposes native Multipart Upload settings. The default threshold is 64 MiB and the default preferred part size is 16 MiB. Very large objects automatically use larger parts when required to remain within the S3 limit of 10,000 parts.
 - Saved S3 connection details display the addressing mode, signing region and Multipart Upload parameters.
 - The application window targets 1360 × 900 at startup and automatically fits the available Windows work area.
-- Release validation covers strict path-style S3 behavior, regionless SigV4 compatibility, detailed authorization responses, configurable Multipart Upload, WinFsp-mounted S3 I/O, localized x64/x86/ARM64 UI tests, installers, portable distributions, Linux sanitizers and ARM64 ODX.
+- Release validation covers strict path-style S3 behavior, SigV4 compatibility for services without a region setting, detailed authorization responses, configurable Multipart Upload, WinFsp-mounted S3 I/O, localized x64/x86/ARM64 UI tests, installers, portable distributions, Linux sanitizers and ARM64 ODX.
 
 ## 简体中文
 
