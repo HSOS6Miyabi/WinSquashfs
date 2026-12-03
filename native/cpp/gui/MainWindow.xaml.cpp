@@ -338,7 +338,7 @@ void MainWindow::browser(){
     Grid navigation;navigation.ColumnSpacing(8);
     ColumnDefinition up_col;up_col.Width(GridLength{1,GridUnitType::Auto});navigation.ColumnDefinitions().Append(up_col);
     ColumnDefinition path_col;path_col.Width(GridLength{1,GridUnitType::Star});navigation.ColumnDefinitions().Append(path_col);
-    ColumnDefinition search_col;search_col.Width(GridLength{360,GridUnitType::Pixel});navigation.ColumnDefinitions().Append(search_col);
+    ColumnDefinition search_col;search_col.Width(GridLength{1,GridUnitType::Auto});navigation.ColumnDefinitions().Append(search_col);
     navigation.Children().Append(up_button_);Grid::SetColumn(address_,1);navigation.Children().Append(address_);Grid::SetColumn(filter_,2);navigation.Children().Append(filter_);
     navigation.SizeChanged([filter=filter_](IInspectable const&,SizeChangedEventArgs const& e){filter.Width(e.NewSize().Width>=900?360:240);});
     children.Append(navigation);
