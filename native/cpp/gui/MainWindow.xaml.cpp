@@ -1112,7 +1112,7 @@ void MainWindow::remote_page(){
 
 void MainWindow::remote_editor(std::vector<RemoteConnection> profiles,int index){
     remote_dirty_={};body_.Children().Clear();page_actions_.Children().Clear();
-    page_actions_.Orientation(Orientation::Vertical);scroll_.ChangeView(nullptr,0.0,nullptr,true);
+    page_actions_host_.Visibility(Visibility::Visible);page_actions_.Orientation(Orientation::Vertical);scroll_.ChangeView(nullptr,0.0,nullptr,true);
     auto children=body_.Children();
     status_.Text(tr(L"Ready",L"就绪"));
     const bool existing=index>=0;
