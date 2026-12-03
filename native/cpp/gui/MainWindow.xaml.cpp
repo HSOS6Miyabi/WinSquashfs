@@ -444,8 +444,8 @@ void MainWindow::refresh_entries(){
         auto image_title=image_.filename().u16string();if(image_title.empty())image_title=image_.u16string();
         image_summary_.Text(text(image_title+u" · "+to_utf16(format_name(info.format))+u" · "+to_utf16(std::to_string(info.image_size))+u" B"));
         ToolTipService::SetToolTip(image_summary_,box_value(text(image_.u16string())));
-        std::u16string path;for(auto p=directory_;p&&p->parent.lock();p=p->parent.lock())path=u"\"+p->windows_name+path;
-        address_.Text(text(path.empty()?u"\":path));
+        std::u16string path;for(auto p=directory_;p&&p->parent.lock();p=p->parent.lock())path=u"\\"+p->windows_name+path;
+        address_.Text(text(path.empty()?u"\\":path));
         auto filter=lower(std::wstring(filter_.Text()));
         auto add=[this](Node const& n,hstring const& name){
             visible_.push_back(n);
