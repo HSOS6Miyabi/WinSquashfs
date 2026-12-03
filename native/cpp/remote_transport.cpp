@@ -187,8 +187,10 @@ void validate_remote_connection(const RemoteConnection& c){
         throw std::invalid_argument("FTP requires an ftp:// endpoint");
     if(c.protocol==RemoteProtocol::s3&&(c.bucket.empty()||c.bucket.size()>255||
         c.bucket.find_first_not_of("abcdefghijklmnopqrstuvwxyz0123456789.-")!=c.bucket.npos||
-        c.region.empty()||c.region.find_first_not_of("abcdefghijklmnopqrstuvwxyz0123456789-")!=c.region.npos))
-        throw std::invalid_argument("Invalid S3 bucket or region");
+        (!c.region.empty()&&c.region.find_first_not_of("abcdefghijklmnopqrstuvwxyz0123456789-")!=c.region.npos)||
+        c.s3_multipart_threshold_mib<5||c.s3_multipart_threshold_mib>5120||
+        c.s3_part_mib<5||c.s3_part_mib>5120))
+        throw std::invalid_argument("Invalid S3 bucket, signing region or multipart settings");
     if(!web&&!ftp&&(c.endpoint.find_first_of("/\\")!=c.endpoint.npos||c.username.empty()||c.host_key.empty()))
         throw std::invalid_argument("SSH requires host[:port], username and a pinned host key");
     if(c.sudo&&c.protocol!=RemoteProtocol::scp)throw std::invalid_argument("sudo is available only for SCP");

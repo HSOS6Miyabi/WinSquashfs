@@ -151,6 +151,7 @@ function Choose($w,[string]$id,[string]$name){
     'PackCodec' {switch((Selected-ComboName $w 'ImageFormat')){'SquashFS' {@('gzip','lzo','xz','lz4','zstd')};'DwarFS' {@('null','lz4','lz4hc','zstd','lzma')};'EROFS' {@('none','lz4','lz4hc','zstd','lzma','deflate','libdeflate')}}}
     'RemoteProtocol' {@('WebDAV','S3','FTP','FTPS','SFTP','SCP')}
     'RemoteCacheMode' {if($Language -eq 'zh-CN'){@('自动','写回','直接')}else{@('Automatic','Write back','Direct')}}
+    'RemoteS3Addressing' {if($Language -eq 'zh-CN'){@('路径形式（endpoint/bucket）','虚拟主机形式（bucket.endpoint）')}else{@('Path style (endpoint/bucket)','Virtual-hosted style (bucket.endpoint)')}}
     default {@()}
   }
   $index=[Array]::IndexOf([object[]]@($choices),$name)
@@ -780,6 +781,7 @@ try{
   $writeback=if($Language -eq 'zh-CN'){'写回'}else{'Write back'}
   $automatic=if($Language -eq 'zh-CN'){'自动'}else{'Automatic'}
   $direct=if($Language -eq 'zh-CN'){'直接'}else{'Direct'}
+  $pathStyle=if($Language -eq 'zh-CN'){'路径形式（endpoint/bucket）'}else{'Path style (endpoint/bucket)'}
   $keep=if($Language -eq 'zh-CN'){'继续编辑'}else{'Keep editing'}
   $discard=if($Language -eq 'zh-CN'){'放弃修改'}else{'Discard changes'}
   $removeLabel=if($Language -eq 'zh-CN'){'删除'}else{'Remove'}
@@ -862,6 +864,9 @@ try{
   $null=Control $w 'RemoteBucket'
   $null=Control $w 'RemoteRegion'
   $null=Control $w 'RemoteSessionToken'
+  $null=Control $w 'RemoteS3Addressing'
+  $null=Control $w 'RemoteS3MultipartThresholdMiB'
+  $null=Control $w 'RemoteS3PartMiB'
   Set-Value $w 'RemoteName' $s3Name
   Set-Value $w 'RemoteRegion' 'cn-north-1'
   $null=Show-Control $w 'RemoteAwsEndpoint'
@@ -870,7 +875,10 @@ try{
   Set-Value $w 'RemoteEndpoint' 'http://127.0.0.1:1'
   Assert-RemoteEnabled $w 'RemoteSave' $false
   Set-Value $w 'RemoteBucket' 'ui-test-bucket'
-  Set-Value $w 'RemoteRegion' 'us-east-1'
+  Set-Value $w 'RemoteRegion' ''
+  Choose-Remote $w 'RemoteS3Addressing' $pathStyle
+  Set-RemoteNumber $w 'RemoteS3MultipartThresholdMiB' 5
+  Set-RemoteNumber $w 'RemoteS3PartMiB' 5
   Set-Value $w 'RemoteRoot' 'documents/projects/'
   Set-Value $w 'RemoteUser' $s3Config.access_key
   Set-RemotePassword $w 'RemoteSecret' $s3Secret
@@ -932,12 +940,13 @@ try{
       $s3=@($rows|Where-Object {$_.name -eq $s3Name})
       $dav=@($rows|Where-Object {$_.name -eq $remoteName})
       $s3.Count -eq 1 -and $dav.Count -eq 1 -and $s3[0].protocol -eq 's3' -and $s3[0].root -eq '/documents/projects' -and
-      $s3[0].bucket -eq 'ui-test-bucket' -and $s3[0].cache_mode -eq 'auto' -and
+      $s3[0].bucket -eq 'ui-test-bucket' -and $s3[0].region -eq '' -and !$s3[0].s3_virtual_host -and
+      $s3[0].s3_multipart_threshold_mib -eq 5 -and $s3[0].s3_part_mib -eq 5 -and $s3[0].cache_mode -eq 'auto' -and
       $s3[0].cache_mib -eq 43 -and $s3[0].read_cache_mib -eq 8 -and $s3[0].metadata_seconds -eq 23 -and
       $dav[0].cache_mode -eq 'writeback' -and $dav[0].cache_mib -eq 17 -and $dav[0].read_cache_mib -eq 0
     } 'S3 configuration and separate per-connection caches'
   }catch{
-    Read-SavedRemoteProfiles|Select-Object name,protocol,root,bucket,cache_mode,cache_mib,read_cache_mib,metadata_seconds|Format-Table|Out-String|Write-Host
+    Read-SavedRemoteProfiles|Select-Object name,protocol,root,bucket,region,s3_virtual_host,s3_multipart_threshold_mib,s3_part_mib,cache_mode,cache_mib,read_cache_mib,metadata_seconds|Format-Table|Out-String|Write-Host
     Write-Host ("Save status: "+(Control $w 'StatusText' $false).Current.Name)
     Save-WindowScreenshot $p 'remote-save-failure'
     throw
@@ -962,6 +971,8 @@ try{
   Invoke-Control $w 'RemoteEdit'
   Assert-RemoteEnabled $w 'RemoteProtocol' $false
   if((Value $w 'RemoteBucket') -ne 'ui-test-bucket'){throw 'S3 bucket not restored'}
+  if((Value $w 'RemoteRegion') -ne ''){throw 'Optional S3 signing region was not restored'}
+  if((Read-RemoteNumber $w 'RemoteS3MultipartThresholdMiB') -ne 5 -or (Read-RemoteNumber $w 'RemoteS3PartMiB') -ne 5){throw 'S3 multipart controls did not restore saved values'}
   if((Read-RemoteNumber $w 'RemoteCacheMiB') -ne 43 -or (Read-RemoteNumber $w 'RemoteReadCacheMiB') -ne 8 -or (Read-RemoteNumber $w 'RemoteMetadataSeconds') -ne 23){throw 'S3 cache controls did not restore saved values'}
   Set-Value $w 'RemoteBucket' 'discarded-bucket'
   Navigate $w 'NavTools'

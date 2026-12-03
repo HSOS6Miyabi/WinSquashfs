@@ -25,12 +25,13 @@ struct RemoteConnection {
     std::string name;
     RemoteProtocol protocol=RemoteProtocol::dav;
     std::string endpoint,root="/",username,secret,session_token;
-    std::string region="us-east-1",bucket,host_key,private_key;
+    std::string region,bucket,host_key,private_key;
     std::string shell_root,ca_file;
     bool read_only=false,ssh_helper=true,sudo=false,partial_put=false;
-    bool implicit_tls=false;
+    bool implicit_tls=false,s3_virtual_host=false;
     std::string cache_mode="auto";
     unsigned timeout_seconds=60,metadata_seconds=5,cache_mib=512,read_cache_mib=32;
+    unsigned s3_multipart_threshold_mib=64,s3_part_mib=16;
     bool operator==(const RemoteConnection&)const=default;
 };
 struct RemoteStat {
