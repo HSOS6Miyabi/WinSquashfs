@@ -89,7 +89,7 @@ function Assert-LargeDefaultWindow($process,$w){
   if($screen.WorkingArea.Height -ge 950 -and $bounds.Height -lt 900){
     throw "Default window is too short for a large desktop: $($bounds.Height) px"
   }
-  Write-Host "PASS large default window: $($bounds.Width)x$($bounds.Height)"
+  Write-Host "PASS final right-click browser window: $($bounds.Width)x$($bounds.Height)"
 }
 function Assert-ControlWithinWindow($w,[string]$id,[bool]$visible=$true){
   $element=Control $w $id $false
