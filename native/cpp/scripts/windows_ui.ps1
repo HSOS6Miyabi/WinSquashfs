@@ -56,9 +56,13 @@ function Window($process,[string]$id){
 }
 function Browser-MenuItem($w,[string]$id){
   if(!(Activate-TestWindow $p)){throw 'Cannot activate application for browser context menu'}
-  $list=Control $w 'FileList' $false
-  $list.SetFocus()
-  [System.Windows.Forms.SendKeys]::SendWait('+{F10}')
+  $list=Show-Control $w 'FileList'
+  $bounds=$list.Current.BoundingRectangle
+  if($bounds.Width -le 2 -or $bounds.Height -le 2){throw 'Browser file list has no clickable area'}
+  [WindowCapture]::RightClick(
+    [int]($bounds.Left+[Math]::Min(80,[Math]::Max(2,$bounds.Width/4))),
+    [int]($bounds.Top+[Math]::Min(80,[Math]::Max(2,$bounds.Height/4)))
+  )
   $desktop=[System.Windows.Automation.AutomationElement]::RootElement
   $condition=New-Object System.Windows.Automation.PropertyCondition([System.Windows.Automation.AutomationElement]::AutomationIdProperty,$id)
   return Wait-Until {
