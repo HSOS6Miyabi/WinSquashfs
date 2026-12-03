@@ -22,13 +22,14 @@ The x86 and ARM64 application, installer, and shell test executables are compile
 
 The remote protocol workflow builds the native transport tests on Linux and exercises WebDAV, FTP, FTPS, S3-compatible storage, SFTP and SCP against local protocol servers. S3 validation covers both ordinary object operations and compatibility behavior that commonly differs among third-party providers:
 
+- WebDAV and S3 are tested through cross-host 301, 302, 303, 307 and 308 redirects, with credentials, request methods and upload bodies preserved;
 - a strict path-style service accepts `/bucket?list-type=2...` and rejects a bucket URL with an extra slash before the query;
 - the client is tested with an empty signing-region setting, which uses `us-east-1` as the SigV4 compatibility scope;
 - authorization responses are checked for preservation of the S3 error code, service message and reported bucket region;
 - Multipart Upload is tested with connection-specific threshold and part-size values, including multiple uploaded parts;
 - directory markers, Range reads, conditional copy, recursive copy and rename behavior are exercised against the S3 fixture.
 
-The Windows x64 core job mounts the S3 fixture through WinFsp and verifies actual create, read, random-write, resize, flush, rename, delete and namespace operations. The localized remote-connection UI suite runs on x64, x86 and ARM64 and verifies that an S3 profile can save and restore an empty signing region, path-style addressing, multipart threshold, preferred part size, credentials, cache settings and UNC projection. The ARM64 ODX workflow independently verifies standard offload controls and conditional S3 server-side copying.
+The Windows x64 core job mounts the S3 fixture through WinFsp and verifies actual create, read, random-write, resize, flush, rename, delete and namespace operations. The localized UI suite runs on x64, x86 and ARM64. It verifies that an S3 profile can save and restore an empty signing region, path-style addressing, multipart threshold, preferred part size, credentials, cache settings and UNC projection. It also checks the wide-window two-column layouts for mounted archives, UNC settings, device management, remote connection overview and remote connection editing, while the existing compact-window tests verify the single-column fallback. The ARM64 ODX workflow independently verifies standard offload controls and conditional S3 server-side copying.
 
 
 ## Persistent native dependency bundles
