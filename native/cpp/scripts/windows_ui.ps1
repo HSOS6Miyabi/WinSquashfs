@@ -60,8 +60,8 @@ function Browser-MenuItem($w,[string]$id){
   $bounds=$list.Current.BoundingRectangle
   if($bounds.Width -le 2 -or $bounds.Height -le 2){throw 'Browser file list has no clickable area'}
   [WindowCapture]::RightClick(
-    [int]($bounds.Left+[Math]::Min(80,[Math]::Max(2,$bounds.Width/4))),
-    [int]($bounds.Top+[Math]::Min(80,[Math]::Max(2,$bounds.Height/4)))
+    [int]($bounds.Left+[Math]::Max(2,$bounds.Width/2)),
+    [int]($bounds.Bottom-16)
   )
   $desktop=[System.Windows.Automation.AutomationElement]::RootElement
   $condition=New-Object System.Windows.Automation.PropertyCondition([System.Windows.Automation.AutomationElement]::AutomationIdProperty,$id)
@@ -671,9 +671,20 @@ try{
   Assert-BrowserMenuEnabled $w 'BrowserExtractSelected' $false
   if((Control $w 'UpDirectory' $false).Current.IsEnabled){throw 'Root navigation unexpectedly enabled'}
   $entry=Wait-Until {foreach($item in (Items $w 'FileList')){if($item.Current.Name -like 'extra.txt*'){return $item}}} 'file list entry'
-  $entry.GetCurrentPattern([System.Windows.Automation.SelectionItemPattern]::Pattern).Select()
+  if(!(Activate-TestWindow $p)){throw 'Cannot activate application for file-item context menu'}
+  $entryBounds=$entry.Current.BoundingRectangle
+  [WindowCapture]::RightClick([int](($entryBounds.Left+$entryBounds.Right)/2),[int](($entryBounds.Top+$entryBounds.Bottom)/2))
+  $menuItem=Wait-Until {
+    $desktop=[System.Windows.Automation.AutomationElement]::RootElement
+    $condition=New-Object System.Windows.Automation.PropertyCondition([System.Windows.Automation.AutomationElement]::AutomationIdProperty,'BrowserExtractSelected')
+    foreach($element in $desktop.FindAll([System.Windows.Automation.TreeScope]::Descendants,$condition)){
+      if($element.Current.ProcessId -eq $p.Id -and !$element.Current.IsOffscreen){return $element}
+    }
+  } 'selected-file browser context menu'
+  if(!$menuItem.Current.IsEnabled){throw 'Right-clicked file did not enable Extract selected'}
+  [System.Windows.Forms.SendKeys]::SendWait('{ESC}')
+  $null=Wait-Until {$entry.GetCurrentPattern([System.Windows.Automation.SelectionItemPattern]::Pattern).Current.IsSelected} 'right-click selected file'
   $null=Wait-Until {(Value $w 'FilePreview') -like '*second selected file*'} 'file preview'
-  Assert-BrowserMenuEnabled $w 'BrowserExtractSelected' $true
   Save-WindowScreenshot $p 'browser-preview'
   if((Control $w 'FilePreview' $false).Current.IsOffscreen){throw 'Preview is offscreen at the default desktop resolution'}
   Save-WindowScreenshot $p 'browser-compact' 820 560
