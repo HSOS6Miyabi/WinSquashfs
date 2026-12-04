@@ -86,8 +86,8 @@ SetFont /LANG=${LANG_ENGLISH} "Segoe UI" 9
 SetFont /LANG=${LANG_SIMPCHINESE} "Microsoft YaHei UI" 9
 LangString WelcomeTitle ${LANG_ENGLISH} "Install WinArchiveFSPro"
 LangString WelcomeTitle ${LANG_SIMPCHINESE} "安装 WinArchiveFSPro"
-LangString WelcomeBody ${LANG_ENGLISH} "Browse archives, create filesystem images and connect to remote storage.$\r$\n$\r$\nChoose where to install the application and whether to integrate it with File Explorer. Close any running WinArchiveFSPro windows before continuing."
-LangString WelcomeBody ${LANG_SIMPCHINESE} "浏览压缩包、创建文件系统镜像和访问远程存储。$\r$\n$\r$\n接下来请选择安装位置及资源管理器集成方式。继续之前，请关闭正在运行的 WinArchiveFSPro 窗口。"
+LangString WelcomeBody ${LANG_ENGLISH} "Browse archives, create filesystem images and connect to remote storage.$\r$\n$\r$\nChoose where to install the application and whether to integrate it with File Explorer. Running WinArchiveFSPro instances will be stopped automatically when installation begins."
+LangString WelcomeBody ${LANG_SIMPCHINESE} "浏览压缩包、创建文件系统镜像和访问远程存储。$\r$\n$\r$\n接下来请选择安装位置及资源管理器集成方式。开始安装后，将自动停止正在运行的 WinArchiveFSPro 实例。"
 
 VIAddVersionKey /LANG=1033 "ProductName" "WinArchiveFSPro"
 VIAddVersionKey /LANG=1033 "FileDescription" "WinArchiveFSPro Setup"
@@ -115,6 +115,27 @@ LangString MountPackageWarning ${LANG_SIMPCHINESE} "无法注册 Windows 11 新�
 
 Var MountMenuChoice
 Var MountMenuCheck
+Var ShellDll
+LangString StopInstances ${LANG_ENGLISH} "Stopping running WinArchiveFSPro instances..."
+LangString StopInstances ${LANG_SIMPCHINESE} "正在停止 WinArchiveFSPro 实例……"
+LangString StopInstancesError ${LANG_ENGLISH} "Could not stop all installed WinArchiveFSPro processes. See the setup log."
+LangString StopInstancesError ${LANG_SIMPCHINESE} "无法停止所有已安装的 WinArchiveFSPro 进程。请查看安装日志。"
+!macro StopInstalledInstances
+  ${If} ${FileExists} "$INSTDIR\app\*.*"
+    DetailPrint "$(StopInstances)"
+    InitPluginsDir
+    SetOutPath "$PLUGINSDIR"
+    File /oname=stop-instances.ps1 "stop-instances.ps1"
+    ClearErrors
+    ExecWait '"$SYSDIR\WindowsPowerShell\v1.0\powershell.exe" -NoLogo -NoProfile -NonInteractive -ExecutionPolicy Bypass -File "$PLUGINSDIR\stop-instances.ps1" -InstallDirectory "$INSTDIR"' $1
+    ${If} ${Errors}
+    ${OrIf} $1 != 0
+      MessageBox MB_ICONSTOP "$(StopInstancesError)" /SD IDOK
+      SetErrorLevel 1
+      Quit
+    ${EndIf}
+  ${EndIf}
+!macroend
 
 Function MountMenuPage
   !insertmacro MUI_HEADER_TEXT "$(MountMenuPageTitle)" "$(MountMenuPageSubtitle)"
@@ -245,6 +266,7 @@ Function ReadWinFspVersion
 FunctionEnd
 
 Section "WinFsp runtime"
+  !insertmacro StopInstalledInstances
   Call ReadWinFspVersion
   ${If} $4 != ""
     ${VersionCompare} "$4" "${WINFSP_MIN_VERSION}" $6
@@ -305,14 +327,35 @@ Section "WinArchiveFSPro"
     Quit
     old_uninstall_done:
   ${EndIf}
-  IfFileExists "$INSTDIR\app\WinArchiveFSPro.Unc.exe" 0 +2
-    ExecWait '"$INSTDIR\app\WinArchiveFSPro.Unc.exe" --stop'
+  !insertmacro StopInstalledInstances
   SetRegView ${PRODUCT_REGVIEW}
   SetShellVarContext all
   SetOutPath "$INSTDIR\app"
   Delete "$INSTDIR\app\WinArchiveFSPro.Explorer-x64.msix"
   Delete "$INSTDIR\app\WinArchiveFSPro.Explorer-arm64.msix"
-  File /r "${DIST_DIR}\*"
+  ; Explorer can keep an earlier in-process COM DLL mapped even after the
+  ; application closes. Each installation gets a distinct DLL filename.
+  ClearErrors
+  Delete "$INSTDIR\app\winsqfs-shell-*.dll"
+  ClearErrors
+  File /r /x "winsqfs-shell-*.dll" "${DIST_DIR}\*"
+  ClearErrors
+  GetTempFileName $0 "$INSTDIR\app"
+  ${If} ${Errors}
+    SetErrorLevel 1
+    Quit
+  ${EndIf}
+  ${GetFileName} "$0" $1
+  Delete "$0"
+  StrCpy $ShellDll "winsqfs-shell-${PRODUCT_VERSION}-$1.dll"
+  IfFileExists "$INSTDIR\app\$ShellDll" 0 +3
+    SetErrorLevel 1
+    Quit
+  File /oname=$ShellDll "${DIST_DIR}\winsqfs-shell-${PRODUCT_VERSION}.dll"
+  ${If} ${Errors}
+    SetErrorLevel 1
+    Quit
+  ${EndIf}
   ExecWait '"$INSTDIR\app\archivefs.exe" migrate-settings' $1
   ${If} $1 != 0
     DetailPrint "User settings will be imported when the application starts."
@@ -392,18 +435,18 @@ Section "WinArchiveFSPro"
   ${EndIf}
   DeleteRegKey HKLM "Software\Classes\Drive\shell\WinArchiveFSPro.Eject"
   WriteRegStr HKLM "Software\Classes\CLSID\${EJECT_CLSID}" "" "WinArchiveFSPro Eject"
-  WriteRegStr HKLM "Software\Classes\CLSID\${EJECT_CLSID}\InprocServer32" "" "$INSTDIR\app\winsqfs-shell-${PRODUCT_VERSION}.dll"
+  WriteRegStr HKLM "Software\Classes\CLSID\${EJECT_CLSID}\InprocServer32" "" "$INSTDIR\app\$ShellDll"
   WriteRegStr HKLM "Software\Classes\CLSID\${EJECT_CLSID}\InprocServer32" "ThreadingModel" "Apartment"
   WriteRegStr HKLM "Software\Classes\Drive\shellex\ContextMenuHandlers\WinArchiveFSPro.Eject" "" "${EJECT_CLSID}"
   WriteRegStr HKLM "Software\Microsoft\Windows\CurrentVersion\Shell Extensions\Approved" "${EJECT_CLSID}" "WinArchiveFSPro Eject"
   DeleteRegKey HKLM "Software\Classes\Directory\shell\WinArchiveFSPro.Pack"
   WriteRegStr HKLM "Software\Classes\CLSID\${PACK_CLSID}" "" "WinArchiveFSPro Create Archive"
-  WriteRegStr HKLM "Software\Classes\CLSID\${PACK_CLSID}\InprocServer32" "" "$INSTDIR\app\winsqfs-shell-${PRODUCT_VERSION}.dll"
+  WriteRegStr HKLM "Software\Classes\CLSID\${PACK_CLSID}\InprocServer32" "" "$INSTDIR\app\$ShellDll"
   WriteRegStr HKLM "Software\Classes\CLSID\${PACK_CLSID}\InprocServer32" "ThreadingModel" "Apartment"
   WriteRegStr HKLM "Software\Classes\AllFilesystemObjects\shellex\ContextMenuHandlers\WinArchiveFSPro.Pack" "" "${PACK_CLSID}"
   WriteRegStr HKLM "Software\Microsoft\Windows\CurrentVersion\Shell Extensions\Approved" "${PACK_CLSID}" "WinArchiveFSPro Create Archive"
   WriteRegStr HKLM "Software\Classes\CLSID\${PASTE_CLSID}" "" "WinArchiveFSPro Server Paste"
-  WriteRegStr HKLM "Software\Classes\CLSID\${PASTE_CLSID}\InprocServer32" "" "$INSTDIR\app\winsqfs-shell-${PRODUCT_VERSION}.dll"
+  WriteRegStr HKLM "Software\Classes\CLSID\${PASTE_CLSID}\InprocServer32" "" "$INSTDIR\app\$ShellDll"
   WriteRegStr HKLM "Software\Classes\CLSID\${PASTE_CLSID}\InprocServer32" "ThreadingModel" "Apartment"
   WriteRegStr HKLM "Software\Classes\Directory\Background\shellex\ContextMenuHandlers\WinArchiveFSPro.ServerPaste" "" "${PASTE_CLSID}"
   WriteRegStr HKLM "Software\Classes\Directory\shellex\ContextMenuHandlers\WinArchiveFSPro.ServerPaste" "" "${PASTE_CLSID}"
@@ -429,6 +472,7 @@ Function un.onInit
 FunctionEnd
 
 Section "Uninstall"
+  !insertmacro StopInstalledInstances
   IfFileExists "$INSTDIR\app\archivefs.exe" 0 mount_cleanup_done
   ClearErrors
   ExecWait '"$INSTDIR\app\archivefs.exe" mount-menu disable' $1
@@ -439,8 +483,7 @@ Section "Uninstall"
     Quit
   ${EndIf}
   mount_cleanup_done:
-  IfFileExists "$INSTDIR\app\WinArchiveFSPro.Unc.exe" 0 +2
-    ExecWait '"$INSTDIR\app\WinArchiveFSPro.Unc.exe" --stop'
+  !insertmacro StopInstalledInstances
   ReadRegStr $0 HKCU "Software\Microsoft\Windows\CurrentVersion\Run" "WinArchiveFSProUNC"
   ${If} $0 == '"$INSTDIR\app\WinArchiveFSPro.Unc.exe"'
     DeleteRegValue HKCU "Software\Microsoft\Windows\CurrentVersion\Run" "WinArchiveFSProUNC"

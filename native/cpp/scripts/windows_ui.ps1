@@ -63,6 +63,21 @@ function Assert-ControlWithinWindow($w,[string]$id,[bool]$visible=$true){
   }
   return $r
 }
+
+function Assert-PageSplit($w,[string]$first,[string]$second){
+  $null=Wait-Until {
+    $v=(Control $w 'PageScroll' $false).Current.BoundingRectangle
+    $a=(Control $w $first $false).Current.BoundingRectangle
+    $b=(Control $w $second $false).Current.BoundingRectangle
+    $dpi=[WindowCapture]::GetDpiForWindow($p.MainWindowHandle)
+    $scale=$dpi/96.0
+    $wide=($v.Width/$scale-52) -ge 600
+    $bounded=$a.Width -gt 0 -and $b.Width -gt 0 -and $a.Left -ge $v.Left-3 -and $b.Left -ge $v.Left-3 -and $a.Right -le $v.Right+3 -and $b.Right -le $v.Right+3 -and ($a.Left-$v.Left) -lt 60*$scale
+    if($wide){$bounded -and $b.Left -ge $a.Right-3 -and [Math]::Abs($b.Top-$a.Top) -lt 48*$scale}
+    else{$bounded -and $b.Top -gt $a.Top -and [Math]::Abs($b.Left-$a.Left) -lt 30*$scale}
+  } "responsive two-column placement: $first / $second" 12
+  Write-Host "PASS responsive page split: $first / $second"
+}
 function Assert-AdvancedLayout($w){
   $exp=Assert-ControlWithinWindow $w 'AdvancedParameters' $false
   $scroll=Assert-ControlWithinWindow $w 'PageScroll'
@@ -660,8 +675,14 @@ try{
   $mountBounds=Assert-ControlWithinWindow $w 'MountedList'
   if($mountBounds.Height -gt 180){throw "Mounted image list wastes vertical space for one item: $($mountBounds.Height)"}
   Save-WindowScreenshot $p 'mounted'
+  Assert-PageSplit $w 'MountOptionsHeading' 'MountedListHeading'
+  Save-WindowScreenshot $p 'mounted-wide' 1600 850
+  Assert-PageSplit $w 'MountOptionsHeading' 'MountedListHeading'
+  Save-WindowScreenshot $p 'mounted-narrow' 640 760
+  Assert-PageSplit $w 'MountOptionsHeading' 'MountedListHeading'
   Assert-ListTextLayout $w 'MountedList' @('MountedDrive','MountedSource')
   Save-WindowScreenshot $p 'mounted-compact' 820 560
+  Assert-PageSplit $w 'MountOptionsHeading' 'MountedListHeading'
   Assert-ListTextLayout $w 'MountedList' @('MountedDrive','MountedSource')
   foreach($id in @('MountOtherImage','OpenMountedImage','UnmountImage')){$null=Assert-ControlWithinWindow $w $id}
   Save-WindowScreenshot $p 'mounted-restored'
@@ -749,7 +770,14 @@ try{
     if((Control $w $id $false).Current.Name -ne $deviceRootLabels[$id]){throw "Device root action has an unclear label: $id"}
   }
   Save-WindowScreenshot $p 'devices'
+  Assert-PageSplit $w 'DeviceListHeading' 'DeviceOptionsHeading'
+  foreach($id in @('DeviceMtp','DeviceAdb','DeviceAdbRoot','AdbPort','DeviceList','OpenMtp','OpenAdb','OpenAdbRoot')){$null=Assert-ControlWithinWindow $w $id $false}
+  Save-WindowScreenshot $p 'devices-wide' 1600 850
+  Assert-PageSplit $w 'DeviceListHeading' 'DeviceOptionsHeading'
+  Save-WindowScreenshot $p 'devices-narrow' 640 760
+  Assert-PageSplit $w 'DeviceListHeading' 'DeviceOptionsHeading'
   Save-WindowScreenshot $p 'devices-compact' 820 560
+  Assert-PageSplit $w 'DeviceListHeading' 'DeviceOptionsHeading'
   foreach($id in @('RefreshDevices','OpenDevice','ApplyDevices')){$null=Assert-ControlWithinWindow $w $id}
   Save-WindowScreenshot $p 'devices-restored'
   }
@@ -963,8 +991,14 @@ try{
   [IO.File]::Delete($s3Path+'\ui-write.txt')
   Write-Host 'PASS S3 configuration, session credentials, mounted read and write'
   Save-WindowScreenshot $p 'remote-connections-overview'
+  Assert-PageSplit $w 'RemoteListHeading' 'RemoteSelectedName'
+  Save-WindowScreenshot $p 'remote-overview-wide' 1600 850
+  Assert-PageSplit $w 'RemoteListHeading' 'RemoteSelectedName'
+  Save-WindowScreenshot $p 'remote-overview-narrow' 640 760
+  Assert-PageSplit $w 'RemoteListHeading' 'RemoteSelectedName'
   Assert-ListTextLayout $w 'RemoteConnections' @('RemoteConnectionName','RemoteConnectionEndpoint')
   Save-WindowScreenshot $p 'remote-overview-compact' 820 560
+  Assert-PageSplit $w 'RemoteListHeading' 'RemoteSelectedName'
   Assert-ListTextLayout $w 'RemoteConnections' @('RemoteConnectionName','RemoteConnectionEndpoint')
   Save-WindowScreenshot $p 'remote-overview-restored'
   Assert-ListTextLayout $w 'RemoteConnections' @('RemoteConnectionName','RemoteConnectionEndpoint')
