@@ -15,10 +15,14 @@ New-Item -ItemType Directory -Force "$testRoot\source"|Out-Null
 $processes=@()
 $lock=$null
 $secondLock=$null
+function Write-SetupDiagnostics {
+    $log=Join-Path $env:TEMP 'WinArchiveFSPro-setup-stop.log'
+    if(Test-Path $log){Get-Content -LiteralPath $log | Select-Object -Last 100 | Write-Host}
+}
 function Invoke-Setup([string]$exe,[string[]]$arguments){
     $proc=Start-Process -FilePath $exe -ArgumentList $arguments -PassThru -Wait
     try{
-        if($proc.ExitCode){throw "Installer returned $($proc.ExitCode): $exe"}
+        if($proc.ExitCode){Write-SetupDiagnostics;throw "Installer returned $($proc.ExitCode): $exe"}
     }finally{$proc.Dispose()}
 }
 function Get-RegisteredShell {
@@ -64,7 +68,7 @@ function Open-UnsavedConnection($gui){
     (Find-InstalledControl 'RemoteName').GetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern).SetValue('unsaved installer regression')
 }
 function Assert-Stopped($proc){
-    if(!$proc.WaitForExit(15000)){throw "Product process $($proc.Id) survived installation or uninstallation"}
+    if(!$proc.WaitForExit(15000)){Write-SetupDiagnostics;throw "Product process $($proc.Id) survived installation or uninstallation"}
 }
 try{
     [IO.File]::WriteAllText("$testRoot\source\hello.txt",'active installer regression')

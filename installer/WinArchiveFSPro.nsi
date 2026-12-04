@@ -472,6 +472,11 @@ SectionEnd
 
 Function un.onInit
   SetRegView ${PRODUCT_REGVIEW}
+  ReadRegStr $0 HKLM "Software\WinArchiveFSPro" "InstallDir"
+  ${If} $0 != ""
+    IfFileExists "$0\app\WinArchiveFSPro.exe" 0 +2
+    StrCpy $INSTDIR $0
+  ${EndIf}
   ReadRegDWORD $0 HKLM "Software\WinArchiveFSPro" "InstallerLanguage"
   ${If} $0 == 2052
     StrCpy $LANGUAGE 2052
