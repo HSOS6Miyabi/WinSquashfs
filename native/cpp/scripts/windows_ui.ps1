@@ -784,13 +784,15 @@ try{
   Assert-PageSplit $w 'DeviceListHeading' 'DeviceOptionsHeading'
   Save-WindowScreenshot $p 'devices-compact' 820 560
   Assert-PageSplit $w 'DeviceListHeading' 'DeviceOptionsHeading'
-  foreach($id in @('RefreshDevices','OpenDevice','ApplyDevices')){$null=Assert-ControlWithinWindow $w $id}
+  foreach($id in @('OpenMtp','OpenAdb','OpenAdbRoot','RefreshDevices','OpenDevice','ApplyDevices')){$null=Assert-ControlWithinWindow $w $id $false}
   Save-WindowScreenshot $p 'devices-restored'
   $deviceReady=Join-Path $root 'device-port.txt'
   $deviceFixture=(Resolve-Path (Join-Path $PSScriptRoot '../tests/device_ui_server.py')).Path
   $deviceServer=Start-Process python -ArgumentList @(('"' + $deviceFixture + '"'),('"' + $deviceReady + '"')) -WindowStyle Hidden -PassThru
   $devicePort=Wait-Until {if(Test-Path $deviceReady){$v=0;if([int]::TryParse((Get-Content $deviceReady -Raw),[ref]$v) -and $v -gt 0){$v}}} 'ADB UI test port'
   Set-RemoteNumber $w 'AdbPort' $devicePort
+  $mtpToggle=(Control $w 'DeviceMtp').GetCurrentPattern([System.Windows.Automation.TogglePattern]::Pattern)
+  if($mtpToggle.Current.ToggleState -eq [System.Windows.Automation.ToggleState]::On){$mtpToggle.Toggle()}
   foreach($id in @('DeviceAdb','DeviceAdbRoot')){
     $toggle=(Control $w $id).GetCurrentPattern([System.Windows.Automation.TogglePattern]::Pattern)
     if($toggle.Current.ToggleState -eq [System.Windows.Automation.ToggleState]::Off){$toggle.Toggle()}
@@ -804,6 +806,8 @@ try{
   }
   $null=Wait-Until {(Control $w 'DeviceStatus' $false).Current.Name -match '2 (devices available|个可用设备)'} 'device availability count'
   $null=Assert-ControlWithinWindow $w 'OpenDevice'
+  $scroll=(Control $w 'PageScroll').GetCurrentPattern([System.Windows.Automation.ScrollPattern]::Pattern)
+  if($scroll.Current.VerticallyScrollable){$scroll.SetScrollPercent(-1,0)}
   Save-WindowScreenshot $p 'devices-connected'
   Assert-PageSplit $w 'DeviceListHeading' 'DeviceOptionsHeading'
   Write-Host 'PASS device list, display name, authorization and offline state, and selection actions'
@@ -888,6 +892,8 @@ try{
     try{Save-WindowScreenshot $p 'remote-webdav-test-failure'}catch{Write-Host 'WebDAV failure screenshot unavailable'}
     throw
   }
+  $scroll=(Control $w 'PageScroll').GetCurrentPattern([System.Windows.Automation.ScrollPattern]::Pattern)
+  if($scroll.Current.VerticallyScrollable){$scroll.SetScrollPercent(-1,0)}
   Save-WindowScreenshot $p 'remote-webdav-editor'
   Save-WindowScreenshot $p 'remote-editor-compact' 820 560
   foreach($id in @('RemoteSave','RemoteTest','RemoteCancel')){$null=Assert-ControlWithinWindow $w $id}

@@ -656,22 +656,23 @@ void MainWindow::device_page(){
         }catch(...){report(std::current_exception());}
     };
     refresh_button.Click([refresh](auto const&,auto const&){refresh();});
-    auto shortcuts=panel();shortcuts.Children().Append(label(tr(L"Browse by connection type",L"按连接类型浏览"),18));
-    auto add_root_action=[this,&shortcuts](std::u16string kind,hstring title,hstring description,std::wstring_view id){
+    auto shortcuts=panel();
+    shortcuts.Children().Append(label(tr(L"Browse by connection type",L"按连接类型浏览"),16));
+    std::vector<UIElement> root_actions;
+    auto add_root_action=[this,&root_actions](std::u16string kind,hstring title,std::wstring_view id){
         auto path=u"\\\\afr$\\"+kind;
-        auto group=panel();group.Spacing(4);
-        group.Children().Append(label(description,12));
         auto action=button(title,[this,path]{
             run([path](std::stop_token token){start_agent(token);open_in_explorer(path);return std::function<void()>{};},tr(L"Opening device namespace",L"正在打开设备目录"));
-        },id);action.HorizontalAlignment(HorizontalAlignment::Stretch);
+        },id);
         action.IsEnabled(kind==u"mtp"?settings_.enable_mtp:kind==u"adb"?settings_.enable_adb:settings_.enable_adb_root);
-        group.Children().Append(action);shortcuts.Children().Append(group);
+        root_actions.push_back(action);
     };
-    add_root_action(u"mtp",tr(L"Open MTP files",L"打开 MTP 文件"),tr(L"MTP / PTP portable devices",L"MTP / PTP 便携设备"),L"OpenMtp");
-    add_root_action(u"adb",tr(L"Open ADB files",L"打开 ADB 文件"),tr(L"Android files via ADB",L"通过 ADB 访问 Android 文件"),L"OpenAdb");
-    add_root_action(u"adb.r",tr(L"Open ADB Root files",L"打开 ADB Root 文件"),tr(L"Android protected files (su)",L"Android 受保护的文件（su）"),L"OpenAdbRoot");
-    auto settings_column=panel();settings_column.Children().Append(remote_card(options));settings_column.Children().Append(remote_card(shortcuts));
-    children.Append(split_page(remote_card(connected),settings_column));
+    add_root_action(u"mtp",tr(L"Open MTP files",L"打开 MTP 文件"),L"OpenMtp");
+    add_root_action(u"adb",tr(L"Open ADB files",L"打开 ADB 文件"),L"OpenAdb");
+    add_root_action(u"adb.r",tr(L"Open ADB Root files",L"打开 ADB Root 文件"),L"OpenAdbRoot");
+    shortcuts.Children().Append(responsive_grid(root_actions,3,158));
+    children.Append(remote_card(shortcuts));
+    children.Append(split_page(remote_card(connected),remote_card(options)));
     auto open_selected=button(tr(L"Open selected",L"打开选中设备"),[this,list,paths]{
         auto i=list.SelectedIndex();if(i<0||static_cast<std::size_t>(i)>=paths->size()||(*paths)[i].empty())return;auto path=(*paths)[i];
         run([path](std::stop_token token){start_agent(token);open_in_explorer(path);return std::function<void()>{};},tr(L"Opening device",L"正在打开设备"));
@@ -873,7 +874,7 @@ void MainWindow::remote_page(){
     auto subtitle=identify(label(L""),L"RemoteSelectedDetails");
     details.Children().Append(title);details.Children().Append(subtitle);
     auto path=identify(box(tr(L"UNC path",L"UNC 路径")),L"RemoteUncPath");path.IsReadOnly(true);details.Children().Append(path);
-    auto summary=identify(label(L""),L"RemoteCacheSummary");details.Children().Append(summary);
+    auto summary=identify(label(L""),L"RemoteCacheSummary");
     auto weak_list=make_weak(list);
     auto selected=[profiles,weak_list]()->int{
         if(auto l=weak_list.get()){auto i=l.SelectedIndex();if(i>=0&&static_cast<std::size_t>(i)<profiles->size())return i;}
@@ -896,7 +897,8 @@ void MainWindow::remote_page(){
     auto remove=button(tr(L"Remove connection",L"删除连接"),[this,profiles,selected]{
         auto i=selected();if(i>=0)confirm_remote_remove(*profiles,i);
     },L"RemoteRemove");
-    details.Children().Append(remote_grid({open,edit,copy_path,remove},2,190));
+    details.Children().Append(remote_grid({open,edit,copy_path,remove},2,140));
+    details.Children().Append(summary);
     auto maintenance=panel();maintenance.Children().Append(label(tr(L"Paths are relative to the selected connection. Use a leading slash, for example /documents/report.txt.",L"以下路径均相对于选中的连接，请以斜杠开头，例如 /documents/report.txt。")));
     auto copy_group=panel();
     auto copy_from=identify(box(tr(L"Source path",L"源路径")),L"RemoteCopySource");
@@ -1088,7 +1090,7 @@ void MainWindow::remote_editor(std::vector<RemoteConnection> profiles,int index)
         }catch(...){report(std::current_exception());}
     },L"RemoteSave");accent(save);
     auto test=button(tr(L"Test connection",L"测试连接"),[this,read,validate,test_status,tested_profile]{
-        try{auto error=validate();if(!error.empty()){status_.Text(error);test_status.Text(error);test_status.StartBringIntoView();return;}auto p=read();*tested_profile=p;test_status.Text(tr(L"Testing directory access…",L"正在测试目录访问…"));test_status.StartBringIntoView();
+        try{auto error=validate();if(!error.empty()){status_.Text(error);test_status.Text(error);scroll_.ChangeView(nullptr,0.0,nullptr,true);return;}auto p=read();*tested_profile=p;test_status.Text(tr(L"Testing directory access…",L"正在测试目录访问…"));scroll_.ChangeView(nullptr,0.0,nullptr,true);
             run([this,p,test_status](std::stop_token stop){
                 auto cancelled=[this,test_status]{
                     status_.Text(tr(L"Connection test cancelled",L"已取消连接测试"));
@@ -1100,7 +1102,7 @@ void MainWindow::remote_editor(std::vector<RemoteConnection> profiles,int index)
                     auto count=entries.size();
                     return std::function<void()>([this,test_status,count]{
                         test_status.Text(tr(L"Connection successful. Entries listed: ",L"连接成功。已列出 ")+text(std::to_string(count))+tr(L". Write permission was not tested.",L" 个目录项。尚未测试写入权限。"));
-                        test_status.StartBringIntoView();
+                        scroll_.ChangeView(nullptr,0.0,nullptr,true);
                     });
                 }catch(...){
                     if(stop.stop_requested())return std::function<void()>(cancelled);
@@ -1123,7 +1125,7 @@ void MainWindow::remote_editor(std::vector<RemoteConnection> profiles,int index)
                     default:message=tr(L"Connection test failed.",L"连接测试失败。");break;
                     }
                 }catch(...){message=tr(L"Connection test failed.",L"连接测试失败。");}
-                test_status.Text(message+L" "+detail);test_status.StartBringIntoView();
+                test_status.Text(message+L" "+detail);scroll_.ChangeView(nullptr,0.0,nullptr,true);
             });
         }catch(...){report(std::current_exception());test_status.Text(status_.Text());}
     },L"RemoteTest");
