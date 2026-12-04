@@ -663,7 +663,9 @@ void MainWindow::device_page(){
         group.Children().Append(label(description,12));
         auto action=button(title,[this,path]{
             run([path](std::stop_token token){start_agent(token);open_in_explorer(path);return std::function<void()>{};},tr(L"Opening device namespace",L"正在打开设备目录"));
-        },id);action.HorizontalAlignment(HorizontalAlignment::Stretch);group.Children().Append(action);shortcuts.Children().Append(group);
+        },id);action.HorizontalAlignment(HorizontalAlignment::Stretch);
+        action.IsEnabled(kind==u"mtp"?settings_.enable_mtp:kind==u"adb"?settings_.enable_adb:settings_.enable_adb_root);
+        group.Children().Append(action);shortcuts.Children().Append(group);
     };
     add_root_action(u"mtp",tr(L"Open MTP files",L"打开 MTP 文件"),tr(L"MTP / PTP portable devices",L"MTP / PTP 便携设备"),L"OpenMtp");
     add_root_action(u"adb",tr(L"Open ADB files",L"打开 ADB 文件"),tr(L"Android files via ADB",L"通过 ADB 访问 Android 文件"),L"OpenAdb");
@@ -680,7 +682,7 @@ void MainWindow::device_page(){
     });
     auto save=button(tr(L"Save and apply",L"保存并应用"),[this,mtp,adb,root,port,notification]{
         try{auto settings=Settings::load();settings.enable_mtp=checked(mtp);settings.enable_adb=checked(adb);settings.enable_adb_root=checked(root);settings.adb_port=number(port,65535);settings.show_open_progress=checked(notification);
-            run([this,settings](std::stop_token token){auto running=agent_running();settings.save();if(running){stop_agent(token);start_agent(token);}return [this,settings]{settings_=settings;};},tr(L"Applying device settings",L"正在应用设备设置"));
+            run([this,settings](std::stop_token token){auto running=agent_running();settings.save();if(running){stop_agent(token);start_agent(token);}return [this,settings]{settings_=settings;navigate(5);};},tr(L"Applying device settings",L"正在应用设备设置"));
         }catch(...){report(std::current_exception());}
     },L"ApplyDevices");accent(save);page_actions_.Children().Append(remote_grid({refresh_button,open_selected,save},3,124));
     refresh();
@@ -709,10 +711,11 @@ fire_and_forget MainWindow::refresh_devices(Settings settings,ListView list,std:
                 for(auto& d:devices){
                     auto path=u"\\\\afr$\\"+kind+u"\\"+d.component;
                     auto name=to_utf16(d.device.name.empty()?d.device.id:d.device.name);
-                    auto state=d.device.state=="device"?std::u16string(chinese?u"已连接":u"Connected"):
+                    const auto available=d.device.state=="device"||d.device.state=="online";
+                    auto state=available?std::u16string(chinese?u"已连接":u"Connected"):
                         d.device.state=="unauthorized"?std::u16string(chinese?u"等待设备授权":u"Authorization required"):
                         d.device.state=="offline"?std::u16string(chinese?u"设备离线":u"Offline"):to_utf16(d.device.state);
-                    result.push_back({title+u"  ·  "+name,state+u"  |  "+path,d.device.state=="offline"||d.device.state=="unauthorized"?u"":path});
+                    result.push_back({title+u"  ·  "+name,state+u"  |  "+path,available?path:std::u16string{}});
                 }
             }catch(const std::exception& e){
                 try{result.push_back({title,to_utf16(e.what()),u""});}
@@ -733,8 +736,11 @@ fire_and_forget MainWindow::refresh_devices(Settings settings,ListView list,std:
     for(auto const& row:rows){
         ListViewItem item;item.MinHeight(60);item.Padding({10,8,10,8});
         auto line=panel();line.Spacing(3);
-        if(!row.title.empty())line.Children().Append(label(text(row.title),16));
-        auto description=label(text(row.description),12);description.TextTrimming(TextTrimming::CharacterEllipsis);description.MaxLines(2);
+        if(!row.title.empty()){
+            auto title=identify(label(text(row.title),16),L"DeviceRowName");title.TextWrapping(TextWrapping::NoWrap);title.TextTrimming(TextTrimming::CharacterEllipsis);
+            ToolTipService::SetToolTip(title,box_value(text(row.title)));line.Children().Append(title);
+        }
+        auto description=identify(label(text(row.description),12),L"DeviceRowDetail");description.TextTrimming(TextTrimming::CharacterEllipsis);description.MaxLines(2);
         line.Children().Append(description);ToolTipService::SetToolTip(item,box_value(text(row.description)));
         item.HorizontalContentAlignment(HorizontalAlignment::Stretch);item.Content(line);
         AutomationProperties::SetName(item,text(row.title+u" "+row.description));
@@ -1035,6 +1041,8 @@ void MainWindow::remote_editor(std::vector<RemoteConnection> profiles,int index)
     auto test_status=identify(label(tr(L"Connection not tested",L"尚未测试连接"),12),L"RemoteTestStatus");
     auto validation=identify(label(L"",12),L"RemoteValidation");validation.Visibility(Visibility::Collapsed);
     auto general=panel();general.Children().Append(identify(label(tr(L"Connection",L"连接"),18),L"RemoteGeneralHeading"));
+    general.Children().Append(test_status);
+    general.Children().Append(validation);
     general.Children().Append(remote_grid({name,protocol}));general.Children().Append(endpoint);
     auto s3_fields=panel();s3_fields.Children().Append(remote_grid({bucket,region}));
     s3_fields.Children().Append(addressing);s3_fields.Children().Append(remote_grid({multipart_threshold,multipart_part}));
@@ -1047,7 +1055,7 @@ void MainWindow::remote_editor(std::vector<RemoteConnection> profiles,int index)
         endpoint.Text(text("https://s3."+r+(r.starts_with("cn-")?".amazonaws.com.cn":".amazonaws.com")));
     },L"RemoteAwsEndpoint");
     s3_fields.Children().Append(aws_endpoint);general.Children().Append(s3_fields);general.Children().Append(root);
-    auto unc=identify(label(L""),L"RemoteUncPreview");general.Children().Append(unc);general.Children().Append(validation);general.Children().Append(test_status);
+    auto unc=identify(label(L""),L"RemoteUncPreview");general.Children().Append(unc);
     auto credentials=panel();credentials.Children().Append(identify(label(tr(L"Authentication",L"身份验证"),18),L"RemoteAuthHeading"));credentials.Children().Append(remote_grid({user,secret}));
     credentials.Children().Append(session);
     auto ssh_fields=panel();ssh_fields.Children().Append(fingerprint);

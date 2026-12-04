@@ -44,7 +44,10 @@ try {
                     $null=$process.CloseMainWindow()
                     if($process.WaitForExit(1200)){continue}
                 }
-                if(!$process.HasExited){$process.Kill()}
+                if(!$process.HasExited){
+                    Write-StopLog "Force terminating $($process.Id): $($process.Path)"
+                    $process.Kill()
+                }
                 if(!$process.WaitForExit(3000)){throw "Process $($entry.ProcessId) did not stop"}
             } catch {
                 if(!$process.HasExited){throw}

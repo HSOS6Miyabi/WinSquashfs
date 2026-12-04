@@ -12,6 +12,7 @@ $remoteSettings=Join-Path (Split-Path -Parent $settings) 'remote-connections.jso
 $remoteBackup=if(Test-Path $remoteSettings){[IO.File]::ReadAllBytes($remoteSettings)}else{$null}
 $remoteServer=$null
 $s3Server=$null
+$deviceServer=$null
 $cli=Join-Path $AppDirectory 'archivefs.exe'
 $gui=Join-Path $AppDirectory 'WinArchiveFSPro.exe'
 $alias='ui-'+[guid]::NewGuid().ToString('N').Substring(0,8)
@@ -556,6 +557,8 @@ try{
   Write-Host 'PASS password-protected batch extraction'
   $p=Start-Process $gui -ArgumentList @('--pack',('"'+"$root\source"+'"'),('"'+"$root\extra.txt"+'"')) -PassThru
   $w=Window $p 'SourceList'
+  Save-WindowScreenshot $p 'create-columns'
+  Assert-PageSplit $w 'CreateSourceHeading' 'CreateOutputHeading'
   $null=Wait-Until {(Items $w 'SourceList').Count -eq 2} 'two selected sources'
   $expected=if($Language -eq 'zh-CN'){'创建镜像'}else{'Create image'}
   if((Control $w 'CreateImage').Current.Name -ne $expected){throw ('Incorrect localized creation label: expected {0}; actual {1}' -f $expected,(Control $w 'CreateImage').Current.Name)}
@@ -712,6 +715,8 @@ try{
   Navigate $w 'NavBrowse'
   Save-WindowScreenshot $p 'browser-dark'
   Navigate $w 'NavUnc'
+  Save-WindowScreenshot $p 'unc-columns'
+  Assert-PageSplit $w 'UncLocationHeading' 'UncPolicyHeading'
   $scroll=(Control $w 'PageScroll').GetCurrentPattern([System.Windows.Automation.ScrollPattern]::Pattern)
   if($scroll.Current.VerticallyScrollable){$scroll.SetScrollPercent(-1,0)}
   $editor=Control $w 'ExtraShareEditor'
@@ -781,6 +786,27 @@ try{
   Assert-PageSplit $w 'DeviceListHeading' 'DeviceOptionsHeading'
   foreach($id in @('RefreshDevices','OpenDevice','ApplyDevices')){$null=Assert-ControlWithinWindow $w $id}
   Save-WindowScreenshot $p 'devices-restored'
+  $deviceReady=Join-Path $root 'device-port.txt'
+  $deviceFixture=(Resolve-Path (Join-Path $PSScriptRoot '../tests/device_ui_server.py')).Path
+  $deviceServer=Start-Process python -ArgumentList @(('"' + $deviceFixture + '"'),('"' + $deviceReady + '"')) -WindowStyle Hidden -PassThru
+  $devicePort=Wait-Until {if(Test-Path $deviceReady){$v=0;if([int]::TryParse((Get-Content $deviceReady -Raw),[ref]$v) -and $v -gt 0){$v}}} 'ADB UI test port'
+  Set-RemoteNumber $w 'AdbPort' $devicePort
+  foreach($id in @('DeviceAdb','DeviceAdbRoot')){
+    $toggle=(Control $w $id).GetCurrentPattern([System.Windows.Automation.TogglePattern]::Pattern)
+    if($toggle.Current.ToggleState -eq [System.Windows.Automation.ToggleState]::Off){$toggle.Toggle()}
+  }
+  Invoke-Control $w 'RefreshDevices'
+  $online=Wait-Until {foreach($item in (Items $w 'DeviceList')){if($item.Current.Name -like 'ADB  ·  Example_Phone*' -and $item.Current.IsEnabled){return $item}}} 'online Android device'
+  $online.GetCurrentPattern([System.Windows.Automation.SelectionItemPattern]::Pattern).Select()
+  $null=Control $w 'OpenDevice'
+  foreach($name in @('ui-unauthorized','ui-offline')){
+    $disabled=Wait-Until {foreach($item in (Items $w 'DeviceList')){if($item.Current.Name -like "*$name*" -and !$item.Current.IsEnabled){return $item}}} "unavailable device $name"
+  }
+  $null=Wait-Until {(Control $w 'DeviceStatus' $false).Current.Name -match '2 (devices available|个可用设备)'} 'device availability count'
+  $null=Assert-ControlWithinWindow $w 'OpenDevice'
+  Save-WindowScreenshot $p 'devices-connected'
+  Assert-PageSplit $w 'DeviceListHeading' 'DeviceOptionsHeading'
+  Write-Host 'PASS device list, display name, authorization and offline state, and selection actions'
   }
   if($Suite -ne 'Archive'){
   Navigate $w 'NavRemote'
@@ -817,6 +843,8 @@ try{
   $cancelLabel=if($Language -eq 'zh-CN'){'取消'}else{'Cancel'}
   $expectedComplete=if($Language -eq 'zh-CN'){'已完成'}else{'Completed'}
   Invoke-Control $w 'RemoteNew'
+  Save-WindowScreenshot $p 'remote-editor-columns'
+  Assert-PageSplit $w 'RemoteGeneralHeading' 'RemoteAuthHeading'
   Assert-RemoteEnabled $w 'RemoteSave' $false
   Assert-RemoteEnabled $w 'RemoteTest' $false
   Set-Value $w 'RemoteName' $remoteName
@@ -1000,6 +1028,7 @@ try{
   Assert-ListTextLayout $w 'RemoteConnections' @('RemoteConnectionName','RemoteConnectionEndpoint')
   Save-WindowScreenshot $p 'remote-overview-compact' 820 560
   Assert-PageSplit $w 'RemoteListHeading' 'RemoteSelectedName'
+  foreach($id in @('RemoteOpen','RemoteEdit','RemoteCopyPath','RemoteRemove','RemoteUncPath')){$null=Assert-ControlWithinWindow $w $id $false}
   Assert-ListTextLayout $w 'RemoteConnections' @('RemoteConnectionName','RemoteConnectionEndpoint')
   Save-WindowScreenshot $p 'remote-overview-restored'
   Assert-ListTextLayout $w 'RemoteConnections' @('RemoteConnectionName','RemoteConnectionEndpoint')
@@ -1074,6 +1103,7 @@ try{
   & $cli unc-stop
   if($remoteServer -and !$remoteServer.HasExited){$remoteServer.Kill();$remoteServer.WaitForExit()}
   if($s3Server -and !$s3Server.HasExited){$s3Server.Kill();$s3Server.WaitForExit()}
+  if($deviceServer -and !$deviceServer.HasExited){$deviceServer.Kill();$deviceServer.WaitForExit()}
   if($null -ne $remoteBackup){[IO.File]::WriteAllBytes($remoteSettings,$remoteBackup)}elseif(Test-Path $remoteSettings){Remove-Item -LiteralPath $remoteSettings -Force}
   if($null -ne $backup){[IO.File]::WriteAllBytes($settings,$backup)}elseif(Test-Path $settings){Remove-Item -LiteralPath $settings -Force}
   Remove-Item $root -Recurse -Force -ErrorAction SilentlyContinue

@@ -16,9 +16,8 @@ $processes=@()
 $lock=$null
 $secondLock=$null
 function Invoke-Setup([string]$exe,[string[]]$arguments){
-    $proc=Start-Process -FilePath $exe -ArgumentList $arguments -PassThru
+    $proc=Start-Process -FilePath $exe -ArgumentList $arguments -PassThru -Wait
     try{
-        if(!$proc.WaitForExit(240000)){$proc.Kill();throw "Installer timed out: $exe"}
         if($proc.ExitCode){throw "Installer returned $($proc.ExitCode): $exe"}
     }finally{$proc.Dispose()}
 }
@@ -44,6 +43,26 @@ function Start-ActiveGui {
     $gui.Kill()
     throw 'Installed GUI did not create a window'
 }
+function Open-UnsavedConnection($gui){
+    Add-Type -AssemblyName UIAutomationClient,UIAutomationTypes
+    $window=[System.Windows.Automation.AutomationElement]::FromHandle($gui.MainWindowHandle)
+    function Find-InstalledControl([string]$id){
+        $condition=New-Object System.Windows.Automation.PropertyCondition([System.Windows.Automation.AutomationElement]::AutomationIdProperty,$id)
+        $deadline=[DateTime]::UtcNow.AddSeconds(20)
+        do{
+            $element=$window.FindFirst([System.Windows.Automation.TreeScope]::Descendants,$condition)
+            if($element -and $element.Current.IsEnabled){return $element}
+            Start-Sleep -Milliseconds 200
+        }while([DateTime]::UtcNow -lt $deadline)
+        throw "Installed control missing: $id"
+    }
+    $nav=Find-InstalledControl 'NavRemote'
+    $select=$null
+    if($nav.TryGetCurrentPattern([System.Windows.Automation.SelectionItemPattern]::Pattern,[ref]$select)){$select.Select()}
+    else{$nav.GetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern).Invoke()}
+    (Find-InstalledControl 'RemoteNew').GetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern).Invoke()
+    (Find-InstalledControl 'RemoteName').GetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern).SetValue('unsaved installer regression')
+}
 function Assert-Stopped($proc){
     if(!$proc.WaitForExit(15000)){throw "Product process $($proc.Id) survived installation or uninstallation"}
 }
@@ -61,8 +80,10 @@ try{
     # Deny write/delete sharing to reproduce an in-use in-process extension
     # without terminating Explorer or relying on its COM cache lifetime.
     $lock=[IO.File]::Open($original,[IO.FileMode]::Open,[IO.FileAccess]::Read,[IO.FileShare]::Read)
+
     $gui=Start-ActiveGui
     $processes+=@($gui)
+    Open-UnsavedConnection $gui
     $stdout=Join-Path $testRoot 'mount.out'
     $mount=Start-Process -FilePath $cli -ArgumentList @('mount',('"'+$image+'"')) -RedirectStandardOutput $stdout -PassThru -WindowStyle Hidden
     $processes+=@($mount)
@@ -85,7 +106,11 @@ try{
     $processes+=@($agents)
     Invoke-Setup $Setup @('/S','/LANG=1033')
     foreach($proc in $processes){Assert-Stopped $proc}
+    $deadline=[DateTime]::UtcNow.AddSeconds(15)
+    while([IO.Directory]::Exists($drive) -and [DateTime]::UtcNow -lt $deadline){Start-Sleep -Milliseconds 250}
     if([IO.Directory]::Exists($drive)){throw 'Mounted drive survived the update'}
+    $stopLog=Get-Content (Join-Path $env:TEMP 'WinArchiveFSPro-setup-stop.log') -Raw
+    if($stopLog -notmatch ("Force terminating "+$gui.Id+":")){throw 'Unsaved GUI was not force-stopped'}
     $updated=Get-RegisteredShell
     if($original -eq $updated){throw 'Reinstallation reused the locked shell DLL'}
     if((Get-FileHash -LiteralPath $updated -Algorithm SHA256).Hash -ne $hash){throw 'New shell DLL does not match packaged contents'}
