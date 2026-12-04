@@ -560,6 +560,14 @@ try{
   Save-WindowScreenshot $p 'create-columns'
   Assert-PageSplit $w 'CreateSourceHeading' 'CreateOutputHeading'
   $null=Wait-Until {(Items $w 'SourceList').Count -eq 2} 'two selected sources'
+  Assert-ListTextLayout $w 'SourceList' @('SourceName','SourceLocation')
+  $names=@(foreach($item in (Items $w 'SourceList')){(Find-Id $item 'SourceName').Current.Name})
+  if('source' -notin $names -or 'extra.txt' -notin $names){throw 'Source list does not display file and folder names'}
+  if((Control $w 'RemoveSources' $false).Current.IsEnabled){throw 'Remove enabled before selecting a source'}
+  $selected=(Items $w 'SourceList')[0]
+  $selected.GetCurrentPattern([System.Windows.Automation.SelectionItemPattern]::Pattern).Select()
+  $null=Control $w 'RemoveSources'
+  $selected.GetCurrentPattern([System.Windows.Automation.SelectionItemPattern]::Pattern).RemoveFromSelection()
   $expected=if($Language -eq 'zh-CN'){'创建镜像'}else{'Create image'}
   if((Control $w 'CreateImage').Current.Name -ne $expected){throw ('Incorrect localized creation label: expected {0}; actual {1}' -f $expected,(Control $w 'CreateImage').Current.Name)}
   $oldOutput=Value $w 'PackOutput'
@@ -636,8 +644,13 @@ try{
   $null=Wait-Until {(Value $w 'FilePreview') -like '*second selected file*'} 'file preview'
   $null=Control $w 'ExtractSelected'
   Save-WindowScreenshot $p 'browser-preview'
-  if((Control $w 'FilePreview' $false).Current.IsOffscreen){throw 'Preview is offscreen at the default desktop resolution'}
+  Assert-PageSplit $w 'BrowserFilesHeading' 'BrowserPreviewHeading'
+  $workspace=Assert-ControlWithinWindow $w 'FileList'
+  $preview=Assert-ControlWithinWindow $w 'FilePreview'
+  $viewport=(Control $w 'PageScroll' $false).Current.BoundingRectangle
+  if($viewport.Bottom-$workspace.Bottom -gt 110 -or [Math]::Abs($workspace.Height-$preview.Height) -gt 4){throw "Browser workspace does not use the available vertical space: $workspace / $preview / $viewport"}
   Save-WindowScreenshot $p 'browser-compact' 820 560
+  Assert-PageSplit $w 'BrowserFilesHeading' 'BrowserPreviewHeading'
   foreach($id in @('MountImage','ExtractSelected','ExtractAll')){
     if((Control $w $id).Current.IsOffscreen){throw "Compact window action is offscreen: $id"}
   }
@@ -684,6 +697,7 @@ try{
   Save-WindowScreenshot $p 'mounted-narrow' 640 760
   Assert-PageSplit $w 'MountOptionsHeading' 'MountedListHeading'
   Assert-ListTextLayout $w 'MountedList' @('MountedDrive','MountedSource')
+  if((Find-Id (Items $w 'MountedList')[0] 'MountedDrive').Current.Name -notlike ('*'+[IO.Path]::GetFileName($image))){throw 'Mounted archive name is not visible in the primary row'}
   Save-WindowScreenshot $p 'mounted-compact' 820 560
   Assert-PageSplit $w 'MountOptionsHeading' 'MountedListHeading'
   Assert-ListTextLayout $w 'MountedList' @('MountedDrive','MountedSource')
@@ -797,20 +811,21 @@ try{
     $toggle=(Control $w $id).GetCurrentPattern([System.Windows.Automation.TogglePattern]::Pattern)
     if($toggle.Current.ToggleState -eq [System.Windows.Automation.ToggleState]::Off){$toggle.Toggle()}
   }
-  Invoke-Control $w 'RefreshDevices'
+  Invoke-Control $w 'ApplyDevices'
+  $null=Wait-Until { (Read-RemoteNumber $w 'AdbPort') -eq $devicePort -and (Control $w 'RefreshDevices' $false).Current.IsEnabled } 'saved device settings and completed refresh'
   $online=Wait-Until {foreach($item in (Items $w 'DeviceList')){if($item.Current.Name -like 'ADB  ·  Example_Phone*' -and $item.Current.IsEnabled){return $item}}} 'online Android device'
   $online.GetCurrentPattern([System.Windows.Automation.SelectionItemPattern]::Pattern).Select()
   $null=Control $w 'OpenDevice'
   foreach($name in @('ui-unauthorized','ui-offline')){
     $disabled=Wait-Until {foreach($item in (Items $w 'DeviceList')){if($item.Current.Name -like "*$name*" -and !$item.Current.IsEnabled){return $item}}} "unavailable device $name"
   }
-  $null=Wait-Until {(Control $w 'DeviceStatus' $false).Current.Name -match '2 (devices available|个可用设备)'} 'device availability count'
+  $null=Wait-Until {(Control $w 'DeviceStatus' $false).Current.Name -match '2 (access entries available|个访问入口可用)'} 'device availability count'
   $null=Assert-ControlWithinWindow $w 'OpenDevice'
   $scroll=(Control $w 'PageScroll').GetCurrentPattern([System.Windows.Automation.ScrollPattern]::Pattern)
   if($scroll.Current.VerticallyScrollable){$scroll.SetScrollPercent(-1,0)}
   Save-WindowScreenshot $p 'devices-connected'
   Assert-PageSplit $w 'DeviceListHeading' 'DeviceOptionsHeading'
-  Write-Host 'PASS device list, display name, authorization and offline state, and selection actions'
+  Write-Host 'PASS device list, persisted endpoint, display name, authorization and offline state, and selection actions'
   }
   if($Suite -ne 'Archive'){
   Navigate $w 'NavRemote'

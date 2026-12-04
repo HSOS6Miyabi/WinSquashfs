@@ -13,7 +13,7 @@ private:
     int page_=-1,remote_selection_=-1;
     bool remote_confirmation_open_=false;
     std::function<bool()> remote_dirty_;
-    std::function<void()> pack_sources_changed_;
+    std::function<void()> pack_sources_changed_,browser_resize_;
     std::uint64_t preview_revision_=0;
     std::stop_source preview_stop_,device_stop_;
     std::stop_source stop_;
@@ -37,6 +37,7 @@ private:
         close_button_{nullptr},up_button_{nullptr},verify_button_{nullptr},
         extract_selected_button_{nullptr},extract_all_button_{nullptr},
         open_unc_button_{nullptr},copy_unc_button_{nullptr},mount_open_button_{nullptr},mount_eject_button_{nullptr},search_button_{nullptr};
+    Microsoft::UI::Xaml::Controls::Button source_remove_button_{nullptr},source_clear_button_{nullptr};
     Microsoft::UI::Xaml::Controls::ComboBox drive_choice_{nullptr};
     Microsoft::UI::Xaml::Controls::TextBlock image_summary_{nullptr},mount_empty_{nullptr};
     Microsoft::UI::Xaml::Controls::ListView entries_{nullptr},source_list_{nullptr},mount_list_{nullptr};

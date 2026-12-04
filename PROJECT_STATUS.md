@@ -13,7 +13,7 @@
 | WebDAV、S3、FTP、FTPS、SFTP、SCP | 已完成 | GitHub Actions `47050606540`：六种协议服务器测试、Windows 挂载和三架构中英文远程连接界面自动测试通过；S3 严格 Path-style、区域留空的 SigV4 兼容签名、可配置 Multipart Upload 与详细授权错误测试通过 |
 | 远程缓存、恢复与服务器端复制 | 已完成 | GitHub Actions `47050606540`：缓存策略、恢复、冲突处理、S3 Multipart Upload 和资源管理器服务器端复制通过；ODX/S3 条件服务器端复制专项 `47050606595` 通过 |
 | ADB 协议与 UNC 集成 | 已完成 | GitHub Actions `47050606540`：ADB/Root UNC、Unicode、并发读取和嵌套镜像测试通过；Android adbd 模拟器专项 `47042996204` 的批量属性读取、2,000 项目录枚举和长路径测试通过 |
-| WinUI 中英文界面与常规 DPI | 已完成 | GitHub Actions `47378902048`：x64、x86、ARM64 中英文界面及窗口尺寸回归通过，包含 600 DIP 双栏切换、设备状态与选择操作；截图已上传 |
+| WinUI 中英文界面与常规 DPI | 待测试 | 正在验证浏览区域自适应高度、源文件和挂载名称显示、目录别名、设备连接设置及本地化，以及中英文和三架构界面回归 |
 | Windows 11 资源管理器一级菜单 | 已完成 | GitHub Actions `47050606540`：ARM64 Windows 11 原生一级菜单、实际挂载、读取和卸载测试通过 |
 | NSIS 安装、升级、卸载与发行包 | 待测试 | `47380538545` 的 x86 运行中覆盖安装已通过；等待单实例卸载、跨版本升级及 ARM64 安装回归 |
 | UNC 内核组件 | 已完成 | GitHub Actions `47050606540` 的托管 ARM64 内核集成通过；专项 `46935392351` 覆盖 x64、x86、ARM64 三架构驱动构建和别名解析 |
@@ -31,7 +31,7 @@
 ## 当前主分支验证
 
 - 安装、升级与卸载专项仍需完成当前主分支回归；运行记录见 [GitHub Actions #430](https://github.com/HSOS6Miyabi/WinSquashfs/actions/runs/47380538545)。
-- 本轮 x64、x86、ARM64 界面自动化及截图检查：[GitHub Actions #429](https://github.com/HSOS6Miyabi/WinSquashfs/actions/runs/47378902048)。创建、挂载、UNC、设备、远程连接及设置页面按内容区域宽度切换布局；该轮与当前产品提交的界面代码一致。托管测试桌面实际分辨率为 1024 × 720、96 DPI；实体 MTP/PTP 与混合 DPI 验证仍需专用测试环境。
+- 最近一次完成三架构界面回归：[GitHub Actions #430](https://github.com/HSOS6Miyabi/WinSquashfs/actions/runs/47380538545)。本轮已复查界面截图并调整浏览区域、文件名称、设备管理和目录别名，正在重新验证。托管测试桌面为 96 DPI；实体设备及混合 DPI 需要专用测试环境。
 - 以下完整回归结果对应此前已测试的产品提交。
 
 - 已完成完整回归的产品代码提交：`41f099eea7a4d148dacf9fd9142d5519effabc09`。
