@@ -15,7 +15,7 @@
 | ADB 协议与 UNC 集成 | 已完成 | GitHub Actions `47050606540`：ADB/Root UNC、Unicode、并发读取和嵌套镜像测试通过；Android adbd 模拟器专项 `47042996204` 的批量属性读取、2,000 项目录枚举和长路径测试通过 |
 | WinUI 中英文界面与常规 DPI | 已完成 | GitHub Actions `47387185400`：x64、x86、ARM64 中英文归档与远程连接界面交互测试通过；检查浏览区域、源文件名称、挂载、目录别名、设备设置、本地化、空状态及不同窗口尺寸；安装向导欢迎页截图检查通过 |
 | Windows 11 资源管理器一级菜单 | 已完成 | GitHub Actions `47050606540`：ARM64 Windows 11 原生一级菜单、实际挂载、读取和卸载测试通过 |
-| NSIS 安装、升级、卸载与发行包 | 待测试 | `47380538545` 的 x86 运行中覆盖安装已通过；等待单实例卸载、跨版本升级及 ARM64 安装回归 |
+| NSIS 安装、升级、卸载与发行包 | 待测试 | `47391411352` 三架构首次安装、实际挂载、读取和弹出、UNC 生命周期测试均通过；当前覆盖安装和卸载复验见 `47392127545` |
 | UNC 内核组件 | 已完成 | GitHub Actions `47050606540` 的托管 ARM64 内核集成通过；专项 `46935392351` 覆盖 x64、x86、ARM64 三架构驱动构建和别名解析 |
 | Linux Sanitizer 与模糊测试 | 已完成 | GitHub Actions `47050606540`：AddressSanitizer/UndefinedBehaviorSanitizer、并发 I/O 重复测试和模糊测试通过 |
 | CI 开发快速验证 | 已完成 | 快速验证 `46924104001` 已通过；`47050606540` 的调度策略、发布策略、PowerShell 语法和缓存策略检查通过 |
@@ -30,8 +30,8 @@
 
 ## 当前主分支验证
 
-- 当前安装、升级与卸载专项尚待完成：[三架构安装验证](https://github.com/HSOS6Miyabi/WinSquashfs/actions/runs/47391411352)使用 #433 已构建的程序及主分支安装脚本 `710440f38548946126252c2d1dbf5dd44245afe0`。
-- 最近一次完成三架构界面回归：[GitHub Actions #433](https://github.com/HSOS6Miyabi/WinSquashfs/actions/runs/47387185400)，产品提交 `afa2624f418fad18b68451bbf8392e7a6ee49a0f`。三架构中英文归档和远程连接界面交互测试全部通过。实际界面截图：[x64](https://github.com/HSOS6Miyabi/WinSquashfs/actions/runs/47387185400/artifacts/15868749114)、[x86](https://github.com/HSOS6Miyabi/WinSquashfs/actions/runs/47387185400/artifacts/15870472026)、[ARM64](https://github.com/HSOS6Miyabi/WinSquashfs/actions/runs/47387185400/artifacts/15871030542)。检查包括常规窗口、820 × 560 紧凑窗口及 x64 1600 × 850 宽窗口。托管测试桌面为 96 DPI；实体设备及混合 DPI 需要专用测试环境。
+- 当前安装、升级与卸载专项尚待完成：[三架构安装验证](https://github.com/HSOS6Miyabi/WinSquashfs/actions/runs/47392127545)使用 #433 已构建的程序及主分支安装脚本 `d0b29b5c855c0b9da79e586b1edc952cb1cf89c4`。
+- 最近一次完成三架构界面回归：[GitHub Actions #433](https://github.com/HSOS6Miyabi/WinSquashfs/actions/runs/47387185400)，产品提交 `afa2624f418fad18b68451bbf8392e7a6ee49a0f`。三架构中英文归档和远程连接界面交互测试全部通过。实际界面截图：[x64](https://github.com/HSOS6Miyabi/WinSquashfs/actions/runs/47387185400/artifacts/15868749114)、[x86](https://github.com/HSOS6Miyabi/WinSquashfs/actions/runs/47387185400/artifacts/15870472026)、[ARM64](https://github.com/HSOS6Miyabi/WinSquashfs/actions/runs/47387185400/artifacts/15871030542)。检查包括常规窗口、820 × 560 紧凑窗口、640 × 760 窄窗口及 1600 × 850 宽窗口，三架构共生成 332 张截图。托管测试桌面为 96 DPI；实体设备及混合 DPI 需要专用测试环境。
 - 以下完整回归结果对应此前已测试的产品提交。
 
 - 已完成完整回归的产品代码提交：`41f099eea7a4d148dacf9fd9142d5519effabc09`。
