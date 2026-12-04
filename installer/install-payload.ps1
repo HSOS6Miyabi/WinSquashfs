@@ -14,9 +14,19 @@ try{
     Write-CopyLog "Updating application files in $targetRoot"
     $unchanged=0
     $updates=New-Object 'System.Collections.Generic.List[object]'
-    foreach($file in Get-ChildItem -LiteralPath $sourceRoot -Recurse -File){
-        $relative=$file.FullName.Substring($sourceRoot.Length)
-        $target=Join-Path $targetRoot $relative
+    function Get-PayloadFiles([string]$directory,[string]$relativeDirectory){
+        foreach($entry in Get-ChildItem -LiteralPath $directory -Force){
+            $relative=if($relativeDirectory){Join-Path $relativeDirectory $entry.Name}else{$entry.Name}
+            if($entry.PSIsContainer){
+                Get-PayloadFiles $entry.FullName $relative
+            }else{
+                [pscustomobject]@{File=$entry;Relative=$relative}
+            }
+        }
+    }
+    foreach($entry in Get-PayloadFiles $sourceRoot ''){
+        $file=$entry.File
+        $target=Join-Path $targetRoot $entry.Relative
         if([IO.File]::Exists($target)){
             $existing=Get-Item -LiteralPath $target
             if($existing.Length -eq $file.Length -and
@@ -38,6 +48,9 @@ try{
         $null=[IO.Directory]::CreateDirectory([IO.Path]::GetDirectoryName($update.Target))
         try{[IO.File]::Copy($update.Source,$update.Target,$true)}
         catch{throw "Cannot update $($update.Target) : $($_.Exception.Message)"}
+    }
+    foreach($name in @('archivefs.exe','WinArchiveFSPro.exe','WinArchiveFSPro.Unc.exe')){
+        if(![IO.File]::Exists((Join-Path $targetRoot $name))){throw "Application file is missing: $name"}
     }
     Write-CopyLog "Updated $($updates.Count) files; retained $unchanged identical files"
     exit 0
