@@ -191,43 +191,77 @@ void grid_columns(Grid const& grid,unsigned count,bool compact=false){
 unsigned fitting_columns(double width,unsigned maximum,double cell_width,double spacing){
     return static_cast<unsigned>(std::clamp(std::floor((width+spacing)/(cell_width+spacing)),1.0,static_cast<double>(maximum)));
 }
-Grid adaptive_grid(std::vector<UIElement> const& elements,unsigned maximum,double cell_width,bool compact){
-    Grid grid;const double spacing=compact?8:12;grid.ColumnSpacing(spacing);grid.RowSpacing(8);
+Grid responsive_grid(std::vector<UIElement> const& elements,unsigned maximum,double cell_width){
+    Grid grid;grid.ColumnSpacing(12);grid.RowSpacing(8);
     for(auto const& element:elements){
         if(auto field=element.try_as<FrameworkElement>()){
-            field.HorizontalAlignment(compact?HorizontalAlignment::Left:HorizontalAlignment::Stretch);
-            if(compact){field.MaxWidth(cell_width);field.VerticalAlignment(VerticalAlignment::Stretch);}
-            else if(field.try_as<Grid>())field.VerticalAlignment(VerticalAlignment::Top);
+            field.HorizontalAlignment(HorizontalAlignment::Stretch);
+            if(field.try_as<Grid>())field.VerticalAlignment(VerticalAlignment::Top);
         }
         grid.Children().Append(element);
     }
-    auto reflow=[maximum,cell_width,compact,spacing](Grid const& g,double width){
-        if(width<=0)return;
-        if(compact)for(auto const& child:g.Children()){
-            auto control=child.as<FrameworkElement>();const auto limit=std::min(width,cell_width);
-            if(control.MaxWidth()!=limit)control.MaxWidth(limit);
-        }
-        grid_columns(g,fitting_columns(width,maximum,cell_width,spacing),compact);
+    auto reflow=[maximum,cell_width](Grid const& g,double width){
+        grid_columns(g,width>0?fitting_columns(width,maximum,cell_width,12):1);
     };
-    grid_columns(grid,1,compact);
+    grid_columns(grid,1);
     grid.SizeChanged([reflow](IInspectable const& sender,SizeChangedEventArgs const& args){
         reflow(sender.as<Grid>(),args.NewSize().Width);
     });
     auto weak=make_weak(grid);
     for(auto const& element:elements)element.RegisterPropertyChangedCallback(UIElement::VisibilityProperty(),
-        [weak,reflow,compact](DependencyObject const&,DependencyProperty const&){
-            if(auto g=weak.get()){
-                if(g.ActualWidth()>0)reflow(g,g.ActualWidth());
-                else grid_columns(g,1,compact);
-            }
+        [weak,reflow](DependencyObject const&,DependencyProperty const&){
+            if(auto g=weak.get())reflow(g,g.ActualWidth());
         });
     return grid;
 }
-Grid responsive_grid(std::vector<UIElement> const& elements,unsigned maximum,double cell_width){
-    return adaptive_grid(elements,maximum,cell_width,false);
-}
+// Use the natural caption widths, including button padding. A group shares
+// columns only when every row fits; short localized commands stay on one row.
 Grid command_grid(std::vector<UIElement> const& elements,unsigned maximum,double button_width){
-    return adaptive_grid(elements,maximum,button_width,true);
+    Grid grid;grid.ColumnSpacing(8);grid.RowSpacing(8);
+    std::vector<double> preferred;
+    for(auto const& element:elements){
+        auto control=element.as<Button>();
+        auto caption=control.Content().as<TextBlock>();
+        auto measurement=label(caption.Text());measurement.TextWrapping(TextWrapping::NoWrap);
+        measurement.Measure(Windows::Foundation::Size{10000,1000});
+        const auto width=std::clamp(std::ceil(static_cast<double>(measurement.DesiredSize().Width))+32.0,44.0,button_width);
+        preferred.push_back(width);control.MaxWidth(width);
+        control.HorizontalAlignment(HorizontalAlignment::Left);control.VerticalAlignment(VerticalAlignment::Stretch);
+        grid.Children().Append(control);
+    }
+    auto reflow=[maximum,preferred=std::move(preferred)](Grid const& g,double width){
+        if(width<=0)return;
+        std::vector<double> visible;
+        const auto children=g.Children();
+        for(unsigned i=0;i<children.Size();++i){
+            auto control=children.GetAt(i).as<FrameworkElement>();
+            const auto limit=std::min(width,preferred.at(i));
+            if(control.MaxWidth()!=limit)control.MaxWidth(limit);
+            if(control.Visibility()==Visibility::Visible)visible.push_back(limit);
+        }
+        auto columns=std::max(1u,std::min(maximum,static_cast<unsigned>(visible.size())));
+        for(;columns>1;--columns){
+            std::vector<double> widths(columns,0.0);
+            for(unsigned i=0;i<visible.size();++i)widths[i%columns]=std::max(widths[i%columns],visible[i]);
+            double required=(columns-1)*8.0;
+            for(auto w:widths)required+=w;
+            if(required<=width)break;
+        }
+        grid_columns(g,columns,true);
+    };
+    grid_columns(grid,1,true);
+    grid.SizeChanged([reflow](IInspectable const& sender,SizeChangedEventArgs const& args){
+        reflow(sender.as<Grid>(),args.NewSize().Width);
+    });
+    auto weak=make_weak(grid);
+    for(auto const& element:elements)element.RegisterPropertyChangedCallback(UIElement::VisibilityProperty(),
+        [weak,reflow](DependencyObject const&,DependencyProperty const&){
+            if(auto g=weak.get()){
+                if(g.ActualWidth()>0)reflow(g,g.ActualWidth());
+                else grid_columns(g,1,true);
+            }
+        });
+    return grid;
 }
 // Pair a text field with its action. The field takes the remaining width;
 // narrow cards place the action on a separate row.
@@ -481,9 +515,9 @@ void MainWindow::browser(){
     copy_unc_button_=button(tr(L"Copy UNC path",L"复制 UNC 路径"),[this]{try{if(image_.empty())return;Windows::ApplicationModel::DataTransfer::DataPackage data;data.SetText(text(Settings::load().unc_path(image_)));Windows::ApplicationModel::DataTransfer::Clipboard::SetContent(data);}catch(...){report(std::current_exception());}},L"CopyUnc");
     page_actions_.Orientation(Orientation::Vertical);
     page_actions_.Children().Append(command_grid({extract_selected_button_,extract_all_button_,open_unc_button_,copy_unc_button_},4,148));
-    address_=identify(box(tr(L"Archive path",L"存档内路径")),L"ArchivePath");address_.KeyDown([this](auto const&,Microsoft::UI::Xaml::Input::KeyRoutedEventArgs const& e){if(e.Key()==Windows::System::VirtualKey::Enter&&archive_){try{auto node=archive_->find(u16(address_.Text()));if(node)node=archive_->resolve_link(node);if(!node||node->info.kind!=FileKind::directory)throw std::runtime_error("directory not found");directory_=node;refresh_entries();}catch(...){report(std::current_exception());}}});auto path_row=field_action_row(address_,up_button_,true,320);
+    address_=identify(box(tr(L"Archive path",L"存档内路径")),L"ArchivePath");address_.KeyDown([this](auto const&,Microsoft::UI::Xaml::Input::KeyRoutedEventArgs const& e){if(e.Key()==Windows::System::VirtualKey::Enter&&archive_){try{auto node=archive_->find(u16(address_.Text()));if(node)node=archive_->resolve_link(node);if(!node||node->info.kind!=FileKind::directory)throw std::runtime_error("directory not found");directory_=node;refresh_entries();}catch(...){report(std::current_exception());}}});auto path_row=field_action_row(address_,up_button_,true,240);
     filter_=identify(box(tr(L"Filter by name",L"按名称筛选")),L"FileFilter");filter_.TextChanged([this](auto const&,auto const&){if(!busy_){status_.Text(tr(L"Ready",L"就绪"));refresh_entries();}});
-    search_button_=button(tr(L"Search subfolders",L"搜索子目录"),[this]{search_subtree();},L"SearchSubtree");auto search_row=field_action_row(filter_,search_button_,false,320);children.Append(remote_grid({path_row,search_row},2,340));
+    search_button_=button(tr(L"Search subfolders",L"搜索子目录"),[this]{search_subtree();},L"SearchSubtree");auto search_row=field_action_row(filter_,search_button_,false,270);children.Append(remote_grid({path_row,search_row},2,282));
     body_.Children().Append(header);
     entries_=identify(ListView(),L"FileList");configure_archive_list(entries_);entries_.Height(180);entries_.HorizontalContentAlignment(HorizontalAlignment::Stretch);ScrollViewer::SetHorizontalScrollBarVisibility(entries_,ScrollBarVisibility::Disabled);entries_.SelectionMode(ListViewSelectionMode::Single);entries_.SelectionChanged([this](auto const&,auto const&){if(!busy_){update_browser_buttons();preview_selected();}});entries_.DoubleTapped([this](auto const&,auto const&){try{auto i=entries_.SelectedIndex();if(i>=0&&static_cast<size_t>(i)<visible_.size()&&archive_){auto node=archive_->resolve_link(visible_[i]);if(node&&node->info.kind==FileKind::directory){directory_=node;refresh_entries();}}}catch(...){report(std::current_exception());}});
     auto files=panel();files.Spacing(6);files.Children().Append(identify(label(tr(L"Files",L"文件列表"),18),L"BrowserFilesHeading"));
@@ -691,7 +725,7 @@ void MainWindow::creator(){auto children=body_.Children();children.Append(label(
     tools.push_back(source_remove_button_);tools.push_back(source_clear_button_);source_card.Children().Append(command_grid(tools,4,124));
     source_list_=identify(ListView(),L"SourceList");source_list_.SelectionMode(ListViewSelectionMode::Multiple);source_list_.HorizontalContentAlignment(HorizontalAlignment::Stretch);
     source_list_.SelectionChanged([this](auto const&,auto const&){if(page_==1)source_remove_button_.IsEnabled(source_list_.SelectedItems().Size()>0);});body_.AllowDrop(true);source_card.Children().Append(source_list_);refresh_sources();
-    auto format=combo(tr(L"Format",L"格式"),{L"SquashFS",L"DwarFS",L"EROFS"});auto preset=combo(tr(L"Compression preset",L"压缩预设"),{tr(L"1 — Store",L"1 — 存储"),tr(L"2 — Fastest",L"2 — 最快"),tr(L"3 — Fast",L"3 — 快速"),tr(L"4 — Balanced",L"4 — 均衡"),tr(L"5 — High",L"5 — 高压缩"),tr(L"6 — Very high",L"6 — 很高"),tr(L"7 — Maximum",L"7 — 最大"),tr(L"8 — Extreme",L"8 — 极限")},3);identify(format,L"ImageFormat");identify(preset,L"CompressionPreset");auto destination_card=panel();destination_card.Children().Append(identify(label(tr(L"Output and compression",L"输出与压缩"),18),L"CreateOutputHeading"));destination_card.Children().Append(remote_grid({format,preset},2,250));auto separate=identify(check(tr(L"Create a separate archive for each source",L"将每个源文件或目录分别创建为一个存档")),L"SeparateArchives");destination_card.Children().Append(separate);auto output=identify(box(tr(L"Output image",L"输出镜像")),L"PackOutput");if(!sources_.empty()){auto first=sources_.front();output.Text(text((first.parent_path()/(sources_.size()==1?first.stem():fs::path(L"archive"))).u16string()));}auto choose_output=button(tr(L"Choose output",L"选择输出路径"),[this,output,separate]{try{auto p=checked(separate)?pick(true):pick(false,false,true);if(!p.empty())output.Text(text(p.front().u16string()));}catch(...){report(std::current_exception());}},L"ChooseOutput");destination_card.Children().Append(field_action_row(output,choose_output,false,320));children.Append(split_page(remote_card(source_card),remote_card(destination_card)));
+    auto format=combo(tr(L"Format",L"格式"),{L"SquashFS",L"DwarFS",L"EROFS"});auto preset=combo(tr(L"Compression preset",L"压缩预设"),{tr(L"1 — Store",L"1 — 存储"),tr(L"2 — Fastest",L"2 — 最快"),tr(L"3 — Fast",L"3 — 快速"),tr(L"4 — Balanced",L"4 — 均衡"),tr(L"5 — High",L"5 — 高压缩"),tr(L"6 — Very high",L"6 — 很高"),tr(L"7 — Maximum",L"7 — 最大"),tr(L"8 — Extreme",L"8 — 极限")},3);identify(format,L"ImageFormat");identify(preset,L"CompressionPreset");auto destination_card=panel();destination_card.Children().Append(identify(label(tr(L"Output and compression",L"输出与压缩"),18),L"CreateOutputHeading"));destination_card.Children().Append(remote_grid({format,preset},2,176));auto separate=identify(check(tr(L"Create a separate archive for each source",L"将每个源文件或目录分别创建为一个存档")),L"SeparateArchives");destination_card.Children().Append(separate);auto output=identify(box(tr(L"Output image",L"输出镜像")),L"PackOutput");if(!sources_.empty()){auto first=sources_.front();output.Text(text((first.parent_path()/(sources_.size()==1?first.stem():fs::path(L"archive"))).u16string()));}auto choose_output=button(tr(L"Choose output",L"选择输出路径"),[this,output,separate]{try{auto p=checked(separate)?pick(true):pick(false,false,true);if(!p.empty())output.Text(text(p.front().u16string()));}catch(...){report(std::current_exception());}},L"ChooseOutput");destination_card.Children().Append(field_action_row(output,choose_output,false,320));children.Append(split_page(remote_card(source_card),remote_card(destination_card)));
     auto update_output=[this,output,separate]{bool batch=checked(separate);field_header(output,batch?tr(L"Output directory",L"输出目录"):tr(L"Output image",L"输出镜像"));if(!sources_.empty()){auto first=sources_.front();output.Text(text((batch?first.parent_path():first.parent_path()/(sources_.size()==1?first.stem():fs::path(L"archive"))).u16string()));}else output.Text(L"");};
     separate.Checked([update_output](auto const&,auto const&){update_output();});separate.Unchecked([update_output](auto const&,auto const&){update_output();});
     auto advanced=panel();Expander exp;identify(exp,L"AdvancedParameters");exp.Header(box_value(tr(L"Advanced options",L"高级选项")));exp.HorizontalAlignment(HorizontalAlignment::Stretch);exp.HorizontalContentAlignment(HorizontalAlignment::Stretch);advanced.HorizontalAlignment(HorizontalAlignment::Stretch);exp.Content(advanced);children.Append(exp);auto codec=combo(tr(L"Codec",L"压缩算法"),{L"zstd"});auto block=combo(tr(L"Block / cluster size",L"块大小"),{L"128 KiB"});auto block_sizes=std::make_shared<std::vector<unsigned>>();auto level=numeric(tr(L"Compression level",L"压缩级别"),-131072,109);auto workers=numeric(tr(L"Workers (0 = automatic)",L"工作线程（0 = 自动）"),0,1024,0);auto memory=numeric(tr(L"Memory limit (MiB)",L"内存限制（MiB）"),64,UINT_MAX);memory.PlaceholderText(tr(L"Automatic",L"自动"));auto timestamp=numeric(tr(L"Fixed Unix timestamp",L"固定 Unix 时间戳"),0,UINT_MAX);timestamp.PlaceholderText(tr(L"Optional",L"可选"));auto custom=identify(check(tr(L"Override preset options",L"自定义预设参数")),L"OverridePreset");std::vector<CheckBox> checks;for(auto title:{tr(L"Disable fragments",L"禁用片段"),tr(L"Always use fragments",L"始终使用片段"),tr(L"Disable deduplication",L"禁用去重"),tr(L"Disable sparse files",L"禁用稀疏文件"),tr(L"Disable xattrs",L"禁用扩展属性"),tr(L"Force root ownership",L"所有者设为 root"),tr(L"Disable export table",L"禁用导出表"),tr(L"Do not compress data",L"不压缩数据"),tr(L"Do not compress inodes",L"不压缩 inode"),tr(L"Do not compress fragments",L"不压缩片段"),tr(L"Keep source directory",L"保留源目录"),tr(L"LZ4 high compression",L"LZ4 高压缩"),tr(L"EROFS fragments",L"EROFS 片段"),tr(L"EROFS deduplication",L"EROFS 去重")}){auto c=check(title);checks.push_back(c);}auto dictionary=box(tr(L"XZ dictionary (e.g. 100%, 256K)",L"XZ 字典大小（如 100%、256K）"));auto filters=panel();filters.Children().Append(label(tr(L"XZ BCJ filters",L"XZ BCJ 过滤器")));std::vector<UIElement> filter_items;const std::array<std::string,6> bcj_names{"x86","arm","armthumb","powerpc","sparc","ia64"};std::vector<CheckBox> bcj_checks;for(auto const& name:bcj_names){auto c=check(text(name));bcj_checks.push_back(c);filter_items.push_back(c);}filters.Children().Append(responsive_grid(filter_items,3,128));auto gzip_window=numeric(tr(L"Gzip window",L"Gzip 窗口"),8,15);auto lzo=combo(tr(L"LZO algorithm",L"LZO 算法"),{L"",L"lzo1x_1",L"lzo1x_1_11",L"lzo1x_1_12",L"lzo1x_1_15",L"lzo1x_999"});auto excludes=box(tr(L"Exclude file",L"排除列表文件"));auto choose_excludes=button(tr(L"Choose exclusion file",L"选择排除列表"),[this,excludes]{try{auto paths=pick(false);if(!paths.empty())excludes.Text(text(paths.front().u16string()));}catch(...){report(std::current_exception());}});advanced.Children().Append(custom);
@@ -706,7 +740,7 @@ void MainWindow::creator(){auto children=body_.Children();children.Append(label(
     auto erofs_flags=panel();erofs_flags.Children().Append(label(L"EROFS",18));erofs_flags.Children().Append(remote_grid({checks[12],checks[13]},2,190));
     advanced.Children().Append(squash_flags);advanced.Children().Append(erofs_flags);
     advanced.Children().Append(dictionary);advanced.Children().Append(filters);
-    advanced.Children().Append(gzip_window);advanced.Children().Append(lzo);
+    gzip_window.MaxWidth(280);gzip_window.HorizontalAlignment(HorizontalAlignment::Left);lzo.MaxWidth(280);lzo.HorizontalAlignment(HorizontalAlignment::Left);advanced.Children().Append(gzip_window);advanced.Children().Append(lzo);
     auto exclusion=field_action_row(excludes,choose_excludes,false,340);advanced.Children().Append(exclusion);
     identify(codec,L"PackCodec");identify(block,L"PackBlockSize");identify(level,L"PackLevel");identify(workers,L"PackWorkers");identify(memory,L"PackMemory");identify(timestamp,L"PackTimestamp");identify(dictionary,L"PackDictionary");identify(filters,L"PackBcj");identify(gzip_window,L"PackGzipWindow");identify(lzo,L"PackLzo");identify(excludes,L"PackExclude");
     auto custom_controls=std::vector<Control>{codec,block,level,dictionary,gzip_window,lzo,excludes,choose_excludes};for(auto c:checks)custom_controls.push_back(c);for(auto c:bcj_checks)custom_controls.push_back(c);
@@ -835,7 +869,7 @@ void MainWindow::device_page(){
     auto adb=identify(check(tr(L"Enable ADB",L"启用 ADB"),settings_.enable_adb),L"DeviceAdb");
     auto root=identify(check(tr(L"Enable ADB Root access (su)",L"启用 ADB Root 访问（su）"),settings_.enable_adb_root),L"DeviceAdbRoot");
     options.Children().Append(mtp);options.Children().Append(adb);options.Children().Append(root);
-    auto port=identify(numeric(tr(L"Local ADB server port",L"本地 ADB 服务端口"),1,65535,settings_.adb_port),L"AdbPort");options.Children().Append(port);
+    auto port=identify(numeric(tr(L"Local ADB server port",L"本地 ADB 服务端口"),1,65535,settings_.adb_port),L"AdbPort");port.MaxWidth(280);port.HorizontalAlignment(HorizontalAlignment::Left);options.Children().Append(port);
     options.Children().Append(label(tr(L"Enable Root only when you need protected directories. Approve access on the Android device.",L"访问受保护的目录时才需要启用 Root，并在 Android 设备上授权。"),12));
     auto notification=identify(check(tr(L"Show archive opening progress",L"显示存档打开进度"),settings_.show_open_progress),L"OpenProgress");options.Children().Append(notification);
     options.Children().Append(label(tr(L"Save and apply changes before browsing devices.",L"修改连接设置后，请先保存并应用，再浏览设备。"),12));
@@ -1068,6 +1102,8 @@ void MainWindow::remote_page(){
         subtitle.TextWrapping(TextWrapping::NoWrap);subtitle.TextTrimming(TextTrimming::CharacterEllipsis);ToolTipService::SetToolTip(subtitle,box_value(subtitle.Text()));
         line.Children().Append(title);line.Children().Append(subtitle);item.Content(line);
         AutomationProperties::SetName(item,text(p.name)+L" — "+remote_protocol_title(p.protocol));
+        AutomationProperties::SetAutomationId(item,L"RemoteConnectionItem:"+remote_protocol_title(p.protocol)+L":"+text(p.name));
+        AutomationProperties::SetName(title,text(p.name));
         item.HorizontalContentAlignment(HorizontalAlignment::Stretch);list.Items().Append(item);
     }
     if(profiles->empty()){
@@ -1144,7 +1180,7 @@ void MainWindow::remote_page(){
         empty_card.Visibility(valid?Visibility::Collapsed:Visibility::Visible);
         if(!valid)return;
         auto const& p=profiles->at(i);
-        title.Text(text(p.name));subtitle.Text(remote_protocol_title(p.protocol)+L"  |  "+text(p.endpoint)+L"\n"+text(p.root));
+        title.Text(text(p.name));AutomationProperties::SetName(title,text(p.name));subtitle.Text(remote_protocol_title(p.protocol)+L"  |  "+text(p.endpoint)+L"\n"+text(p.root));
         path.Text(text(remote_unc(p)));
         auto write=p.read_only?tr(L"Read only",L"只读"):p.cache_mode=="direct"?tr(L"Direct",L"直接"):p.cache_mode=="writeback"?tr(L"Write back",L"写回"):tr(L"Automatic",L"自动");
         auto write_size=p.read_only||p.cache_mode=="direct"?tr(L"Off",L"禁用"):text(std::to_string(p.cache_mib)+" MiB");
@@ -1163,8 +1199,10 @@ void MainWindow::remote_page(){
         copy_from.Text(L"");copy_to.Text(L"");retry_path.Text(L"");advanced.IsExpanded(false);
     };
     list.SelectionChanged([refresh](IInspectable const& sender,SelectionChangedEventArgs const&){refresh(sender.as<ListView>().SelectedIndex());});
-    if(!profiles->empty())list.SelectedIndex(remote_selection_>=0&&static_cast<std::size_t>(remote_selection_)<profiles->size()?remote_selection_:0);
-    else refresh(-1);
+    if(!profiles->empty()){
+        const auto selection=remote_selection_>=0&&static_cast<std::size_t>(remote_selection_)<profiles->size()?remote_selection_:0;
+        list.SelectedIndex(selection);refresh(list.SelectedIndex());
+    }else refresh(-1);
 }
 
 void MainWindow::remote_editor(std::vector<RemoteConnection> profiles,int index){
@@ -1284,7 +1322,7 @@ void MainWindow::remote_editor(std::vector<RemoteConnection> profiles,int index)
     cache_fields.Children().Append(label(tr(L"Read cache and metadata lifetime can be set to 0 to disable caching. Limits apply only to this connection.",L"读取缓存容量或元数据有效期设为 0 时禁用对应缓存。所有限制均仅适用于当前连接。")));
     auto connection_options=panel();connection_options.Children().Append(remote_card(credentials));connection_options.Children().Append(remote_card(cache_fields));
     children.Append(split_page(remote_card(general),connection_options));
-    auto options=panel();options.Children().Append(timeout);
+    auto options=panel();timeout.MaxWidth(280);timeout.HorizontalAlignment(HorizontalAlignment::Left);options.Children().Append(timeout);
     auto tls_fields=panel();
     auto pick_ca=button(tr(L"Browse CA certificate",L"选择 CA 证书"),[this,ca]{try{auto p=pick(false);if(!p.empty())ca.Text(text(p.front().u16string()));}catch(...){report(std::current_exception());}},L"RemoteBrowseCa");
     tls_fields.Children().Append(field_action_row(ca,pick_ca,false,340));

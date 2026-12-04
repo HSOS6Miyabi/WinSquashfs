@@ -93,6 +93,17 @@ function Assert-CompactActions($w,[string[]]$ids){
   }
   Write-Host "PASS compact non-overlapping actions: $($ids -join ', ')"
 }
+function Assert-SingleActionRow($w,[string[]]$ids){
+  $scale=[WindowCapture]::GetDpiForWindow($p.MainWindowHandle)/96.0
+  $first=$null
+  foreach($id in $ids){
+    $r=Assert-ControlWithinWindow $w $id
+    if($first -and [Math]::Abs($r.Top-$first.Top) -gt 3*$scale){throw "Commands unnecessarily wrap to another row: $($ids -join ', ')"}
+    if(!$first){$first=$r}
+  }
+  Write-Host "PASS commands fit on one row: $($ids -join ', ')"
+}
+
 function Assert-FieldAction($w,[string]$fieldId,[string]$actionId){
   $scale=[WindowCapture]::GetDpiForWindow($p.MainWindowHandle)/96.0
   $f=Assert-ControlWithinWindow $w $fieldId
@@ -444,22 +455,42 @@ function Set-RemotePassword($w,[string]$id,[string]$secret){
   Send-LiteralText $secret
 }
 function Select-RemoteProfile($w,[string]$name){
-  # Navigation and dialog dismissal finish asynchronously on the UI thread.
-  # Resolve the current list rather than retaining elements from an old page.
-  $null=Wait-Until {
-    $list=Find-Id $w 'RemoteConnections'
-    if(!$list -or !$list.Current.IsEnabled){return $false}
-    $condition=New-Object System.Windows.Automation.PropertyCondition([System.Windows.Automation.AutomationElement]::ControlTypeProperty,[System.Windows.Automation.ControlType]::ListItem)
-    foreach($entry in $list.FindAll([System.Windows.Automation.TreeScope]::Descendants,$condition)){
-      if($entry.Current.Name.StartsWith($name+' ',[StringComparison]::Ordinal)){
+  try{
+    $null=Wait-Until {
+      $list=Find-Id $w 'RemoteConnections'
+      if(!$list -or !$list.Current.IsEnabled){return $false}
+      $condition=New-Object System.Windows.Automation.PropertyCondition([System.Windows.Automation.AutomationElement]::ControlTypeProperty,[System.Windows.Automation.ControlType]::ListItem)
+      foreach($entry in $list.FindAll([System.Windows.Automation.TreeScope]::Descendants,$condition)){
+        $title=Find-Id $entry 'RemoteConnectionName'
+        $id=$entry.Current.AutomationId
+        $matches=($title -and $title.Current.Name -ceq $name) -or
+          ($id.StartsWith('RemoteConnectionItem:',[StringComparison]::Ordinal) -and $id.EndsWith(':'+$name,[StringComparison]::Ordinal)) -or
+          $entry.Current.Name.StartsWith($name+' ',[StringComparison]::Ordinal)
+        if(!$matches){continue}
         $pattern=$entry.GetCurrentPattern([System.Windows.Automation.SelectionItemPattern]::Pattern)
         if(!$pattern.Current.IsSelected){$pattern.Select()}
         $detail=Find-Id $w 'RemoteSelectedName'
-        return ($detail -and $detail.Current.Name -eq $name)
+        $path=Find-Id $w 'RemoteUncPath'
+        return ($detail -and $detail.Current.Name -ceq $name -and $path -and $pattern.Current.IsSelected)
+      }
+      return $false
+    } "select connection $name" 65
+  }catch{
+    $status=Find-Id $w 'StatusText'
+    if($status){Write-Host "Connection selection status: $($status.Current.Name)"}
+    $list=Find-Id $w 'RemoteConnections'
+    if($list){
+      Write-Host "Connection list enabled: $($list.Current.IsEnabled)"
+      $condition=New-Object System.Windows.Automation.PropertyCondition([System.Windows.Automation.AutomationElement]::ControlTypeProperty,[System.Windows.Automation.ControlType]::ListItem)
+      foreach($entry in $list.FindAll([System.Windows.Automation.TreeScope]::Descendants,$condition)){
+        Write-Host "Connection item: $($entry.Current.AutomationId) / $($entry.Current.Name)"
       }
     }
-    return $false
-  } "select connection $name"
+    $detail=Find-Id $w 'RemoteSelectedName'
+    if($detail){Write-Host "Selected connection details: $($detail.Current.Name)"}
+    try{Save-WindowScreenshot $p 'remote-selection-failure'}catch{Write-Host 'Could not capture connection selection'}
+    throw
+  }
 }
 function Assert-RemoteEnabled($w,[string]$id,[bool]$expected){
   $null=Wait-Until {(Control $w $id $false).Current.IsEnabled -eq $expected} "$id enabled=$expected"
@@ -733,6 +764,14 @@ try{
   $viewport=(Control $w 'PageScroll' $false).Current.BoundingRectangle
   if($viewport.Bottom-$workspace.Bottom -gt 110 -or [Math]::Abs($workspace.Height-$preview.Height) -gt 4){throw "Browser workspace does not use the available vertical space: $workspace / $preview / $viewport"}
   Save-WindowScreenshot $p 'browser-compact' 820 560
+  $compactViewport=(Control $w 'PageScroll' $false).Current.BoundingRectangle
+  $scale=[WindowCapture]::GetDpiForWindow($p.MainWindowHandle)/96.0
+  if($compactViewport.Width/$scale -ge 625){
+    Assert-SingleActionRow $w @('OpenImage','CloseImage','BatchExtract')
+    $fileRect=(Control $w 'FileList' $false).Current.BoundingRectangle
+    $visibleHeight=[Math]::Min($compactViewport.Bottom,$fileRect.Bottom)-[Math]::Max($compactViewport.Top,$fileRect.Top)
+    if($visibleHeight/$scale -lt 48){throw "Compact browser leaves too little space for the file list: $visibleHeight pixels"}
+  }
   Assert-CompactActions $w @('MountImage','VerifyImage')
   Assert-CompactActions $w @('ExtractSelected','ExtractAll','OpenUnc','CopyUnc')
   Assert-PageSplit $w 'BrowserFilesHeading' 'BrowserPreviewHeading'
@@ -810,6 +849,9 @@ try{
   Navigate $w 'NavTools'
   Save-WindowScreenshot $p 'settings-light'
   Assert-CompactActions $w @('ThemeSystem','ThemeLight','ThemeDark')
+  $appearance=(Control $w 'AppearanceHeading' $false).Current.BoundingRectangle
+  $scale=[WindowCapture]::GetDpiForWindow($p.MainWindowHandle)/96.0
+  if($appearance.Width/$scale -ge 250){Assert-SingleActionRow $w @('ThemeSystem','ThemeLight','ThemeDark')}
   Assert-CompactActions $w @('RegisterMountMenu','RemoveMountMenu')
   $null=Assert-ControlWithinWindow $w 'ExplorerIntegrationDescription'
   Save-WindowScreenshot $p 'settings-compact' 820 560
@@ -1028,6 +1070,7 @@ try{
     }
   } 'saved WebDAV connection and independent cache settings'
   Select-RemoteProfile $w $remoteName
+  Save-WindowScreenshot $p 'remote-webdav-saved'
   $stored=Get-Content $remoteSettings -Raw
   if($stored.Contains($remotePassword)){throw 'Remote password persisted in plaintext'}
   $remotePath='\\afw$\dav\'+$remoteName
