@@ -65,6 +65,74 @@ function Assert-ControlWithinWindow($w,[string]$id,[bool]$visible=$true){
   return $r
 }
 
+# UI Automation reports physical pixels; use logical pixels for layout assertions.
+function Assert-CompactActions($w,[string[]]$ids){
+  $scale=[WindowCapture]::GetDpiForWindow($p.MainWindowHandle)/96.0
+  $rects=@()
+  foreach($id in $ids){
+    $r=Assert-ControlWithinWindow $w $id
+    $width=$r.Width/$scale
+    $height=$r.Height/$scale
+    if($width -gt 242 -or $height -lt 29 -or $height -gt 72){
+      throw "Unexpected action dimensions: $id ($width x $height DIP)"
+    }
+    $rects+=@([pscustomobject]@{Id=$id;Bounds=$r})
+  }
+  for($i=0;$i -lt $rects.Count;$i++){
+    for($j=$i+1;$j -lt $rects.Count;$j++){
+      $a=$rects[$i].Bounds;$b=$rects[$j].Bounds
+      $overlapX=[Math]::Min($a.Right,$b.Right)-[Math]::Max($a.Left,$b.Left)
+      $overlapY=[Math]::Min($a.Bottom,$b.Bottom)-[Math]::Max($a.Top,$b.Top)
+      if($overlapX -gt 2*$scale -and $overlapY -gt 2*$scale){
+        throw "Overlapping actions: $($rects[$i].Id) / $($rects[$j].Id)"
+      }
+      if([Math]::Abs($a.Top-$b.Top) -lt 3*$scale -and [Math]::Abs($a.Height-$b.Height) -gt 3*$scale){
+        throw "Different button heights on the same row: $($rects[$i].Id) / $($rects[$j].Id)"
+      }
+    }
+  }
+  Write-Host "PASS compact non-overlapping actions: $($ids -join ', ')"
+}
+function Assert-SingleActionRow($w,[string[]]$ids){
+  $scale=[WindowCapture]::GetDpiForWindow($p.MainWindowHandle)/96.0
+  $first=$null
+  foreach($id in $ids){
+    $r=Assert-ControlWithinWindow $w $id
+    if($first -and [Math]::Abs($r.Top-$first.Top) -gt 3*$scale){throw "Commands unnecessarily wrap to another row: $($ids -join ', ')"}
+    if(!$first){$first=$r}
+  }
+  Write-Host "PASS commands fit on one row: $($ids -join ', ')"
+}
+
+function Assert-FieldAction($w,[string]$fieldId,[string]$actionId){
+  $scale=[WindowCapture]::GetDpiForWindow($p.MainWindowHandle)/96.0
+  $f=Assert-ControlWithinWindow $w $fieldId
+  $a=Assert-ControlWithinWindow $w $actionId
+  $horizontal=$a.Left -ge $f.Right-2*$scale -or $f.Left -ge $a.Right-2*$scale
+  if($horizontal){
+    if([Math]::Abs($f.Bottom-$a.Bottom) -gt 7*$scale){
+      throw "Field and action bottoms are misaligned: $fieldId / $actionId ($f / $a)"
+    }
+  }elseif($a.Top -lt $f.Bottom-2*$scale -or [Math]::Abs($a.Left-$f.Left) -gt 4*$scale){
+    throw "Stacked field and action are misaligned: $fieldId / $actionId ($f / $a)"
+  }
+  if($a.Width/$scale -gt 242){throw "Oversized field action: $actionId"}
+  Write-Host "PASS field/action alignment: $fieldId / $actionId"
+}
+function Assert-PackedFields($w,[string]$first,[string]$second,[string]$hidden){
+  $scale=[WindowCapture]::GetDpiForWindow($p.MainWindowHandle)/96.0
+  $null=Wait-Until {
+    $a=Find-Id $w $first;$b=Find-Id $w $second;$c=Find-Id $w $hidden
+    if(!$a -or !$b -or $a.Current.IsOffscreen -or $b.Current.IsOffscreen -or ($c -and !$c.Current.IsOffscreen)){return}
+    $ar=$a.Current.BoundingRectangle;$br=$b.Current.BoundingRectangle
+    $gap=($br.Left-$ar.Right)/$scale
+    $ar.Width -gt 0 -and $br.Width -gt 0 -and $gap -ge -2 -and $gap -le 20 -and
+      [Math]::Abs($ar.Bottom-$br.Bottom) -le 5*$scale
+  } "compacted visible fields: $first / $second" 12
+  Write-Host "PASS hidden field leaves no empty column: $hidden"
+}
+
+
 function Assert-PageSplit($w,[string]$first,[string]$second){
   $null=Wait-Until {
     $v=(Control $w 'PageScroll' $false).Current.BoundingRectangle
@@ -387,22 +455,42 @@ function Set-RemotePassword($w,[string]$id,[string]$secret){
   Send-LiteralText $secret
 }
 function Select-RemoteProfile($w,[string]$name){
-  # Navigation and dialog dismissal finish asynchronously on the UI thread.
-  # Resolve the current list rather than retaining elements from an old page.
-  $null=Wait-Until {
-    $list=Find-Id $w 'RemoteConnections'
-    if(!$list -or !$list.Current.IsEnabled){return $false}
-    $condition=New-Object System.Windows.Automation.PropertyCondition([System.Windows.Automation.AutomationElement]::ControlTypeProperty,[System.Windows.Automation.ControlType]::ListItem)
-    foreach($entry in $list.FindAll([System.Windows.Automation.TreeScope]::Descendants,$condition)){
-      if($entry.Current.Name.StartsWith($name+' ',[StringComparison]::Ordinal)){
+  try{
+    $null=Wait-Until {
+      $list=Find-Id $w 'RemoteConnections'
+      if(!$list -or !$list.Current.IsEnabled){return $false}
+      $condition=New-Object System.Windows.Automation.PropertyCondition([System.Windows.Automation.AutomationElement]::ControlTypeProperty,[System.Windows.Automation.ControlType]::ListItem)
+      foreach($entry in $list.FindAll([System.Windows.Automation.TreeScope]::Descendants,$condition)){
+        $title=Find-Id $entry 'RemoteConnectionName'
+        $id=$entry.Current.AutomationId
+        $matches=($title -and $title.Current.Name -ceq $name) -or
+          ($id.StartsWith('RemoteConnectionItem:',[StringComparison]::Ordinal) -and $id.EndsWith(':'+$name,[StringComparison]::Ordinal)) -or
+          $entry.Current.Name.StartsWith($name+' ',[StringComparison]::Ordinal)
+        if(!$matches){continue}
         $pattern=$entry.GetCurrentPattern([System.Windows.Automation.SelectionItemPattern]::Pattern)
         if(!$pattern.Current.IsSelected){$pattern.Select()}
         $detail=Find-Id $w 'RemoteSelectedName'
-        return ($detail -and $detail.Current.Name -eq $name)
+        $path=Find-Id $w 'RemoteUncPath'
+        return ($detail -and $detail.Current.Name -ceq $name -and $path -and $pattern.Current.IsSelected)
+      }
+      return $false
+    } "select connection $name" 65
+  }catch{
+    $status=Find-Id $w 'StatusText'
+    if($status){Write-Host "Connection selection status: $($status.Current.Name)"}
+    $list=Find-Id $w 'RemoteConnections'
+    if($list){
+      Write-Host "Connection list enabled: $($list.Current.IsEnabled)"
+      $condition=New-Object System.Windows.Automation.PropertyCondition([System.Windows.Automation.AutomationElement]::ControlTypeProperty,[System.Windows.Automation.ControlType]::ListItem)
+      foreach($entry in $list.FindAll([System.Windows.Automation.TreeScope]::Descendants,$condition)){
+        Write-Host "Connection item: $($entry.Current.AutomationId) / $($entry.Current.Name)"
       }
     }
-    return $false
-  } "select connection $name"
+    $detail=Find-Id $w 'RemoteSelectedName'
+    if($detail){Write-Host "Selected connection details: $($detail.Current.Name)"}
+    try{Save-WindowScreenshot $p 'remote-selection-failure'}catch{Write-Host 'Could not capture connection selection'}
+    throw
+  }
 }
 function Assert-RemoteEnabled($w,[string]$id,[bool]$expected){
   $null=Wait-Until {(Control $w $id $false).Current.IsEnabled -eq $expected} "$id enabled=$expected"
@@ -558,6 +646,9 @@ try{
   $p=Start-Process $gui -ArgumentList @('--pack',('"'+"$root\source"+'"'),('"'+"$root\extra.txt"+'"')) -PassThru
   $w=Window $p 'SourceList'
   Save-WindowScreenshot $p 'create-columns'
+  Assert-CompactActions $w @('AddSourceFiles','AddSourceFolders','RemoveSources','ClearSources')
+  Assert-CompactActions $w @('CreateImage','ResetPack')
+  Assert-FieldAction $w 'PackOutput' 'ChooseOutput'
   Assert-PageSplit $w 'CreateSourceHeading' 'CreateOutputHeading'
   $null=Wait-Until {(Items $w 'SourceList').Count -eq 2} 'two selected sources'
   Assert-ListTextLayout $w 'SourceList' @('SourceName','SourceLocation')
@@ -590,8 +681,18 @@ try{
       Save-WindowScreenshot $p 'create-SquashFS-advanced'
       Assert-AdvancedLayout $w
       Save-WindowScreenshot $p 'create-advanced-compact' 820 560
+      Assert-CompactActions $w @('CreateImage','ResetPack')
       $null=Assert-ControlWithinWindow $w 'CreateImage'
       Save-WindowScreenshot $p 'create-advanced-restored'
+      $advanced.Collapse()
+    }
+    if($format -eq 'EROFS'){
+      $advanced=(Control $w 'AdvancedParameters').GetCurrentPattern([System.Windows.Automation.ExpandCollapsePattern]::Pattern)
+      $advanced.Expand()
+      $null=Show-Control $w 'PackWorkers'
+      $null=Show-Control $w 'PackTimestamp'
+      Save-WindowScreenshot $p 'create-EROFS-visible-parameters'
+      Assert-PackedFields $w 'PackWorkers' 'PackTimestamp' 'PackMemory'
       $advanced.Collapse()
     }
     Save-WindowScreenshot $p ('create-'+$format)
@@ -644,12 +745,35 @@ try{
   $null=Wait-Until {(Value $w 'FilePreview') -like '*second selected file*'} 'file preview'
   $null=Control $w 'ExtractSelected'
   Save-WindowScreenshot $p 'browser-preview'
+  Assert-CompactActions $w @('OpenImage','CloseImage','BatchExtract')
+  Assert-CompactActions $w @('MountImage','VerifyImage')
+  Assert-CompactActions $w @('ExtractSelected','ExtractAll','OpenUnc','CopyUnc')
+  Assert-FieldAction $w 'ArchivePath' 'UpDirectory'
+  Assert-FieldAction $w 'FileFilter' 'SearchSubtree'
+  $null=Wait-Until {
+    $item=(Items $w 'FileList') | Where-Object {$_.Current.Name -like 'extra.txt*'} | Select-Object -First 1
+    if(!$item){return}
+    $name=Find-Id $item 'ArchiveEntryName';$detail=Find-Id $item 'ArchiveEntryDetail'
+    if(!$name -or !$detail -or $name.Current.IsOffscreen -or $detail.Current.IsOffscreen){return}
+    $n=$name.Current.BoundingRectangle;$d=$detail.Current.BoundingRectangle
+    $name.Current.Name -eq 'extra.txt' -and $detail.Current.Name -match '^[0-9]+ B$' -and $d.Left -ge $n.Right-2
+  } 'file name and metadata in separate columns'
   Assert-PageSplit $w 'BrowserFilesHeading' 'BrowserPreviewHeading'
   $workspace=Assert-ControlWithinWindow $w 'FileList'
   $preview=Assert-ControlWithinWindow $w 'FilePreview'
   $viewport=(Control $w 'PageScroll' $false).Current.BoundingRectangle
   if($viewport.Bottom-$workspace.Bottom -gt 110 -or [Math]::Abs($workspace.Height-$preview.Height) -gt 4){throw "Browser workspace does not use the available vertical space: $workspace / $preview / $viewport"}
   Save-WindowScreenshot $p 'browser-compact' 820 560
+  $compactViewport=(Control $w 'PageScroll' $false).Current.BoundingRectangle
+  $scale=[WindowCapture]::GetDpiForWindow($p.MainWindowHandle)/96.0
+  if($compactViewport.Width/$scale -ge 625){
+    Assert-SingleActionRow $w @('OpenImage','CloseImage','BatchExtract')
+    $fileRect=(Control $w 'FileList' $false).Current.BoundingRectangle
+    $visibleHeight=[Math]::Min($compactViewport.Bottom,$fileRect.Bottom)-[Math]::Max($compactViewport.Top,$fileRect.Top)
+    if($visibleHeight/$scale -lt 48){throw "Compact browser leaves too little space for the file list: $visibleHeight pixels"}
+  }
+  Assert-CompactActions $w @('MountImage','VerifyImage')
+  Assert-CompactActions $w @('ExtractSelected','ExtractAll','OpenUnc','CopyUnc')
   Assert-PageSplit $w 'BrowserFilesHeading' 'BrowserPreviewHeading'
   foreach($id in @('MountImage','ExtractSelected','ExtractAll')){
     if((Control $w $id).Current.IsOffscreen){throw "Compact window action is offscreen: $id"}
@@ -693,12 +817,17 @@ try{
   Save-WindowScreenshot $p 'mounted'
   Assert-PageSplit $w 'MountOptionsHeading' 'MountedListHeading'
   Save-WindowScreenshot $p 'mounted-wide' 1600 850
+  Assert-CompactActions $w @('MountOtherImage')
+  Assert-CompactActions $w @('OpenMountedImage','UnmountImage')
+  Assert-FieldAction $w 'DriveChoice' 'MountOtherImage'
   Assert-PageSplit $w 'MountOptionsHeading' 'MountedListHeading'
   Save-WindowScreenshot $p 'mounted-narrow' 640 760
   Assert-PageSplit $w 'MountOptionsHeading' 'MountedListHeading'
   Assert-ListTextLayout $w 'MountedList' @('MountedDrive','MountedSource')
   if((Find-Id (Items $w 'MountedList')[0] 'MountedDrive').Current.Name -notlike ('*'+[IO.Path]::GetFileName($image))){throw 'Mounted archive name is not visible in the primary row'}
   Save-WindowScreenshot $p 'mounted-compact' 820 560
+  Assert-CompactActions $w @('MountOtherImage')
+  Assert-CompactActions $w @('OpenMountedImage','UnmountImage')
   Assert-PageSplit $w 'MountOptionsHeading' 'MountedListHeading'
   Assert-ListTextLayout $w 'MountedList' @('MountedDrive','MountedSource')
   foreach($id in @('MountOtherImage','OpenMountedImage','UnmountImage')){$null=Assert-ControlWithinWindow $w $id}
@@ -719,6 +848,11 @@ try{
   Save-WindowScreenshot $p 'mount-empty'
   Navigate $w 'NavTools'
   Save-WindowScreenshot $p 'settings-light'
+  Assert-CompactActions $w @('ThemeSystem','ThemeLight','ThemeDark')
+  $appearance=(Control $w 'AppearanceHeading' $false).Current.BoundingRectangle
+  $scale=[WindowCapture]::GetDpiForWindow($p.MainWindowHandle)/96.0
+  if($appearance.Width/$scale -ge 250){Assert-SingleActionRow $w @('ThemeSystem','ThemeLight','ThemeDark')}
+  Assert-CompactActions $w @('RegisterMountMenu','RemoveMountMenu')
   $null=Assert-ControlWithinWindow $w 'ExplorerIntegrationDescription'
   Save-WindowScreenshot $p 'settings-compact' 820 560
   Assert-PageSplit $w 'AppearanceHeading' 'ExplorerHeading'
@@ -730,6 +864,8 @@ try{
   Save-WindowScreenshot $p 'browser-dark'
   Navigate $w 'NavUnc'
   Save-WindowScreenshot $p 'unc-columns'
+  Assert-CompactActions $w @('ApplyUnc','StartUnc','StopUnc')
+  Assert-FieldAction $w 'UncRoot' 'BrowseUncRoot'
   Assert-PageSplit $w 'UncLocationHeading' 'UncPolicyHeading'
   $scroll=(Control $w 'PageScroll').GetCurrentPattern([System.Windows.Automation.ScrollPattern]::Pattern)
   if($scroll.Current.VerticallyScrollable){$scroll.SetScrollPercent(-1,0)}
@@ -754,6 +890,7 @@ try{
   }
   Save-WindowScreenshot $p 'unc-alias-editor'
   Save-WindowScreenshot $p 'unc-compact' 820 560
+  Assert-CompactActions $w @('ApplyUnc','StartUnc','StopUnc')
   foreach($id in @('ApplyUnc','StartUnc','StopUnc')){$null=Assert-ControlWithinWindow $w $id}
   Save-WindowScreenshot $p 'unc-restored'
   Invoke-Control $w 'ApplyUnc'
@@ -793,10 +930,13 @@ try{
   Assert-PageSplit $w 'DeviceListHeading' 'DeviceOptionsHeading'
   foreach($id in @('DeviceMtp','DeviceAdb','DeviceAdbRoot','AdbPort','DeviceList','OpenMtp','OpenAdb','OpenAdbRoot')){$null=Assert-ControlWithinWindow $w $id $false}
   Save-WindowScreenshot $p 'devices-wide' 1600 850
+  Assert-CompactActions $w @('OpenMtp','OpenAdb','OpenAdbRoot')
+  Assert-CompactActions $w @('RefreshDevices','OpenDevice','ApplyDevices')
   Assert-PageSplit $w 'DeviceListHeading' 'DeviceOptionsHeading'
   Save-WindowScreenshot $p 'devices-narrow' 640 760
   Assert-PageSplit $w 'DeviceListHeading' 'DeviceOptionsHeading'
   Save-WindowScreenshot $p 'devices-compact' 820 560
+  Assert-CompactActions $w @('RefreshDevices','OpenDevice','ApplyDevices')
   Assert-PageSplit $w 'DeviceListHeading' 'DeviceOptionsHeading'
   foreach($id in @('OpenMtp','OpenAdb','OpenAdbRoot','RefreshDevices','OpenDevice','ApplyDevices')){$null=Assert-ControlWithinWindow $w $id $false}
   Save-WindowScreenshot $p 'devices-restored'
@@ -833,6 +973,7 @@ try{
   if(Find-Id $w 'RemoteName'){throw 'Connection editor opened without an explicit edit action'}
   $null=Assert-ControlWithinWindow $w 'RemoteEmptyDetails'
   Save-WindowScreenshot $p 'remote-empty'
+  Assert-CompactActions $w @('RemoteNew','RemoteOpenReadRoot','RemoteOpenWriteRoot')
   $remoteName='ui-remote-'+[guid]::NewGuid().ToString('N').Substring(0,8)
   $s3Name='ui-s3-'+[guid]::NewGuid().ToString('N').Substring(0,8)
   $remotePassword='ui-test-'+[guid]::NewGuid().ToString('N')
@@ -865,6 +1006,7 @@ try{
   $expectedComplete=if($Language -eq 'zh-CN'){'已完成'}else{'Completed'}
   Invoke-Control $w 'RemoteNew'
   Save-WindowScreenshot $p 'remote-editor-columns'
+  Assert-CompactActions $w @('RemoteSave','RemoteTest','RemoteCancel')
   Assert-PageSplit $w 'RemoteGeneralHeading' 'RemoteAuthHeading'
   Assert-RemoteEnabled $w 'RemoteSave' $false
   Assert-RemoteEnabled $w 'RemoteTest' $false
@@ -913,6 +1055,7 @@ try{
   if($scroll.Current.VerticallyScrollable){$scroll.SetScrollPercent(-1,0)}
   Save-WindowScreenshot $p 'remote-webdav-editor'
   Save-WindowScreenshot $p 'remote-editor-compact' 820 560
+  Assert-CompactActions $w @('RemoteSave','RemoteTest','RemoteCancel')
   foreach($id in @('RemoteSave','RemoteTest','RemoteCancel')){$null=Assert-ControlWithinWindow $w $id}
   $feedback=Assert-ControlWithinWindow $w 'RemoteTestStatus'
   $viewport=Assert-ControlWithinWindow $w 'PageScroll'
@@ -927,6 +1070,7 @@ try{
     }
   } 'saved WebDAV connection and independent cache settings'
   Select-RemoteProfile $w $remoteName
+  Save-WindowScreenshot $p 'remote-webdav-saved'
   $stored=Get-Content $remoteSettings -Raw
   if($stored.Contains($remotePassword)){throw 'Remote password persisted in plaintext'}
   $remotePath='\\afw$\dav\'+$remoteName
@@ -1045,11 +1189,14 @@ try{
   Save-WindowScreenshot $p 'remote-connections-overview'
   Assert-PageSplit $w 'RemoteListHeading' 'RemoteSelectedName'
   Save-WindowScreenshot $p 'remote-overview-wide' 1600 850
+  Assert-CompactActions $w @('RemoteOpen','RemoteEdit','RemoteCopyPath','RemoteRemove')
+  Assert-CompactActions $w @('RemoteNew','RemoteOpenReadRoot','RemoteOpenWriteRoot')
   Assert-PageSplit $w 'RemoteListHeading' 'RemoteSelectedName'
   Save-WindowScreenshot $p 'remote-overview-narrow' 640 760
   Assert-PageSplit $w 'RemoteListHeading' 'RemoteSelectedName'
   Assert-ListTextLayout $w 'RemoteConnections' @('RemoteConnectionName','RemoteConnectionEndpoint')
   Save-WindowScreenshot $p 'remote-overview-compact' 820 560
+  Assert-CompactActions $w @('RemoteNew','RemoteOpenReadRoot','RemoteOpenWriteRoot')
   Assert-PageSplit $w 'RemoteListHeading' 'RemoteSelectedName'
   foreach($id in @('RemoteOpen','RemoteEdit','RemoteCopyPath','RemoteRemove','RemoteUncPath')){$null=Assert-ControlWithinWindow $w $id $false}
   Assert-ListTextLayout $w 'RemoteConnections' @('RemoteConnectionName','RemoteConnectionEndpoint')
