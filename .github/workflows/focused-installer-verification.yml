@@ -1,7 +1,7 @@
 name: Focused installer verification
 on:
   push:
-    branches: ['ci/ui-installer-validation']
+    branches: [ci/ui-installer-validation]
 permissions:
   contents: read
   actions: read
@@ -11,50 +11,69 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - runner: windows-2025
-            arch: x86
-          - runner: windows-11-arm
-            arch: arm64
+          - arch: x64
+            runner: windows-2025
+          - arch: x86
+            runner: windows-2025
+          - arch: arm64
+            runner: windows-11-arm
     runs-on: ${{ matrix.runner }}
-    timeout-minutes: 20
+    timeout-minutes: 30
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@v6
       - uses: actions/download-artifact@v8
         with:
-          name: WinArchiveFSPro-windows-${{ matrix.arch }}
-          path: artifacts
+          name: WinArchiveFSPro-test-build-${{ matrix.arch }}
+          path: artifacts/dist-${{ matrix.arch }}
           run-id: 47387185400
           github-token: ${{ github.token }}
       - uses: ./.github/actions/install-winfsp
         with:
           architecture: ${{ matrix.arch }}
-      - name: Inspect installer
+      - uses: actions/cache@v6
+        with:
+          path: artifacts/nsis/nsis-3.13-setup.exe
+          key: archivefs-nsis-3.13-DB9A1038BBC0E53FEF24F423FD609979BD578E942F1BE1198DB186D1C42652A3
+      - name: Prepare desktop
         shell: pwsh
+        run: ./scripts/prepare-ci-desktop.ps1
+      - name: Build and verify installer
+        shell: pwsh
+        env:
+          ARCH: ${{ matrix.arch }}
         run: |
-          $arch='${{ matrix.arch }}'
-          $p=Start-Process "artifacts/WinArchiveFSPro-Setup-$arch.exe" -ArgumentList '/S','/LANG=1033' -PassThru -Wait
-          Get-ChildItem $env:TEMP -Filter 'WinArchiveFSPro-setup-*.log' | ForEach-Object {
-            Write-Host $_.FullName
-            Get-Content $_.FullName
-          }
-          if($p.ExitCode){
-            $root=if($arch -eq 'x86'){[Environment]::GetEnvironmentVariable('ProgramFiles(x86)')}else{[Environment]::GetEnvironmentVariable('ProgramFiles')}
-            $install=Join-Path $root 'WinArchiveFSPro'
-            $app=Join-Path $install 'app'
-            Write-Host "Installation root: $install"
-            Get-ChildItem -LiteralPath $install -Force | Format-Table Name,Length
-            Get-ChildItem -LiteralPath $app -Force | Where-Object {$_.Name -match 'winsqfs-shell|archivefs.exe|vcruntime|msvcp|WinArchiveFSPro.exe'} | Format-Table Name,Length
-            $dist=Resolve-Path "artifacts/dist-$arch"
-            foreach($file in Get-ChildItem -LiteralPath $dist -File -Recurse -Force){
-              if($file.Name -like 'winsqfs-shell-*.dll'){continue}
-              $rel=$file.FullName.Substring($dist.Path.Length+1)
-              if(!(Test-Path -LiteralPath (Join-Path $app $rel))){Write-Host "Missing: $rel"}
-            }
-            if(Test-Path (Join-Path $app 'archivefs.exe')){
-              & (Join-Path $app 'archivefs.exe') --version
-              Write-Host "CLI version exit: $LASTEXITCODE"
-              & (Join-Path $app 'archivefs.exe') --lang en-US mount-menu enable
-              Write-Host "Mount menu exit: $LASTEXITCODE"
-            }
-            throw "Installation returned $($p.ExitCode)"
-          }
+          $ErrorActionPreference='Stop'
+          $arch=$env:ARCH
+          $nsis=./scripts/install-nsis.ps1
+          $props=([xml](Get-Content Directory.Build.props -Raw)).Project.PropertyGroup
+          & $nsis "/DPRODUCT_VERSION=$($props.Version)" "/DWINFSP_MIN_VERSION=$($props.WinFspRuntimeVersion).0" "/DPRODUCT_ARCH=$arch" "/DDIST_DIR=..\artifacts\dist-$arch" installer/WinArchiveFSPro.nsi
+          if($LASTEXITCODE){throw "NSIS exited $LASTEXITCODE"}
+          $setup=(Get-ChildItem artifacts -Filter '*.exe' -File | Where-Object Name -Like '*Setup*' | Select-Object -First 1).FullName
+          if(!$setup){$setup=(Get-ChildItem installer -Filter '*.exe' -File | Where-Object Name -Like '*Setup*' | Select-Object -First 1).FullName}
+          if(!$setup){throw 'Setup missing'}
+          $p=Start-Process $setup -ArgumentList '/S','/LANG=1033' -Wait -PassThru
+          if($p.ExitCode){throw "Installation exited $($p.ExitCode)"}
+          $view=if($arch -eq 'x86'){'Registry32'}else{'Registry64'}
+          $reg=[Microsoft.Win32.RegistryKey]::OpenBaseKey([Microsoft.Win32.RegistryHive]::LocalMachine,[Microsoft.Win32.RegistryView]::$view)
+          try{
+            $key=$reg.OpenSubKey('Software\WinArchiveFSPro')
+            if(!$key){throw 'Installation registry key missing'}
+            $install=$key.GetValue('InstallDir')
+            $key.Dispose()
+          }finally{$reg.Dispose()}
+          if(!$install){throw 'Installation directory missing'}
+          Write-Host "Installed at $install"
+          ./tests/distribution.ps1 -AppDirectory "$install/app" -Version $props.Version
+          ./tests/active-install-update.ps1 -Setup $setup -InstallDirectory $install -Distribution "artifacts/dist-$arch" -RegistryView $view
+      - name: Setup diagnostics
+        if: always()
+        shell: pwsh
+        run: Get-ChildItem $env:TEMP -Filter 'WinArchiveFSPro-setup-*.log' | ForEach-Object { Write-Host $_.FullName; Get-Content $_.FullName }
+      - uses: actions/upload-artifact@v7
+        if: success()
+        with:
+          name: Verified-installer-${{ matrix.arch }}
+          path: |
+            artifacts/*Setup*.exe
+            installer/*Setup*.exe
+          if-no-files-found: error
