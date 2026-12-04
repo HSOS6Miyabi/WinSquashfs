@@ -37,4 +37,24 @@ jobs:
             Write-Host $_.FullName
             Get-Content $_.FullName
           }
-          if($p.ExitCode){throw "Installation returned $($p.ExitCode)"}
+          if($p.ExitCode){
+            $root=if($arch -eq 'x86'){[Environment]::GetEnvironmentVariable('ProgramFiles(x86)')}else{[Environment]::GetEnvironmentVariable('ProgramFiles')}
+            $install=Join-Path $root 'WinArchiveFSPro'
+            $app=Join-Path $install 'app'
+            Write-Host "Installation root: $install"
+            Get-ChildItem -LiteralPath $install -Force | Format-Table Name,Length
+            Get-ChildItem -LiteralPath $app -Force | Where-Object {$_.Name -match 'winsqfs-shell|archivefs.exe|vcruntime|msvcp|WinArchiveFSPro.exe'} | Format-Table Name,Length
+            $dist=Resolve-Path "artifacts/dist-$arch"
+            foreach($file in Get-ChildItem -LiteralPath $dist -File -Recurse -Force){
+              if($file.Name -like 'winsqfs-shell-*.dll'){continue}
+              $rel=$file.FullName.Substring($dist.Path.Length+1)
+              if(!(Test-Path -LiteralPath (Join-Path $app $rel))){Write-Host "Missing: $rel"}
+            }
+            if(Test-Path (Join-Path $app 'archivefs.exe')){
+              & (Join-Path $app 'archivefs.exe') --version
+              Write-Host "CLI version exit: $LASTEXITCODE"
+              & (Join-Path $app 'archivefs.exe') --lang en-US mount-menu enable
+              Write-Host "Mount menu exit: $LASTEXITCODE"
+            }
+            throw "Installation returned $($p.ExitCode)"
+          }
