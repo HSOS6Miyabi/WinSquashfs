@@ -13,7 +13,7 @@
 | WebDAV、S3、FTP、FTPS、SFTP、SCP | 已完成 | GitHub Actions `47050606540`：六种协议服务器测试、Windows 挂载和三架构中英文远程连接界面自动测试通过；S3 严格 Path-style、区域留空的 SigV4 兼容签名、可配置 Multipart Upload 与详细授权错误测试通过 |
 | 远程缓存、恢复与服务器端复制 | 已完成 | GitHub Actions `47050606540`：缓存策略、恢复、冲突处理、S3 Multipart Upload 和资源管理器服务器端复制通过；ODX/S3 条件服务器端复制专项 `47050606595` 通过 |
 | ADB 协议与 UNC 集成 | 已完成 | GitHub Actions `47050606540`：ADB/Root UNC、Unicode、并发读取和嵌套镜像测试通过；Android adbd 模拟器专项 `47042996204` 的批量属性读取、2,000 项目录枚举和长路径测试通过 |
-| WinUI 中英文界面与常规 DPI | 待测试 | 正在验证浏览区域自适应高度、源文件和挂载名称显示、目录别名、设备连接设置及本地化，以及中英文和三架构界面回归 |
+| WinUI 中英文界面与常规 DPI | 已完成 | GitHub Actions `47387185400`：x64、x86、ARM64 中英文归档与远程连接界面交互测试通过；检查浏览区域、源文件名称、挂载、目录别名、设备设置、本地化、空状态及不同窗口尺寸；安装向导欢迎页截图检查通过 |
 | Windows 11 资源管理器一级菜单 | 已完成 | GitHub Actions `47050606540`：ARM64 Windows 11 原生一级菜单、实际挂载、读取和卸载测试通过 |
 | NSIS 安装、升级、卸载与发行包 | 待测试 | `47380538545` 的 x86 运行中覆盖安装已通过；等待单实例卸载、跨版本升级及 ARM64 安装回归 |
 | UNC 内核组件 | 已完成 | GitHub Actions `47050606540` 的托管 ARM64 内核集成通过；专项 `46935392351` 覆盖 x64、x86、ARM64 三架构驱动构建和别名解析 |
@@ -30,8 +30,8 @@
 
 ## 当前主分支验证
 
-- 安装、升级与卸载专项仍需完成当前主分支回归；运行记录见 [GitHub Actions #430](https://github.com/HSOS6Miyabi/WinSquashfs/actions/runs/47380538545)。
-- 最近一次完成三架构界面回归：[GitHub Actions #430](https://github.com/HSOS6Miyabi/WinSquashfs/actions/runs/47380538545)。本轮已复查界面截图并调整浏览区域、文件名称、设备管理和目录别名，正在重新验证。托管测试桌面为 96 DPI；实体设备及混合 DPI 需要专用测试环境。
+- 当前安装、升级与卸载专项尚待完成：[三架构安装验证](https://github.com/HSOS6Miyabi/WinSquashfs/actions/runs/47391411352)使用 #433 已构建的程序及主分支安装脚本 `710440f38548946126252c2d1dbf5dd44245afe0`。
+- 最近一次完成三架构界面回归：[GitHub Actions #433](https://github.com/HSOS6Miyabi/WinSquashfs/actions/runs/47387185400)，产品提交 `afa2624f418fad18b68451bbf8392e7a6ee49a0f`。三架构中英文归档和远程连接界面交互测试全部通过。实际界面截图：[x64](https://github.com/HSOS6Miyabi/WinSquashfs/actions/runs/47387185400/artifacts/15868749114)、[x86](https://github.com/HSOS6Miyabi/WinSquashfs/actions/runs/47387185400/artifacts/15870472026)、[ARM64](https://github.com/HSOS6Miyabi/WinSquashfs/actions/runs/47387185400/artifacts/15871030542)。检查包括常规窗口、820 × 560 紧凑窗口及 x64 1600 × 850 宽窗口。托管测试桌面为 96 DPI；实体设备及混合 DPI 需要专用测试环境。
 - 以下完整回归结果对应此前已测试的产品提交。
 
 - 已完成完整回归的产品代码提交：`41f099eea7a4d148dacf9fd9142d5519effabc09`。
