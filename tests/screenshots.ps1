@@ -64,10 +64,52 @@ public static class WindowCapture {
     [DllImport("user32.dll")] public static extern IntPtr GetWindowDpiAwarenessContext(IntPtr h);
     [DllImport("user32.dll")] public static extern bool AreDpiAwarenessContextsEqual(IntPtr first, IntPtr second);
     [DllImport("user32.dll")] public static extern uint GetDpiForWindow(IntPtr h);
+    [StructLayout(LayoutKind.Sequential, CharSet=CharSet.Unicode)]
+    public struct DisplayMode {
+        [MarshalAs(UnmanagedType.ByValTStr, SizeConst=32)] public string DeviceName;
+        public ushort SpecVersion, DriverVersion, Size, DriverExtra;
+        public uint Fields;
+        public int X, Y;
+        public uint Orientation, FixedOutput;
+        public short Color, Duplex, YResolution, TTOption, Collate;
+        [MarshalAs(UnmanagedType.ByValTStr, SizeConst=32)] public string FormName;
+        public ushort LogPixels;
+        public uint BitsPerPixel, Width, Height, DisplayFlags, Frequency;
+        public uint ICMMethod, ICMIntent, MediaType, DitherType, Reserved1, Reserved2, PanningWidth, PanningHeight;
+    }
+    [DllImport("user32.dll", CharSet=CharSet.Unicode)]
+    private static extern bool EnumDisplaySettings(string device, int mode, ref DisplayMode settings);
+    [DllImport("user32.dll", CharSet=CharSet.Unicode)]
+    private static extern int ChangeDisplaySettings(ref DisplayMode settings, uint flags);
+    private static DisplayMode NewMode(){
+        return new DisplayMode { Size=(ushort)Marshal.SizeOf(typeof(DisplayMode)) };
+    }
+    public static string TryExpandDesktop(){
+        var current=NewMode();
+        if(!EnumDisplaySettings(null,-1,ref current))return "Current display mode unavailable";
+        if(current.Width>=1600&&current.Height>=900)return "Display already supports wide captures";
+        var modes=new System.Collections.Generic.List<DisplayMode>();
+        for(int i=0;i<1024;i++){
+            var m=NewMode();
+            if(!EnumDisplaySettings(null,i,ref m))break;
+            if(m.Width>=1600&&m.Height>=900&&m.Width<=2560&&m.Height<=1440&&m.BitsPerPixel==current.BitsPerPixel)modes.Add(m);
+        }
+        modes.Sort((a,b)=>(a.Width*a.Height).CompareTo(b.Width*b.Height));
+        foreach(var candidate in modes){
+            var m=candidate;
+            if(ChangeDisplaySettings(ref m,2)==0&&ChangeDisplaySettings(ref m,0)==0)
+                return "Changed display to "+m.Width+" x "+m.Height;
+        }
+        return "No supported wide display mode; current "+current.Width+" x "+current.Height;
+    }
 }
 '@
 }
 if([WindowCapture]::SetThreadDpiAwarenessContext([IntPtr](-4)) -eq [IntPtr]::Zero){throw 'Cannot set per-monitor DPI awareness for screenshot capture'}
+if($env:GITHUB_ACTIONS -eq 'true' -and $env:RUNNER_ENVIRONMENT -eq 'github-hosted'){
+    Write-Host ([WindowCapture]::TryExpandDesktop())
+    Start-Sleep -Milliseconds 300
+}
 $script:ScreenshotDir=Join-Path (Split-Path -Parent $PSScriptRoot) 'artifacts\screenshots'
 New-Item -ItemType Directory -Force $script:ScreenshotDir | Out-Null
 
@@ -104,8 +146,12 @@ function Save-WindowScreenshot($process,[string]$name,[int]$width=1200,[int]$hei
     $h=$process.MainWindowHandle
     if($h -eq [IntPtr]::Zero){throw "Window handle is missing: $name"}
     $area=$screen.WorkingArea
+    $requestedWidth=$width;$requestedHeight=$height
     $width=[Math]::Min($width,$area.Width)
     $height=[Math]::Min($height,$area.Height)
+    if($width -ne $requestedWidth -or $height -ne $requestedHeight){
+        Write-Host "Capture $name limited by display working area: requested ${requestedWidth}x${requestedHeight}; actual ${width}x${height}"
+    }
     $deadline=[DateTime]::UtcNow.AddSeconds(8)
     do{
         if(![WindowCapture]::SetWindowPos($h,[IntPtr](-1),$area.Left,$area.Top,$width,$height,0x0040)){

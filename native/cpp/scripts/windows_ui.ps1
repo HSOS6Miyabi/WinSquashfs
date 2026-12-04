@@ -831,6 +831,8 @@ try{
   Navigate $w 'NavRemote'
   $null=Control $w 'RemoteNew'
   if(Find-Id $w 'RemoteName'){throw 'Connection editor opened without an explicit edit action'}
+  $null=Assert-ControlWithinWindow $w 'RemoteEmptyDetails'
+  Save-WindowScreenshot $p 'remote-empty'
   $remoteName='ui-remote-'+[guid]::NewGuid().ToString('N').Substring(0,8)
   $s3Name='ui-s3-'+[guid]::NewGuid().ToString('N').Substring(0,8)
   $remotePassword='ui-test-'+[guid]::NewGuid().ToString('N')

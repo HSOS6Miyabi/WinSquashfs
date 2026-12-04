@@ -120,6 +120,10 @@ LangString StopInstances ${LANG_ENGLISH} "Stopping running WinArchiveFSPro insta
 LangString StopInstances ${LANG_SIMPCHINESE} "正在停止 WinArchiveFSPro 实例……"
 LangString StopInstancesError ${LANG_ENGLISH} "Could not stop all installed WinArchiveFSPro processes. See the setup log."
 LangString StopInstancesError ${LANG_SIMPCHINESE} "无法停止所有已安装的 WinArchiveFSPro 进程。请查看安装日志。"
+LangString CopyApplicationFiles ${LANG_ENGLISH} "Updating application files..."
+LangString CopyApplicationFiles ${LANG_SIMPCHINESE} "正在更新应用程序文件……"
+LangString CopyApplicationError ${LANG_ENGLISH} "Unable to update application files. See the WinArchiveFSPro-setup-files.log in your temporary folder."
+LangString CopyApplicationError ${LANG_SIMPCHINESE} "无法更新应用程序文件。请查看临时目录中的 WinArchiveFSPro-setup-files.log。"
 !macro StopInstalledInstances
   ${If} ${FileExists} "$INSTDIR\app\*.*"
     DetailPrint "$(StopInstances)"
@@ -342,11 +346,29 @@ Section "WinArchiveFSPro"
   Delete /REBOOTOK "$INSTDIR\app\winsqfs-shell-*.dll"
   ClearErrors
 
+  ; Stage the payload so identical shared runtime DLLs never need rewriting.
+  InitPluginsDir
+  SetOutPath "$PLUGINSDIR\payload"
   File /r /x "winsqfs-shell-*.dll" "${DIST_DIR}\*"
   ${If} ${Errors}
     SetErrorLevel 1
     Quit
   ${EndIf}
+  SetOutPath "$PLUGINSDIR"
+  File /oname=install-payload.ps1 "install-payload.ps1"
+  StrCpy $0 "$SYSDIR\WindowsPowerShell\v1.0\powershell.exe"
+  IfFileExists "$WINDIR\Sysnative\WindowsPowerShell\v1.0\powershell.exe" 0 +2
+    StrCpy $0 "$WINDIR\Sysnative\WindowsPowerShell\v1.0\powershell.exe"
+  DetailPrint "$(CopyApplicationFiles)"
+  ClearErrors
+  ExecWait '"$0" -NoLogo -NoProfile -NonInteractive -ExecutionPolicy Bypass -File "$PLUGINSDIR\install-payload.ps1" -Source "$PLUGINSDIR\payload" -Destination "$INSTDIR\app"' $1
+  ${If} ${Errors}
+  ${OrIf} $1 != 0
+    MessageBox MB_ICONSTOP "$(CopyApplicationError)" /SD IDOK
+    SetErrorLevel 1
+    Quit
+  ${EndIf}
+  SetOutPath "$INSTDIR\app"
   ClearErrors
   shell_filename:
   GetTempFileName $0 "$INSTDIR\app"

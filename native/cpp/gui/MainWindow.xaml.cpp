@@ -983,11 +983,16 @@ void MainWindow::remote_page(){
     Expander advanced;identify(advanced,L"RemoteMaintenance");advanced.Header(box_value(tr(L"Maintenance and recovery",L"维护与恢复")));
     advanced.HorizontalAlignment(HorizontalAlignment::Stretch);advanced.HorizontalContentAlignment(HorizontalAlignment::Stretch);
     advanced.Content(maintenance);details.Children().Append(advanced);
-    auto card=remote_card(details);children.Append(split_page(remote_card(saved),card));
-    auto refresh=[this,profiles,card,title,subtitle,path,summary,copy_group,copy,retry,copy_from,copy_to,retry_path,advanced](int i){
+    auto card=remote_card(details);
+    auto empty=panel();empty.Children().Append(label(tr(L"Connection details",L"连接详情"),18));
+    empty.Children().Append(identify(label(tr(L"Select a saved connection or create a new one to access remote files.",L"选择已保存的连接，或新建连接以访问远程文件。")),L"RemoteEmptyDetails"));
+    auto empty_card=remote_card(empty);auto right=panel();right.Children().Append(card);right.Children().Append(empty_card);
+    children.Append(split_page(remote_card(saved),right));
+    auto refresh=[this,profiles,card,empty_card,title,subtitle,path,summary,copy_group,copy,retry,copy_from,copy_to,retry_path,advanced](int i){
         remote_selection_=i;
         bool valid=i>=0&&static_cast<std::size_t>(i)<profiles->size();
         card.Visibility(valid?Visibility::Visible:Visibility::Collapsed);
+        empty_card.Visibility(valid?Visibility::Collapsed:Visibility::Visible);
         if(!valid)return;
         auto const& p=profiles->at(i);
         title.Text(text(p.name));subtitle.Text(remote_protocol_title(p.protocol)+L"  |  "+text(p.endpoint)+L"\n"+text(p.root));

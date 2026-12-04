@@ -15,9 +15,12 @@ New-Item -ItemType Directory -Force "$testRoot\source"|Out-Null
 $processes=@()
 $lock=$null
 $secondLock=$null
+$runtimeLock=$null
 function Write-SetupDiagnostics {
-    $log=Join-Path $env:TEMP 'WinArchiveFSPro-setup-stop.log'
-    if(Test-Path $log){Get-Content -LiteralPath $log | Select-Object -Last 100 | Write-Host}
+    foreach($name in @('WinArchiveFSPro-setup-stop.log','WinArchiveFSPro-setup-files.log')){
+        $log=Join-Path $env:TEMP $name
+        if(Test-Path $log){Get-Content -LiteralPath $log | Select-Object -Last 100 | Write-Host}
+    }
 }
 function Invoke-Setup([string]$exe,[string[]]$arguments){
     $proc=Start-Process -FilePath $exe -ArgumentList $arguments -PassThru -Wait
@@ -84,6 +87,10 @@ try{
     # Deny write/delete sharing to reproduce an in-use in-process extension
     # without terminating Explorer or relying on its COM cache lifetime.
     $lock=[IO.File]::Open($original,[IO.FileMode]::Open,[IO.FileAccess]::Read,[IO.FileShare]::Read)
+    $runtime=Get-ChildItem -LiteralPath $app -Filter 'vcruntime*.dll' -File | Select-Object -First 1
+    if(!$runtime){throw 'Packaged application runtime DLL is missing'}
+    $runtimeHash=(Get-FileHash -LiteralPath $runtime.FullName -Algorithm SHA256).Hash
+    $runtimeLock=[IO.File]::Open($runtime.FullName,[IO.FileMode]::Open,[IO.FileAccess]::Read,[IO.FileShare]::Read)
 
     $gui=Start-ActiveGui
     $processes+=@($gui)
@@ -120,7 +127,9 @@ try{
     if((Get-FileHash -LiteralPath $updated -Algorithm SHA256).Hash -ne $hash){throw 'New shell DLL does not match packaged contents'}
     if(!$lock.CanRead){throw 'Original shell lock unexpectedly released'}
     $lock.Dispose();$lock=$null
-    Write-Host 'PASS same-version reinstall with running GUI, UNC agent, mounted volume and locked shell DLL'
+    if((Get-FileHash -LiteralPath $runtime.FullName -Algorithm SHA256).Hash -ne $runtimeHash){throw 'Identical runtime DLL changed during reinstall'}
+    $runtimeLock.Dispose();$runtimeLock=$null
+    Write-Host 'PASS same-version reinstall with running GUI, UNC agent, mounted volume and locked shell/runtime DLLs'
     # Leave the application open and the new shell extension locked during uninstall.
     $secondLock=[IO.File]::Open($updated,[IO.FileMode]::Open,[IO.FileAccess]::Read,[IO.FileShare]::Read)
     $gui=Start-ActiveGui
@@ -136,6 +145,7 @@ try{
 }finally{
     if($lock){$lock.Dispose()}
     if($secondLock){$secondLock.Dispose()}
+    if($runtimeLock){$runtimeLock.Dispose()}
     foreach($proc in $processes){
         try{if(!$proc.HasExited){$proc.Kill();$null=$proc.WaitForExit(5000)}}catch{}
         $proc.Dispose()
