@@ -1,0 +1,40 @@
+name: Focused installer verification
+on:
+  push:
+    branches: ['ci/ui-installer-validation']
+permissions:
+  contents: read
+  actions: read
+jobs:
+  installer:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runner: windows-2025
+            arch: x86
+          - runner: windows-11-arm
+            arch: arm64
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/download-artifact@v8
+        with:
+          name: WinArchiveFSPro-windows-${{ matrix.arch }}
+          path: artifacts
+          run-id: 47387185400
+          github-token: ${{ github.token }}
+      - uses: ./.github/actions/install-winfsp
+        with:
+          architecture: ${{ matrix.arch }}
+      - name: Inspect installer
+        shell: pwsh
+        run: |
+          $arch='${{ matrix.arch }}'
+          $p=Start-Process "artifacts/WinArchiveFSPro-Setup-$arch.exe" -ArgumentList '/S','/LANG=1033' -PassThru -Wait
+          Get-ChildItem $env:TEMP -Filter 'WinArchiveFSPro-setup-*.log' | ForEach-Object {
+            Write-Host $_.FullName
+            Get-Content $_.FullName
+          }
+          if($p.ExitCode){throw "Installation returned $($p.ExitCode)"}
