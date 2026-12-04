@@ -10,6 +10,14 @@ $log=Join-Path $env:TEMP 'WinArchiveFSPro-setup-files.log'
 function Write-CopyLog([string]$message){
     Add-Content -LiteralPath $log -Value ("{0:o} {1}" -f [DateTime]::UtcNow,$message)
 }
+function Get-PayloadHash([string]$path){
+    $stream=[IO.File]::Open($path,[IO.FileMode]::Open,[IO.FileAccess]::Read,[IO.FileShare]::Read)
+    try{
+        $sha=[Security.Cryptography.SHA256]::Create()
+        try{return [BitConverter]::ToString($sha.ComputeHash($stream))}
+        finally{$sha.Dispose()}
+    }finally{$stream.Dispose()}
+}
 try{
     Write-CopyLog "Updating application files in $targetRoot"
     $unchanged=0
@@ -30,7 +38,7 @@ try{
         if([IO.File]::Exists($target)){
             $existing=Get-Item -LiteralPath $target
             if($existing.Length -eq $file.Length -and
-                (Get-FileHash -LiteralPath $target -Algorithm SHA256).Hash -eq (Get-FileHash -LiteralPath $file.FullName -Algorithm SHA256).Hash){
+                (Get-PayloadHash $target) -eq (Get-PayloadHash $file.FullName)){
                 $unchanged++
                 continue
             }
