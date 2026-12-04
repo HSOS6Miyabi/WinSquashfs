@@ -339,7 +339,7 @@ Section "WinArchiveFSPro"
   ; Explorer can keep an earlier in-process COM DLL mapped even after the
   ; application closes. Each installation gets a distinct DLL filename.
   ClearErrors
-  Delete "$INSTDIR\app\winsqfs-shell-*.dll"
+  Delete /REBOOTOK "$INSTDIR\app\winsqfs-shell-*.dll"
   ClearErrors
 
   File /r /x "winsqfs-shell-*.dll" "${DIST_DIR}\*"
