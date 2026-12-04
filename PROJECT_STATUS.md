@@ -13,9 +13,9 @@
 | WebDAV、S3、FTP、FTPS、SFTP、SCP | 已完成 | GitHub Actions `47050606540`：六种协议服务器测试、Windows 挂载和三架构中英文远程连接界面自动测试通过；S3 严格 Path-style、区域留空的 SigV4 兼容签名、可配置 Multipart Upload 与详细授权错误测试通过 |
 | 远程缓存、恢复与服务器端复制 | 已完成 | GitHub Actions `47050606540`：缓存策略、恢复、冲突处理、S3 Multipart Upload 和资源管理器服务器端复制通过；ODX/S3 条件服务器端复制专项 `47050606595` 通过 |
 | ADB 协议与 UNC 集成 | 已完成 | GitHub Actions `47050606540`：ADB/Root UNC、Unicode、并发读取和嵌套镜像测试通过；Android adbd 模拟器专项 `47042996204` 的批量属性读取、2,000 项目录枚举和长路径测试通过 |
-| WinUI 中英文界面与常规 DPI | 待测试 | `47378902048` 的 x64 中英文界面测试已通过：600 DIP 页面双栏切换、640 × 720 与 820 × 560 窗口测试、远程连接、设备状态与选择操作；等待 x86、ARM64 回归结果 |
+| WinUI 中英文界面与常规 DPI | 已完成 | GitHub Actions `47378902048`：x64、x86、ARM64 中英文界面及窗口尺寸回归通过，包含 600 DIP 双栏切换、设备状态与选择操作；截图已上传 |
 | Windows 11 资源管理器一级菜单 | 已完成 | GitHub Actions `47050606540`：ARM64 Windows 11 原生一级菜单、实际挂载、读取和卸载测试通过 |
-| NSIS 安装、升级、卸载与发行包 | 待测试 | x86 运行中实例、挂载卷及 Shell DLL 占用情况下的同版本覆盖安装测试通过；安装目录规范化、卸载及 ARM64 覆盖安装等待 `47380538545` 专项结果 |
+| NSIS 安装、升级、卸载与发行包 | 待测试 | `47380538545` 的 x86 运行中覆盖安装已通过；等待单实例卸载、跨版本升级及 ARM64 安装回归 |
 | UNC 内核组件 | 已完成 | GitHub Actions `47050606540` 的托管 ARM64 内核集成通过；专项 `46935392351` 覆盖 x64、x86、ARM64 三架构驱动构建和别名解析 |
 | Linux Sanitizer 与模糊测试 | 已完成 | GitHub Actions `47050606540`：AddressSanitizer/UndefinedBehaviorSanitizer、并发 I/O 重复测试和模糊测试通过 |
 | CI 开发快速验证 | 已完成 | 快速验证 `46924104001` 已通过；`47050606540` 的调度策略、发布策略、PowerShell 语法和缓存策略检查通过 |
@@ -30,8 +30,8 @@
 
 ## 当前主分支验证
 
-- 当前产品提交：`68e7b3d070595a5eb5f45b6f15ca0e1927d04d12`。完整回归：[GitHub Actions #430](https://github.com/HSOS6Miyabi/WinSquashfs/actions/runs/47380538545)，尚未结束。
-- 本轮 x64 界面自动化及截图检查：[GitHub Actions #429](https://github.com/HSOS6Miyabi/WinSquashfs/actions/runs/47378902048)。创建、挂载、UNC、设备、远程连接及设置页面按内容区域宽度切换布局；该轮与当前产品提交的界面代码一致。托管测试桌面实际分辨率为 1024 × 720、96 DPI；实体 MTP/PTP 与混合 DPI 验证仍需专用测试环境。
+- 安装、升级与卸载专项仍需完成当前主分支回归；运行记录见 [GitHub Actions #430](https://github.com/HSOS6Miyabi/WinSquashfs/actions/runs/47380538545)。
+- 本轮 x64、x86、ARM64 界面自动化及截图检查：[GitHub Actions #429](https://github.com/HSOS6Miyabi/WinSquashfs/actions/runs/47378902048)。创建、挂载、UNC、设备、远程连接及设置页面按内容区域宽度切换布局；该轮与当前产品提交的界面代码一致。托管测试桌面实际分辨率为 1024 × 720、96 DPI；实体 MTP/PTP 与混合 DPI 验证仍需专用测试环境。
 - 以下完整回归结果对应此前已测试的产品提交。
 
 - 已完成完整回归的产品代码提交：`41f099eea7a4d148dacf9fd9142d5519effabc09`。

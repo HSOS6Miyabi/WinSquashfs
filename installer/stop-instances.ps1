@@ -33,7 +33,7 @@ function Get-InstalledProcesses {
 }
 try {
     Write-StopLog "Installation directory: $InstallDirectory; resolved application directory: $root"
-    $running=Get-InstalledProcesses
+    $running=@(Get-InstalledProcesses)
     Write-StopLog "Found $($running.Count) installed processes"
     $agent=Join-Path $root 'WinArchiveFSPro.Unc.exe'
     if(($running|Where-Object {(Get-CanonicalPath $_.ExecutablePath) -eq $agent}) -and (Test-Path -LiteralPath $agent)){
@@ -47,10 +47,10 @@ try {
     }
     $deadline=[DateTime]::UtcNow.AddSeconds(20)
     do {
-        $running=Get-InstalledProcesses
+        $running=@(Get-InstalledProcesses)
         if(!$running.Count){
             Start-Sleep -Milliseconds 250
-            if(!(Get-InstalledProcesses).Count){Write-StopLog 'All installed processes stopped';exit 0}
+            if(!@(Get-InstalledProcesses).Count){Write-StopLog 'All installed processes stopped';exit 0}
             continue
         }
         foreach($entry in $running){
@@ -76,7 +76,7 @@ try {
             } finally {$process.Dispose()}
         }
     } while([DateTime]::UtcNow -lt $deadline)
-    if((Get-InstalledProcesses).Count){throw 'Installed processes remain active'}
+    if(@(Get-InstalledProcesses).Count){throw 'Installed processes remain active'}
     exit 0
 } catch {
     Write-StopLog $_.Exception.ToString()
