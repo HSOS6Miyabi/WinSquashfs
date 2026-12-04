@@ -433,9 +433,12 @@ jobs:
               ./tests/distribution.ps1 -AppDirectory "$install/app" -Version $props.Version
             }
             ./tests/pack-shell.ps1 -AppDirectory "$install/app" -Harness (Resolve-Path build/production/pack-shell.exe).Path
+            ./tests/active-install-update.ps1 -Setup $setup -InstallDirectory $install -Distribution "artifacts/dist-$arch" -RegistryView $regView.ToString()
           }finally{
-            $p=Start-Process "$install/Uninstall.exe" -ArgumentList '/S' -PassThru -Wait
-            if($p.ExitCode -ne 0){throw "Uninstallation failed: $($p.ExitCode)"}
+            if(Test-Path "$install/Uninstall.exe"){
+              $p=Start-Process "$install/Uninstall.exe" -ArgumentList '/S' -PassThru -Wait
+              if($p.ExitCode -ne 0){throw "Uninstallation failed: $($p.ExitCode)"}
+            }
             if($registry.OpenSubKey('SOFTWARE\WinArchiveFSPro')){throw 'Application registry key remains after uninstall'}
             $registry.Dispose()
           }

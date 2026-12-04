@@ -126,8 +126,11 @@ LangString StopInstancesError ${LANG_SIMPCHINESE} "无法停止所有已安装�
     InitPluginsDir
     SetOutPath "$PLUGINSDIR"
     File /oname=stop-instances.ps1 "stop-instances.ps1"
+    StrCpy $0 "$SYSDIR\WindowsPowerShell\v1.0\powershell.exe"
+    IfFileExists "$WINDIR\Sysnative\WindowsPowerShell\v1.0\powershell.exe" 0 +2
+      StrCpy $0 "$WINDIR\Sysnative\WindowsPowerShell\v1.0\powershell.exe"
     ClearErrors
-    ExecWait '"$SYSDIR\WindowsPowerShell\v1.0\powershell.exe" -NoLogo -NoProfile -NonInteractive -ExecutionPolicy Bypass -File "$PLUGINSDIR\stop-instances.ps1" -InstallDirectory "$INSTDIR"' $1
+    ExecWait '"$0" -NoLogo -NoProfile -NonInteractive -ExecutionPolicy Bypass -File "$PLUGINSDIR\stop-instances.ps1" -InstallDirectory "$INSTDIR"' $1
     ${If} ${Errors}
     ${OrIf} $1 != 0
       MessageBox MB_ICONSTOP "$(StopInstancesError)" /SD IDOK
@@ -338,8 +341,14 @@ Section "WinArchiveFSPro"
   ClearErrors
   Delete "$INSTDIR\app\winsqfs-shell-*.dll"
   ClearErrors
+
   File /r /x "winsqfs-shell-*.dll" "${DIST_DIR}\*"
+  ${If} ${Errors}
+    SetErrorLevel 1
+    Quit
+  ${EndIf}
   ClearErrors
+  shell_filename:
   GetTempFileName $0 "$INSTDIR\app"
   ${If} ${Errors}
     SetErrorLevel 1
@@ -348,9 +357,9 @@ Section "WinArchiveFSPro"
   ${GetFileName} "$0" $1
   Delete "$0"
   StrCpy $ShellDll "winsqfs-shell-${PRODUCT_VERSION}-$1.dll"
-  IfFileExists "$INSTDIR\app\$ShellDll" 0 +3
-    SetErrorLevel 1
-    Quit
+
+  IfFileExists "$INSTDIR\app\$ShellDll" shell_filename 0
+  ClearErrors
   File /oname=$ShellDll "${DIST_DIR}\winsqfs-shell-${PRODUCT_VERSION}.dll"
   ${If} ${Errors}
     SetErrorLevel 1

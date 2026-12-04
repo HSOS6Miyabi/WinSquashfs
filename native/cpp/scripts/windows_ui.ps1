@@ -704,6 +704,7 @@ try{
   Save-WindowScreenshot $p 'settings-light'
   $null=Assert-ControlWithinWindow $w 'ExplorerIntegrationDescription'
   Save-WindowScreenshot $p 'settings-compact' 820 560
+  Assert-PageSplit $w 'AppearanceHeading' 'ExplorerHeading'
   $null=Assert-ControlWithinWindow $w 'ExplorerIntegrationDescription'
   Save-WindowScreenshot $p 'settings-restored'
   Invoke-Control $w 'ThemeDark'

@@ -107,7 +107,11 @@ try {
     & $installedCli doctor
     if($LASTEXITCODE){throw 'Installed native library cannot initialize'}
     & (Join-Path $PSScriptRoot 'distribution.ps1') -AppDirectory $app -Version $versions.Version -ShellEject
+
     Write-Host "PASS installed product runtime and Explorer eject ($Scenario)"
+    if($Scenario -eq 'clean'){
+        & (Join-Path $PSScriptRoot 'active-install-update.ps1') -Setup $Setup -InstallDirectory (Split-Path -Parent $app) -Distribution $Distribution
+    }
 }
 finally {
     Remove-Item -LiteralPath $testRoot -Recurse -Force
