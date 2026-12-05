@@ -635,6 +635,21 @@ try{
     } 'localized S3 credential labels'
     $scroll=(Control $w 'PageScroll').GetCurrentPattern([System.Windows.Automation.ScrollPattern]::Pattern)
     if($scroll.Current.VerticallyScrollable){$scroll.SetScrollPercent(-1,0)}
+    $scale=[WindowCapture]::GetDpiForWindow($p.MainWindowHandle)/96.0
+    $viewport=(Control $w 'PageScroll').Current.BoundingRectangle
+    if($viewport.Width/$scale -ge 1060 -and $viewport.Height/$scale -ge 680){
+      foreach($pair in @('RemoteName:RemoteProtocol','RemoteBucket:RemoteRegion','RemoteS3MultipartThresholdMiB:RemoteS3PartMiB')){
+        $first,$second=$pair.Split(':')
+        $null=Wait-Until {
+          $a=Find-Id $w $first;$b=Find-Id $w $second
+          if(!$a -or !$b -or $a.Current.IsOffscreen -or $b.Current.IsOffscreen){return}
+          $ar=$a.Current.BoundingRectangle;$br=$b.Current.BoundingRectangle
+          $ar.Width -gt 0 -and $br.Width -gt 0 -and $br.Left -ge $ar.Right-3 -and
+            [Math]::Abs($ar.Bottom-$br.Bottom) -le 8*$scale
+        } "S3 fields on the same row: $first / $second" 12
+      }
+      Write-Host "PASS S3 connection fields fit on three shared rows ($Language)"
+    }
     Assert-StartupPage $w 'remote-s3' 'RemoteGeneralHeading' 'RemoteAuthHeading' 'Connection' '连接' 'Authentication' '身份验证'
     Invoke-Control $w 'RemoteCancel'
     $discardLabel=if($Language -eq 'zh-CN'){'放弃修改'}else{'Discard changes'}

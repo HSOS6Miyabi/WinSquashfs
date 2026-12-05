@@ -1340,7 +1340,7 @@ void MainWindow::remote_editor(std::vector<RemoteConnection> profiles,int index)
     auto policy_note=label(L"");identify(policy_note,L"RemoteCacheHint");cache_fields.Children().Append(policy_note);
     cache_fields.Children().Append(label(tr(L"Read cache and metadata lifetime can be set to 0 to disable caching. Limits apply only to this connection.",L"读取缓存容量或元数据有效期设为 0 时禁用对应缓存。所有限制均仅适用于当前连接。")));
     auto connection_options=panel();connection_options.Children().Append(remote_card(credentials));connection_options.Children().Append(remote_card(cache_fields));
-    children.Append(split_page(remote_card(general),connection_options));
+    children.Append(split_page(remote_card(general),connection_options,600,1.0));
     auto options=panel();timeout.MaxWidth(280);timeout.HorizontalAlignment(HorizontalAlignment::Left);options.Children().Append(timeout);
     auto tls_fields=panel();
     auto pick_ca=button(tr(L"Browse CA certificate",L"选择 CA 证书"),[this,ca]{try{auto p=pick(false);if(!p.empty())ca.Text(text(p.front().u16string()));}catch(...){report(std::current_exception());}},L"RemoteBrowseCa");
