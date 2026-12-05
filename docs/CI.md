@@ -27,6 +27,12 @@ A successful complete validation on `main` publishes missing bundles to the curr
 The **Seed latest product Release dependency cache** workflow can initialize or extend the latest product Release from a previously validated native build. It accepts only a source commit already included in `main`, verifies the producer test results and dependency build inputs against the current Git tree, publishes the verified bundles, restores them on x64, x86 and ARM64 Windows runners, and exercises real archive creation, reading, extraction and mounted filesystems with the validated application artifacts.
 
 
+## Remote filesystem and interface validation
+
+The remote protocol workflow exercises WebDAV, FTP, FTPS, S3-compatible storage, SFTP and SCP against local protocol servers. The S3 suite checks strict path-style bucket URLs, empty signing-region configuration, detailed authorization errors, multipart uploads and server-side copy. The Windows integration tests exercise actual mounted filesystem operations through WinFsp.
+
+Complete validation also runs localized GUI tests on x64, x86 and ARM64. These verify startup window bounds, wide and compact layouts, archive browsing, preview and mounting, UNC and device pages, and remote connection editing. The S3 editor tests cover saved credentials, optional signing region, addressing mode and multipart settings. Actual mixed-DPI monitors and physical devices are covered separately by the dedicated hardware workflows.
+
 ## Dedicated physical and signing validation
 
 The following manually dispatched workflows complement hosted CI. Their self-hosted runner labels identify isolated test environments. Use a successful native integration run containing the appropriate distribution artifacts for the exact checked-out source commit when a workflow requests a run ID. A quick development run is not sufficient.

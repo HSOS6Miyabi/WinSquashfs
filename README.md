@@ -2,15 +2,16 @@
 
 [简体中文](README.zh-CN.md)
 
-A native Windows application for browsing, creating, extracting, verifying and mounting SquashFS, DwarFS and EROFS images.
+A native Windows application for browsing, creating, extracting, verifying and mounting supported archives and filesystem images, and accessing remote filesystems through WinFsp.
 
 ## Features
 
-- WinUI 3 interface in English and Simplified Chinese, previews, recursive file search, recent images, appearance settings and drag and drop.
+- WinUI 3 interface in English and Simplified Chinese, previews, recursive file search, recent images, appearance settings and drag and drop. The preferred startup size is 1440 × 940 DIP, adjusted to the monitor's DPI and available work area. Management pages and the file-list/preview workspace adapt to the available width.
 - Multi-file and directory selection, eight compression presets, format-specific advanced settings, and batch creation and extraction.
 - Native WinFsp read-only drive mounts and UNC access, with parallel random reads and no temporary extracted file tree.
 - Shared image caching, configurable per-image and aggregate decoded-data cache capacities and idle expiration.
 - Explorer Open/Edit, multi-selection archive creation and eject commands.
+- Read-only and writable remote connections for WebDAV, S3, FTP, FTPS, SFTP and SCP, with per-connection authentication, caching, recovery and server-side copy settings.
 
 | Format | Reader | Creator |
 | --- | --- | --- |
@@ -71,6 +72,25 @@ Use **Remote connections → New connection** to configure a storage endpoint, t
     \\afw$\scp
 
 Writable remote connections are mounted under `\\afw$\PROTOCOL\CONNECTION`; connections configured as read-only are mounted under `\\afr$\PROTOCOL\CONNECTION`. Their aggregate roots are `\\afw$\root` and `\\afr$\root`. The optional signed UNC filter also makes the corresponding server roots directly browsable.
+
+#### S3-compatible services
+
+For third-party S3 services, configure the following fields in the remote connection editor:
+
+| Field | Configuration |
+| --- | --- |
+| Server endpoint | HTTP or HTTPS service URL; prefer HTTPS. Enter the bucket separately. |
+| Bucket | Required S3 bucket name. |
+| Object prefix | Optional path within the bucket. |
+| S3 addressing | Path style (`endpoint/bucket/key`) is recommended for third-party services; use virtual-hosted style (`bucket.endpoint/key`) when required by the provider. |
+| Signing region | Optional. If the service does not specify a region, leave it blank; the client uses `us-east-1` for SigV4 signing. |
+| Access key ID / Secret access key | Signing credentials. Supply the optional session token when required for temporary credentials. |
+| Multipart threshold (MiB) | Default 64 MiB; configurable from 5 to 5120 MiB. |
+| Preferred part size (MiB) | Default 16 MiB; configurable from 5 to 5120 MiB. |
+
+The connection test preserves available S3 error codes, messages and reported bucket regions, including details such as `AccessDenied` and `SignatureDoesNotMatch`. If the service reports a different regional endpoint, configure the appropriate endpoint and signing region before retrying.
+
+#### Protocol operations
 
 WebDAV supports Range reads and advertised SabreDAV PATCH partial updates. Server-specific partial PUT is explicitly opt-in. FTP and FTPS use MLSD listings, REST reads and APPE for append writes. S3 uses Signature V4, configurable path-style or virtual-hosted-style bucket URLs, ListObjectsV2, Range reads, PUT and CopyObject. Multipart Upload is configurable per connection: the default threshold is 64 MiB and the default preferred part size is 16 MiB; very large objects automatically increase the part size to stay within the S3 10,000-part limit. Exclusive and large copies use multipart server-side copying, with a destination precondition on completion. Directory rename copies every object before checking source versions and conditionally deleting original objects; it is not atomic. Empty directories use zero-byte objects with a trailing `/` key. Creating a file or subdirectory removes the redundant parent marker after the child is committed. Removing or moving the last child recreates the parent marker so that the empty directory remains visible. Cleanup uses conditional deletion and preserves nonempty trailing-slash objects. Concurrent operations by other clients are subject to S3's lack of atomic multi-object transactions.
 

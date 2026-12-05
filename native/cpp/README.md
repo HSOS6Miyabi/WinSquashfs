@@ -1,10 +1,10 @@
 # WinArchiveFSPro — C++ native application
 
-WinArchiveFSPro manages read-only SquashFS, DwarFS and EROFS filesystem images. The native C++23 core is shared by the command-line program, the WinUI 3 application and the WinFsp UNC background process.
+WinArchiveFSPro manages read-only archives and filesystem images, together with read-only and writable remote filesystems. The native C++23 core is shared by the command-line program, the WinUI 3 application and the WinFsp UNC background process.
 
 ## Core build and tests
 
-CMake 3.22 or newer, a C++23 compiler, libarchive and Python 3 are required. Linux builds also require OpenSSL. Windows application builds require the Windows SDK, MSVC, WinFsp SDK and nlohmann-json.
+CMake 3.22 or newer, a C++23 compiler, libarchive and Python 3 are required. Remote filesystem support also uses libcurl, libssh2 and libxml2. Linux builds also require OpenSSL. Windows application builds require the Windows SDK, MSVC, WinFsp SDK and nlohmann-json.
 
 ```sh
 cmake -S native/cpp -B build/native -DCMAKE_BUILD_TYPE=Release
@@ -91,6 +91,14 @@ The `Authenticode signing of tested distributions` workflow prepares signed x64,
 The native integration workflow builds x64, x86 and ARM64 distributions, then runs architecture-specific portable/UI, installer/Shell and ARM64 Explorer validation in independent jobs before assembling a release candidate. Full validation runs are isolated from ordinary quick validation. Formal publication uses a separate concurrency group, and a newer publication supersedes an older publication on the same ref. On development branches the workflow uploads the three installers, three portable ZIP files, `SHA256SUMS.txt` and `SOURCE_COMMIT.txt` in the `WinArchiveFSPro-release-candidate` artifact.
 
 Verified native, EROFS, DwarFS/vcpkg and architecture decoder dependency bundles are restored from the latest published product Release after their cache keys, asset SHA-256 values and archive manifests are checked. A successful complete validation on `main` publishes missing bundles to the current latest Release and then re-downloads them on x64, x86 and ARM64 for mounted-filesystem validation. Formal publication creates the new product Release first and then attaches the verified `archivefs-dependency-*.zip` bundles to it. The three installers, three portable ZIP files and `SHA256SUMS.txt` remain mandatory user-facing release assets. The optional UNC alias minifilter is built and signed separately; see [its build and deployment documentation](../unc-filter/README.md).
+
+### S3 transport
+
+S3 uses libcurl SigV4 signing and supports path-style and virtual-hosted-style addressing. With path-style addressing, the ListObjectsV2 query is attached directly to the bucket URL, for example `endpoint/bucket?list-type=2`. An empty configured signing region uses `us-east-1` for compatibility. S3 error handling retains the service's error code, message and reported bucket region when available.
+
+Objects are read with HTTP Range requests. Uploads below the configured multipart threshold use PUT; larger uploads use native S3 Multipart Upload. The defaults are a 64 MiB threshold and a 16 MiB preferred part size, each configurable from 5 to 5120 MiB. The transport increases the part size as required to respect the 10,000-part limit. Random writes that require staging are uploaded on flush through the remote write cache.
+
+See [S3-compatible service configuration](../../README.md#s3-compatible-services) for user-facing settings.
 
 ### Remote write recovery and copy
 
