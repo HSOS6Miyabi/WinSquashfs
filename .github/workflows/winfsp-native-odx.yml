@@ -8,6 +8,7 @@ on:
       - 'Directory.Build.props'
       - 'scripts/install-winfsp.ps1'
       - 'native/winfsp-odx/**'
+      - 'native/unc-filter/install-x86-wdk.ps1'
       - 'native/cpp/CMakeLists.txt'
       - 'native/cpp/winfsp_native.*'
       - 'native/cpp/projection.*'
@@ -102,4 +103,65 @@ jobs:
         with:
           name: winfsp-odx-arm64-test
           path: artifacts/odx/winfsp-a64.sys
+          if-no-files-found: error
+  kernel-build:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: x64
+            compiler: x64
+            package: Microsoft.Windows.WDK.x64
+            suffix: x64
+          - arch: x86
+            compiler: x86
+            package: ''
+            suffix: x86
+          - arch: arm64
+            compiler: x64_arm64
+            package: Microsoft.Windows.WDK.ARM64
+            suffix: a64
+    runs-on: windows-2025
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/checkout@v7
+        with:
+          repository: winfsp/winfsp
+          ref: ada6de157df4fa99f5a866b6ac7af66918d6d838
+          path: .deps/winfsp-odx
+      - uses: actions/setup-python@v7
+        with:
+          python-version: '3.12'
+      - uses: ./.github/actions/msvc-dev-cmd
+        with:
+          arch: ${{ matrix.compiler }}
+      - uses: actions/cache@v6
+        if: matrix.arch != 'x86'
+        with:
+          path: .deps/unc-wdk
+          key: unc-wdk-${{ matrix.arch }}-26100.6584
+      - name: Restore official WDK
+        if: matrix.arch != 'x86'
+        shell: pwsh
+        run: |
+          nuget install '${{ matrix.package }}' -Version 10.0.26100.6584 -ExcludeVersion -NonInteractive -OutputDirectory .deps/unc-wdk -Source https://api.nuget.org/v3/index.json
+          if($LASTEXITCODE){exit $LASTEXITCODE}
+      - name: Install official x86-compatible WDK
+        if: matrix.arch == 'x86'
+        shell: pwsh
+        timeout-minutes: 40
+        run: ./native/unc-filter/install-x86-wdk.ps1
+      - name: Build unsigned kernel without test diagnostics
+        shell: pwsh
+        run: |
+          python native/winfsp-odx/apply.py .deps/winfsp-odx
+          if($LASTEXITCODE){exit $LASTEXITCODE}
+          $kit=if('${{ matrix.arch }}' -eq 'x86'){Join-Path ([Environment]::GetEnvironmentVariable('ProgramFiles(x86)')) 'Windows Kits/10'}else{'.deps/unc-wdk'}
+          $version=if('${{ matrix.arch }}' -eq 'x86'){'10.0.22621.0'}else{''}
+          ./native/winfsp-odx/build.ps1 -Source .deps/winfsp-odx -KitRoot $kit -KitVersion $version -Architecture '${{ matrix.arch }}' -OutputDirectory artifacts/odx
+      - uses: actions/upload-artifact@v7
+        with:
+          name: winfsp-odx-${{ matrix.arch }}-unsigned
+          path: artifacts/odx/winfsp-${{ matrix.suffix }}.sys
           if-no-files-found: error

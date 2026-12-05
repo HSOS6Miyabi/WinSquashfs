@@ -8,8 +8,10 @@ The patch is applied to the exact WinFsp revision recorded in `apply.py`. The `W
 
 Microsoft documents NTFS and Windows SMB/Hyper-V as the supported built-in ODX scenarios. ArchiveFS therefore keeps this WinFsp extension under its dedicated live-driver test. User-facing remote copies continue to use ArchiveFS server-side copy capabilities directly when the Windows redirector does not issue ODX for a custom UNC namespace.
 
-The workflow installs a temporary test driver. Its driver artifact is for development testing and is not a redistributable signed driver package. A production kernel distribution requires the Microsoft driver-signing and compatibility process.
+The workflow also builds unsigned x64, x86 and ARM64 driver binaries without the test diagnostics and checks their PE machine type and native subsystem. These build artifacts are separate from the live-test driver; they require signing and live validation before production deployment.
+
+The live-test workflow installs a temporary test driver. Its driver artifact is for development testing and is not a redistributable signed driver package. A production kernel distribution requires the Microsoft driver-signing and compatibility process.
 
 ## Live validation
 
-The Windows ARM64 live-driver workflow completed successfully in [GitHub Actions run 47387185579](https://github.com/HSOS6Miyabi/WinSquashfs/actions/runs/47387185579) for commit `afa2624f418fad18b68451bbf8392e7a6ee49a0f`. The test executed standard offload read/write controls, confirmed a Windows disk `CopyFileW` used one S3 conditional server-side copy with zero source data reads, and confirmed the custom UNC namespace copied the same data correctly through its ordinary path.
+The Windows ARM64 live-driver workflow completed successfully in [GitHub Actions run 47478544462](https://github.com/HSOS6Miyabi/WinSquashfs/actions/runs/47478544462) for commit `c640aefc3fcce335bb33f24e42d5a1f48cde05b3`. The test executed standard offload read/write controls, confirmed a Windows disk `CopyFileW` used one S3 conditional server-side copy with zero source data reads, and confirmed the custom UNC namespace copied the same data correctly through its ordinary path.
