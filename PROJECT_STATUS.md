@@ -14,21 +14,21 @@
 | 远程缓存、恢复与服务器端复制 | 已完成 | GitHub Actions `47474688890`：缓存策略、恢复、冲突处理、S3 Multipart Upload 和资源管理器服务器端复制通过；ODX/S3 条件服务器端复制专项 `47387185579` 通过 |
 | ADB 协议与 UNC 集成 | 已完成 | GitHub Actions `47474688890`：ADB/Root UNC、Unicode、并发读取和嵌套镜像测试通过；Android adbd 模拟器专项 `47042996204` 的批量属性读取、2,000 项目录枚举和长路径测试通过 |
 | WinUI 中英文界面与常规 DPI | 已完成 | GitHub Actions `47474688890`：x64、x86、ARM64 中英文启动尺寸、工作区居中、响应式双栏、S3 凭据名称、归档及远程连接交互测试通过；托管桌面 DPI 为 96 |
-| Windows 11 资源管理器一级菜单 | 已完成 | GitHub Actions `47474688890`：ARM64 Windows 11 原生一级菜单、实际挂载、读取和卸载测试通过 |
+| Windows 11 资源管理器一级菜单 | 待测试 | GitHub Actions `47474688890` 的实际菜单、挂载和卸载测试通过；v0.2.5 发行流程 `47478544537` 尚需通过 ARM64 桌面交互回归 |
 | NSIS 安装、升级、卸载与发行包 | 已完成 | GitHub Actions `47474688890`：三架构安装、实际挂载、运行中重新安装、锁定 DLL 更新、卸载、旧版本升级和发行候选文件组装通过 |
 | UNC 内核组件 | 已完成 | GitHub Actions `47474688890` 的托管 ARM64 内核集成通过；专项 `46935392351` 覆盖 x64、x86、ARM64 三架构驱动构建和别名解析 |
 | Linux Sanitizer 与模糊测试 | 已完成 | GitHub Actions `47474688890`：AddressSanitizer/UndefinedBehaviorSanitizer、并发 I/O 重复测试和模糊测试通过 |
 | CI 开发快速验证 | 已完成 | 快速验证 `46924104001` 已通过；`47474688890` 的调度策略、发布策略、PowerShell 语法和缓存策略检查通过 |
 | CI 三架构发行测试并行化 | 已完成 | GitHub Actions `47474688890`：x86/ARM64 构建后并行执行便携版/UI、安装版和 ARM64 Explorer 测试，全部通过 |
 | CI 最新正式 Release 构建缓存 | 已完成 | GitHub Actions `47474688890`：三架构从正式 Release 恢复原生工具、解码器及构建依赖，并通过真实归档和 WinFsp 文件系统测试 |
-| WinFsp 标准 ODX、缓存一致性与 S3 条件服务器端复制 | 已完成 | GitHub Actions `47387185579`：ARM64 实际测试驱动、标准 ODX 控制、盘符 CopyFileW 服务器端复制、UNC 普通复制与访问权限检查通过 |
+| WinFsp 标准 ODX、缓存一致性与 S3 条件服务器端复制 | 已完成 | GitHub Actions `47478544462`：ARM64 实际测试驱动、标准 ODX 控制、盘符 CopyFileW 服务器端复制、UNC 普通复制与访问权限检查通过 |
 | MTP 批量属性与设备目录性能 | 已完成 | GitHub Actions `47474688890`：三架构 WPD COM 模拟测试、2,000 项设备目录属性测试和实际 WinFsp 挂载测试通过；覆盖分批属性合并、不完整属性补读、明确属性错误、持续进展、超时取消与原始文件访问 |
 | Windows 实体 MTP/PTP、设备通知与多显示器混合 DPI | 待测试 | 需要带交互桌面、不同 DPI 显示器和真实便携设备的专用 Windows 测试机 |
 | Android 实体设备与 Root 管理器 | 待测试 | 需要已授权 Android 实体设备以及 Magisk 或 KernelSU 环境 |
 | Microsoft 签名 UNC 过滤驱动实机流程 | 待测试 | 需要安装 Microsoft 签名驱动的专用 Windows 测试机 |
 | Authenticode 正式签名流程 | 待测试 | 需要项目正式代码签名证书和专用签名环境 |
 | WinFsp ODX 生产驱动签名及发行 | 待测试 | 需要 Microsoft 生产驱动签名、兼容性验证及正式驱动包安装测试；现有 ARM64 流程使用独立测试驱动 |
-| v0.2.5 正式发行 | 待测试 | 版本元数据已更新，需重新执行发行流程并确认正式 Release、标签与发行文件完整性 |
+| v0.2.5 正式发行 | 待测试 | 需通过 ARM64 资源管理器交互回归，并确认正式 Release、标签与发行文件完整性 |
 
 ## 当前主分支验证
 
@@ -72,12 +72,12 @@ Android 数据来自[模拟器中的真实 adbd 测试](https://github.com/HSOS6
 - Release 为正式版，版本标签指向上述源代码提交。
 - 七个用户发行文件已上传，分别为 x64、x86、ARM64 安装版与便携版，以及 `SHA256SUMS.txt`。GitHub API 返回的文件 SHA-256 摘要均有效。
 - Release 同时包含七类内部构建缓存；三架构最新完整回归已通过依赖恢复、真实归档及 WinFsp 文件系统测试。
-- v0.2.5：待正式发行测试。
+- v0.2.5：待正式发行测试；[发行流程 47478544537](https://github.com/HSOS6Miyabi/WinSquashfs/actions/runs/47478544537) 的 ARM64 资源管理器测试尚未通过。
 
 ## WinFsp ODX 完整流程验证
 
-- GitHub Actions：[47387185579](https://github.com/HSOS6Miyabi/WinSquashfs/actions/runs/47387185579)
-- 测试提交：`afa2624f418fad18b68451bbf8392e7a6ee49a0f`。
+- GitHub Actions：[47478544462](https://github.com/HSOS6Miyabi/WinSquashfs/actions/runs/47478544462)
+- 测试提交：`c640aefc3fcce335bb33f24e42d5a1f48cde05b3`。
 - 测试架构：Windows ARM64
 - 标准 `FSCTL_OFFLOAD_READ` / `FSCTL_OFFLOAD_WRITE`：通过
 - 盘符 `CopyFileW`：触发 S3 条件服务器端复制，源文件数据读取次数为 0
