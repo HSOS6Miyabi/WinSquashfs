@@ -84,6 +84,26 @@ public static class WindowCapture {
     private static DisplayMode NewMode(){
         return new DisplayMode { Size=(ushort)Marshal.SizeOf(typeof(DisplayMode)) };
     }
+    public static bool TryUseCompactDesktop(out DisplayMode original){
+        original=NewMode();
+        if(!EnumDisplaySettings(null,-1,ref original))return false;
+        var modes=new System.Collections.Generic.List<DisplayMode>();
+        for(int i=0;i<1024;i++){
+            var m=NewMode();
+            if(!EnumDisplaySettings(null,i,ref m))break;
+            if(m.Width>=1000&&m.Width<=1280&&m.Height>=600&&m.Height<=800&&
+                m.BitsPerPixel==original.BitsPerPixel&&m.Width<original.Width)modes.Add(m);
+        }
+        modes.Sort((a,b)=>(a.Width*a.Height).CompareTo(b.Width*b.Height));
+        foreach(var candidate in modes){
+            var m=candidate;
+            if(ChangeDisplaySettings(ref m,2)==0&&ChangeDisplaySettings(ref m,0)==0)return true;
+        }
+        return false;
+    }
+    public static bool RestoreDesktop(DisplayMode original){
+        return ChangeDisplaySettings(ref original,0)==0;
+    }
     public static string TryExpandDesktop(){
         var current=NewMode();
         if(!EnumDisplaySettings(null,-1,ref current))return "Current display mode unavailable";

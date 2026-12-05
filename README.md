@@ -6,7 +6,7 @@ A native Windows application for browsing, creating, extracting, verifying and m
 
 ## Features
 
-- WinUI 3 interface in English and Simplified Chinese, previews, recursive file search, recent images, appearance settings and drag and drop. The preferred startup size is 1440 × 940 DIP, adjusted to the monitor's DPI and available work area. Management pages and the file-list/preview workspace adapt to the available width.
+- WinUI 3 interface in English and Simplified Chinese, previews, recursive file search, recent images, appearance settings and drag and drop. The preferred startup size is 1600 × 1000 DIP. On larger displays the window grows toward 90% of the available work area, up to 1840 × 1120 DIP, and remains centered within that area. The navigation pane stays compact at intermediate widths to preserve room for two content columns. Management pages and the file-list/preview workspace adapt to the available width.
 - Multi-file and directory selection, eight compression presets, format-specific advanced settings, and batch creation and extraction.
 - Native WinFsp read-only drive mounts and UNC access, with parallel random reads and no temporary extracted file tree.
 - Shared image caching, configurable per-image and aggregate decoded-data cache capacities and idle expiration.
