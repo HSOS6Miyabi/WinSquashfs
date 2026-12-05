@@ -1419,7 +1419,7 @@ void MainWindow::remote_editor(std::vector<RemoteConnection> profiles,int index)
         auto ro=checked(readonly);mode.IsEnabled(!ro);cache.IsEnabled(!ro&&mode.SelectedIndex()!=2);
         if(ro)policy_note.Text(tr(L"This connection rejects writes. Read and metadata caches remain available.",L"此连接拒绝写入操作，仍可使用读取缓存和元数据缓存。"));
         else if(mode.SelectedIndex()==2)policy_note.Text(s3?tr(L"Direct mode cannot modify parts of an S3 object. Use Automatic or Write back for normal file editing.",L"直接模式无法修改 S3 对象中的部分数据。常规文件编辑请使用自动或写回模式。"):tr(L"Direct mode rejects operations that require a local write cache.",L"直接模式拒绝需要本地写入缓存的操作。"));
-        else if(s3)policy_note.Text(tr(L"S3 random writes are staged locally and uploaded on flush. Large objects use native S3 Multipart Upload according to the connection settings.",L"S3 随机写入先保存到本地缓存，刷新时上传。大对象按照当前连接的设置使用 S3 原生 Multipart Upload。"));
+        else if(s3)policy_note.Text(tr(L"S3 random writes are staged locally and uploaded on flush. Large objects use native S3 Multipart Upload according to the connection settings.",L"S3 随机写入的数据先保存在本地缓存中，并在刷新时上传。对于较大的对象，程序按照当前连接的设置执行 S3 分块上传。"));
         else policy_note.Text(mode.SelectedIndex()==1?tr(L"Changes are staged locally and uploaded on flush.",L"修改先保存到本地缓存，在刷新时上传。"):tr(L"Use native random writes when available, with local writeback as needed.",L"优先使用服务器的随机写入能力，必要时通过本地缓存完成写回。"));
         auto error=validate();validation.Text(error);validation.Visibility(error.empty()?Visibility::Collapsed:Visibility::Visible);save.IsEnabled(error.empty());test.IsEnabled(error.empty());
         probe.IsEnabled(ssh_protocol&&!endpoint.Text().empty()&&!user.Text().empty());

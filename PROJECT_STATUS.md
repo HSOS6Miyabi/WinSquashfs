@@ -13,7 +13,7 @@
 | WebDAV、S3、FTP、FTPS、SFTP、SCP | 已完成 | GitHub Actions `47050606540`：六种协议服务器测试、Windows 挂载和三架构中英文远程连接界面自动测试通过；S3 严格 Path-style、区域留空的 SigV4 兼容签名、可配置 Multipart Upload 与详细授权错误测试通过 |
 | 远程缓存、恢复与服务器端复制 | 已完成 | GitHub Actions `47050606540`：缓存策略、恢复、冲突处理、S3 Multipart Upload 和资源管理器服务器端复制通过；ODX/S3 条件服务器端复制专项 `47050606595` 通过 |
 | ADB 协议与 UNC 集成 | 已完成 | GitHub Actions `47050606540`：ADB/Root UNC、Unicode、并发读取和嵌套镜像测试通过；Android adbd 模拟器专项 `47042996204` 的批量属性读取、2,000 项目录枚举和长路径测试通过 |
-| WinUI 中英文界面与常规 DPI | 已完成 | GitHub Actions `47387185400`：x64、x86、ARM64 中英文归档与远程连接界面交互测试通过；检查浏览区域、源文件名称、挂载、目录别名、设备设置、本地化、空状态及不同窗口尺寸；安装向导欢迎页截图检查通过 |
+| WinUI 中英文界面与常规 DPI | 待测试 | 启动窗口按当前显示器 DPI 与工作区计算尺寸；中英文测试在保持初始窗口尺寸的情况下检查各页面的标题和双栏布局，并生成截图。此前三架构界面回归 `47413789289` 通过 |
 | Windows 11 资源管理器一级菜单 | 已完成 | GitHub Actions `47050606540`：ARM64 Windows 11 原生一级菜单、实际挂载、读取和卸载测试通过 |
 | NSIS 安装、升级、卸载与发行包 | 待测试 | `47391411352` 三架构首次安装、实际挂载、读取和弹出、UNC 生命周期测试均通过；当前覆盖安装和卸载复验见 `47392127545` |
 | UNC 内核组件 | 已完成 | GitHub Actions `47050606540` 的托管 ARM64 内核集成通过；专项 `46935392351` 覆盖 x64、x86、ARM64 三架构驱动构建和别名解析 |
@@ -29,6 +29,9 @@
 | Authenticode 正式签名流程 | 待测试 | 需要项目正式代码签名证书和专用签名环境 |
 
 ## 当前主分支验证
+
+- 主窗口的首选尺寸为 1440 × 940 个逻辑像素（DIP），按当前显示器 DPI 换算为物理像素，宽度和高度分别限制在工作区内，并在工作区居中。屏幕宽度充足时默认采用双栏布局，窄窗口保留纵向排列。启动尺寸计算的 C++ 编译期断言覆盖常见缩放比例和小尺寸工作区。中英文启动窗口截图及三架构交互测试状态为待测试。
+- 启动窗口截图文件名以 `native-en-US-startup-` 或 `native-zh-CN-startup-` 开头。截图前保留窗口位置和尺寸，检查显示器工作区、DPI、实际内容宽度、页面标题和双栏排列。
 
 - 当前安装、升级与卸载专项尚待完成：[三架构安装验证](https://github.com/HSOS6Miyabi/WinSquashfs/actions/runs/47392127545)使用 #433 已构建的程序及主分支安装脚本 `d0b29b5c855c0b9da79e586b1edc952cb1cf89c4`。
 - 最近一次完成三架构界面回归：[GitHub Actions #433](https://github.com/HSOS6Miyabi/WinSquashfs/actions/runs/47387185400)，产品提交 `afa2624f418fad18b68451bbf8392e7a6ee49a0f`。三架构中英文归档和远程连接界面交互测试全部通过。实际界面截图：[x64](https://github.com/HSOS6Miyabi/WinSquashfs/actions/runs/47387185400/artifacts/15868749114)、[x86](https://github.com/HSOS6Miyabi/WinSquashfs/actions/runs/47387185400/artifacts/15870472026)、[ARM64](https://github.com/HSOS6Miyabi/WinSquashfs/actions/runs/47387185400/artifacts/15871030542)。检查包括常规窗口、820 × 560 紧凑窗口、640 × 760 窄窗口及 1600 × 850 宽窗口，三架构共生成 332 张截图。托管测试桌面为 96 DPI；实体设备及混合 DPI 需要专用测试环境。

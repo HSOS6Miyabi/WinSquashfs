@@ -615,13 +615,14 @@ try{
   if($Suite -ne 'Archive'){
     Navigate $w 'NavRemote'
     $null=Control $w 'RemoteListHeading'
-    $null=Wait-Until {
+    $detailsId=Wait-Until {
       $empty=Find-Id $w 'RemoteEmptyDetails';$selected=Find-Id $w 'RemoteSelectedName'
       if($empty -and !$empty.Current.IsOffscreen){return 'RemoteEmptyDetails'}
       if($selected -and !$selected.Current.IsOffscreen){return 'RemoteSelectedName'}
     } 'initial remote details'
-    $detailsId=if((Find-Id $w 'RemoteEmptyDetails') -and !(Find-Id $w 'RemoteEmptyDetails').Current.IsOffscreen){'RemoteEmptyDetails'}else{'RemoteSelectedName'}
     Assert-PageSplit $w 'RemoteListHeading' $detailsId
+    $expectedList=if($Language -eq 'zh-CN'){'已保存的连接'}else{'Saved connections'}
+    if((Control $w 'RemoteListHeading' $false).Current.Name -ne $expectedList){throw 'Incorrect localized remote list heading'}
     Save-WindowScreenshot $p 'startup-remote-overview' -PreserveSize
     Invoke-Control $w 'RemoteNew'
     Assert-StartupPage $w 'remote-editor' 'RemoteGeneralHeading' 'RemoteAuthHeading' 'Connection' '连接' 'Authentication' '身份验证'
@@ -728,6 +729,9 @@ try{
   Write-Host 'PASS password-protected batch extraction'
   $p=Start-Process $gui -ArgumentList @('--pack',('"'+"$root\source"+'"'),('"'+"$root\extra.txt"+'"')) -PassThru
   $w=Window $p 'SourceList'
+  $null=Wait-Until {(Items $w 'SourceList').Count -eq 2} 'initial selected sources'
+  Assert-StartupWindow $w $p
+  Assert-StartupPage $w 'create-with-sources' 'CreateSourceHeading' 'CreateOutputHeading' 'Source files and folders' '源文件与文件夹' 'Output and compression' '输出与压缩'
   Save-WindowScreenshot $p 'create-columns'
   Assert-CompactActions $w @('AddSourceFiles','AddSourceFolders','RemoveSources','ClearSources')
   Assert-CompactActions $w @('CreateImage','ResetPack')
@@ -806,8 +810,10 @@ try{
   $image=$images[0]
   $p=Start-Process $gui -ArgumentList @('--open',('"'+$image+'"')) -PassThru
   $w=Window $p 'FileList'
-  Assert-WindowDpiAwareness $p
   $null=Control $w 'MountImage'
+  $null=Wait-Until {foreach($item in (Items $w 'FileList')){if($item.Current.Name -like 'extra.txt*'){return $item}}} 'initial archive entries'
+  Assert-StartupWindow $w $p
+  Assert-StartupPage $w 'browser-with-archive' 'BrowserFilesHeading' 'BrowserPreviewHeading' 'Files' '文件列表' 'Preview and properties' '预览与属性'
   Set-Value $w 'FileFilter' 'hello.txt'
   Invoke-Control $w 'SearchSubtree'
   $null=Wait-Until {foreach($item in (Items $w 'FileList')){if($item.Current.Name -like '*hello.txt*'){return $item}}} 'recursive file search'
