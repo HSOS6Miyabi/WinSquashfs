@@ -219,17 +219,24 @@ try{
             Dismiss-TestOverlay $visible
         }
     }
-    function Open-MountMenu {
-        $shown=$false
+    function Reset-MountMenu {
+        Dismiss-TestOverlay ([ArchiveFSExplorerInput]::GetForegroundWindow())
+        $foreground=[ArchiveFSExplorerInput]::GetForegroundWindow()
+        if([ArchiveFSExplorerInput]::Describe($foreground) -match '^explorer \('){
+            [System.Windows.Forms.SendKeys]::SendWait('{ESC}')
+        }
+        Start-Sleep -Milliseconds 300
+    }
+    function Open-MountMenu([int]$invocation) {
         [ArchiveFSExplorerInput]::ShowWindowAsync($hwnd,3)|Out-Null
-        for($attempt=0;$attempt -lt 6 -and !$shown;$attempt++){
-            $filePoint=$null
+        $lastError=''
+        for($attempt=0;$attempt -lt 6;$attempt++){
             try{
-                Dismiss-TestOverlay ([ArchiveFSExplorerInput]::GetForegroundWindow())
+                Reset-MountMenu
                 [ArchiveFSExplorerInput]::SetWindowPos($hwnd,[IntPtr](-1),0,0,0,0,0x0043)|Out-Null
                 [ArchiveFSExplorerInput]::SetForegroundWindow($hwnd)|Out-Null
                 $window.Document.SelectItem($shellItem,0x1d)
-                $item=Wait-Explorer {Find-FileElement $automation} 'selected archive item'
+                $item=Wait-Explorer {Find-FileElement $automation} 'selected archive item' 15
                 try{$item.SetFocus()}catch{Write-Host "Explorer item focus: $($_.Exception.Message)"}
                 $filePoint=Wait-Explorer {Visible-FilePoint} 'uncovered file row' 15
                 if([ArchiveFSExplorerInput]::GetForegroundWindow() -ne $hwnd){
@@ -237,54 +244,58 @@ try{
                 }
                 Start-Sleep -Milliseconds 800
                 $filePoint=Wait-Explorer {Visible-FilePoint} 'stable Explorer file row' 15
+                if($attempt -lt 4){
+                    [ArchiveFSExplorerInput]::RightClick([int]$filePoint.X,[int]$filePoint.Y)
+                }else{
+                    if([ArchiveFSExplorerInput]::GetForegroundWindow() -ne $hwnd){
+                        throw 'Explorer did not retain keyboard focus'
+                    }
+                    [ArchiveFSExplorerInput]::MenuKey()
+                }
+                $null=Wait-Explorer $modernMenu 'Windows 11 modern context menu' 8
+                $null=Wait-Explorer {Find-MenuElement 'Mount (WinArchiveFSPro)'} 'first-level WinArchiveFSPro Mount command' 8
+                # Closing an overlay can also dismiss the popup. Retry the
+                # entire selection and menu interaction whenever that happens.
+                $point=Wait-Explorer {
+                    $more=& $modernMenu
+                    $command=Find-MenuElement 'Mount (WinArchiveFSPro)'
+                    if(!$more -or !$command -or !$command.Current.IsEnabled){return}
+                    $bounds=$command.Current.BoundingRectangle
+                    if($bounds.Width -le 0 -or $bounds.Height -le 0){return}
+                    $commandPoint=[System.Windows.Point]::new(
+                        $bounds.Left+$bounds.Width/2,$bounds.Top+$bounds.Height/2)
+                    $target=[ArchiveFSExplorerInput]::RootAt([int]$commandPoint.X,[int]$commandPoint.Y)
+                    $description=[ArchiveFSExplorerInput]::Describe($target)
+                    if($description -notmatch '^explorer \('){
+                        Write-Host "Mount menu obscured by: $description"
+                        Dismiss-TestOverlay $target
+                        return
+                    }
+                    if(!(& $modernMenu)){return}
+                    $commandPoint
+                } 'unobstructed Mount menu command' 8
+                Save-MenuScreenshot 'win11-modern-mount-menu.png'
+                return $point
             }catch{
-                Write-Host "Explorer activation: $($_.Exception.Message); foreground: $([ArchiveFSExplorerInput]::Describe([ArchiveFSExplorerInput]::GetForegroundWindow()))"
-                Save-MenuScreenshot ("win11-activation-attempt-"+$attempt+".png")
-                continue
-            }
-            if($attempt -lt 4){
-                [ArchiveFSExplorerInput]::RightClick([int]$filePoint.X,[int]$filePoint.Y)
-            }else{
-                if([ArchiveFSExplorerInput]::GetForegroundWindow() -ne $hwnd){continue}
-                [ArchiveFSExplorerInput]::MenuKey()
-            }
-            try{$null=Wait-Explorer $modernMenu 'Windows 11 modern context menu' 5;$shown=$true}
-            catch{
-                Save-MenuScreenshot ("win11-context-attempt-"+$attempt+".png")
-                Dismiss-TestOverlay ([ArchiveFSExplorerInput]::GetForegroundWindow())
-                Dismiss-TestOverlay ([ArchiveFSExplorerInput]::RootAt([int]$filePoint.X,[int]$filePoint.Y))
+                $lastError=$_.Exception.Message
+                Write-Host "Explorer menu attempt ${attempt}: $lastError; foreground: $([ArchiveFSExplorerInput]::Describe([ArchiveFSExplorerInput]::GetForegroundWindow()))"
+                Save-MenuScreenshot ("win11-context-"+$invocation+"-"+$attempt+".png")
             }
         }
-        if(!$shown){throw 'Windows 11 modern context menu did not appear after native input'}
-        $null=Wait-Explorer {Find-MenuElement 'Mount (WinArchiveFSPro)'} 'first-level WinArchiveFSPro Mount command'
-        Save-MenuScreenshot 'win11-modern-mount-menu.png'
-        # Use actual mouse input. Some Explorer providers expose InvokePattern
-        # but do not dispatch it like a user click.
-        Wait-Explorer {
-            $command=Find-MenuElement 'Mount (WinArchiveFSPro)'
-            if(!$command -or !$command.Current.IsEnabled){return}
-            $bounds=$command.Current.BoundingRectangle
-            if($bounds.Width -le 0 -or $bounds.Height -le 0){return}
-            # A modern XAML menu can report no UIA clickable point even when
-            # its actual bounding rectangle is visible and accepts mouse input.
-            $commandPoint=[System.Windows.Point]::new(
-                $bounds.Left+$bounds.Width/2,$bounds.Top+$bounds.Height/2)
-            $target=[ArchiveFSExplorerInput]::RootAt([int]$commandPoint.X,[int]$commandPoint.Y)
-            $description=[ArchiveFSExplorerInput]::Describe($target)
-            if($description -notmatch '^explorer \('){
-                Dismiss-TestOverlay $target
-                return
-            }
-            if(!(Find-MenuElement 'Show more options') -and !(Find-MenuElement '显示更多选项')){return}
-            $commandPoint
-        } 'unobstructed Mount menu command'
+        throw "Windows 11 Mount menu could not be opened and reached by native input: $lastError"
     }
     $applicationBefore=@(Get-Process WinArchiveFSPro -ErrorAction SilentlyContinue|ForEach-Object Id)
     $launched=$false
+    $invocationError=''
     for($invokeAttempt=0;$invokeAttempt -lt 3 -and !$launched;$invokeAttempt++){
-        $point=Open-MountMenu
-        [ArchiveFSExplorerInput]::LeftClick([int]$point.X,[int]$point.Y)
         try{
+            $point=Open-MountMenu $invokeAttempt
+            # Confirm the popup is still visible immediately before clicking.
+            if(!(& $modernMenu) -or
+               [ArchiveFSExplorerInput]::Describe([ArchiveFSExplorerInput]::RootAt([int]$point.X,[int]$point.Y)) -notmatch '^explorer \('){
+                throw 'The modern context menu was dismissed before invocation'
+            }
+            [ArchiveFSExplorerInput]::LeftClick([int]$point.X,[int]$point.Y)
             $null=Wait-Explorer {
                 foreach($process in @(Get-Process WinArchiveFSPro -ErrorAction SilentlyContinue)){
                     if($process.Id -notin $applicationBefore){return $process.Id}
@@ -292,12 +303,13 @@ try{
             } 'WinArchiveFSPro process after Explorer Mount command' 10
             $launched=$true
         }catch{
+            $invocationError=$_.Exception.Message
             Save-MenuScreenshot ("win11-mount-invocation-attempt-"+$invokeAttempt+".png")
-            if($invokeAttempt -eq 2){throw 'Windows 11 Mount command did not launch WinArchiveFSPro after three native clicks'}
-            [System.Windows.Forms.SendKeys]::SendWait('{ESC}')
-            Start-Sleep -Milliseconds 1000
+            Write-Host "Explorer Mount invocation attempt ${invokeAttempt}: $invocationError"
+            Reset-MountMenu
         }
     }
+    if(!$launched){throw "Windows 11 Mount command did not launch WinArchiveFSPro: $invocationError"}
     # Keep the Explorer window alive until the asynchronously launched
     # command has completed its observable work.
     & $VerifyInvocation
