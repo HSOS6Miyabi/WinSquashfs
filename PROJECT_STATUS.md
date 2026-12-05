@@ -27,6 +27,7 @@
 | Android 实体设备与 Root 管理器 | 待测试 | 需要已授权 Android 实体设备以及 Magisk 或 KernelSU 环境 |
 | Microsoft 签名 UNC 过滤驱动实机流程 | 待测试 | 需要安装 Microsoft 签名驱动的专用 Windows 测试机 |
 | Authenticode 正式签名流程 | 待测试 | 需要项目正式代码签名证书和专用签名环境 |
+| WinFsp ODX 三架构无诊断代码构建 | 待测试 | 专项流程 `47496608688`：x64、ARM64 构建及 PE 检查通过，ARM64 实际测试驱动通过；x86 构建待验证 |
 | WinFsp ODX 生产驱动签名及发行 | 待测试 | 需要 Microsoft 生产驱动签名、兼容性验证及正式驱动包安装测试；现有 ARM64 流程使用独立测试驱动 |
 | v0.2.5 正式发行 | 待测试 | 需通过 ARM64 资源管理器交互回归，并确认正式 Release、标签与发行文件完整性 |
 
@@ -72,7 +73,7 @@ Android 数据来自[模拟器中的真实 adbd 测试](https://github.com/HSOS6
 - Release 为正式版，版本标签指向上述源代码提交。
 - 七个用户发行文件已上传，分别为 x64、x86、ARM64 安装版与便携版，以及 `SHA256SUMS.txt`。GitHub API 返回的文件 SHA-256 摘要均有效。
 - Release 同时包含七类内部构建缓存；三架构最新完整回归已通过依赖恢复、真实归档及 WinFsp 文件系统测试。
-- v0.2.5：待正式发行测试；[发行流程 47478544537](https://github.com/HSOS6Miyabi/WinSquashfs/actions/runs/47478544537) 的 ARM64 资源管理器测试尚未通过。
+- v0.2.5：待正式发行测试；当前发行流程 [47496341894](https://github.com/HSOS6Miyabi/WinSquashfs/actions/runs/47496341894)。
 
 ## WinFsp ODX 完整流程验证
 
@@ -84,6 +85,12 @@ Android 数据来自[模拟器中的真实 adbd 测试](https://github.com/HSOS6
 - UNC `CopyFileW`：普通复制路径通过，文件内容正确
 - `afr$` / `afw$` 分离命名空间、标准 ODX、S3 条件服务器端复制和 UNC 复制：通过
 - 当前正式安装包继续使用已签名的 WinFsp 2.2 运行时；ODX 内核扩展在完成 Microsoft 生产驱动签名流程前作为独立源代码扩展和测试实现
+
+## ODX 三架构构建
+
+- 专项流程：[47496608688](https://github.com/HSOS6Miyabi/WinSquashfs/actions/runs/47496608688)，测试提交 `aee0433bf0e87c37a5449dfeb1cf662d08041f35`。
+- x64、ARM64 无测试诊断代码的驱动构建及 PE 架构检查通过，ARM64 实际测试驱动的 ODX 控制和复制集成通过。
+- x86 构建待验证；三个架构均仍需完成正式驱动签名及生产环境验证。
 
 ## 待测试项目的执行条件
 
