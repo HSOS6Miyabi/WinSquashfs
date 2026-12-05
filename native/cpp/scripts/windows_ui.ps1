@@ -627,6 +627,12 @@ try{
     Invoke-Control $w 'RemoteNew'
     Assert-StartupPage $w 'remote-editor' 'RemoteGeneralHeading' 'RemoteAuthHeading' 'Connection' '连接' 'Authentication' '身份验证'
     Choose $w 'RemoteProtocol' 'S3'
+    $accessKeyLabel=if($Language -eq 'zh-CN'){'访问密钥 ID'}else{'Access key ID'}
+    $secretKeyLabel=if($Language -eq 'zh-CN'){'秘密访问密钥'}else{'Secret access key'}
+    $null=Wait-Until {
+      (Control $w 'RemoteUser' $false).Current.Name -ceq $accessKeyLabel -and
+      (Control $w 'RemoteSecret' $false).Current.Name -ceq $secretKeyLabel
+    } 'localized S3 credential labels'
     $scroll=(Control $w 'PageScroll').GetCurrentPattern([System.Windows.Automation.ScrollPattern]::Pattern)
     if($scroll.Current.VerticallyScrollable){$scroll.SetScrollPercent(-1,0)}
     Assert-StartupPage $w 'remote-s3' 'RemoteGeneralHeading' 'RemoteAuthHeading' 'Connection' '连接' 'Authentication' '身份验证'

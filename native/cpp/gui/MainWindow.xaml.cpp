@@ -1290,7 +1290,7 @@ void MainWindow::remote_editor(std::vector<RemoteConnection> profiles,int index)
             if(p.name.empty())return tr(L"Enter a connection name.",L"请输入连接名称。");
             if(p.endpoint.empty())return tr(L"Enter the server address.",L"请输入服务器地址。");
             if(p.protocol==RemoteProtocol::s3&&p.bucket.empty())return tr(L"Enter the S3 bucket.",L"请输入 S3 存储桶。");
-            if(p.protocol==RemoteProtocol::s3&&((p.username.empty()!=p.secret.empty())||(!p.session_token.empty()&&p.username.empty())))return tr(L"Enter both the S3 access key ID and secret access key.",L"请同时填写 S3 访问密钥 ID 和私有访问密钥。");
+            if(p.protocol==RemoteProtocol::s3&&((p.username.empty()!=p.secret.empty())||(!p.session_token.empty()&&p.username.empty())))return tr(L"Enter both the S3 access key ID and secret access key.",L"请同时填写 S3 访问密钥 ID 和秘密访问密钥。");
             if((p.protocol==RemoteProtocol::sftp||p.protocol==RemoteProtocol::scp)&&(p.username.empty()||p.host_key.empty()))
                 return tr(L"Enter a username and a verified SSH host fingerprint.",L"请输入用户名及已核验的 SSH 主机指纹。");
             validate_remote_connection(p);auto n=to_utf16(p.name);
@@ -1414,8 +1414,8 @@ void MainWindow::remote_editor(std::vector<RemoteConnection> profiles,int index)
         endpoint.PlaceholderText(s3?L"https://s3.us-east-1.amazonaws.com":p==RemoteProtocol::dav?L"https://server.example/dav":ssh_protocol?L"server.example:22":p==RemoteProtocol::ftps?L"ftp://server.example:21":L"ftp://server.example");
         field_header(root,s3?tr(L"Object prefix (optional)",L"对象前缀（可选）"):tr(L"Remote directory",L"远程目录"));
         root.PlaceholderText(s3?L"documents/projects":L"/");
-        field_header(user,s3?tr(L"Access key ID",L"Access Key ID"):tr(L"Username",L"用户名"));
-        field_header(secret,s3?tr(L"Secret access key",L"Secret Access Key"):ssh_protocol&&!key.Text().empty()?tr(L"Private key passphrase",L"私钥口令"):tr(L"Password",L"密码"));
+        field_header(user,s3?tr(L"Access key ID",L"访问密钥 ID"):tr(L"Username",L"用户名"));
+        field_header(secret,s3?tr(L"Secret access key",L"秘密访问密钥"):ssh_protocol&&!key.Text().empty()?tr(L"Private key passphrase",L"私钥口令"):tr(L"Password",L"密码"));
         auto ro=checked(readonly);mode.IsEnabled(!ro);cache.IsEnabled(!ro&&mode.SelectedIndex()!=2);
         if(ro)policy_note.Text(tr(L"This connection rejects writes. Read and metadata caches remain available.",L"此连接拒绝写入操作，仍可使用读取缓存和元数据缓存。"));
         else if(mode.SelectedIndex()==2)policy_note.Text(s3?tr(L"Direct mode cannot modify parts of an S3 object. Use Automatic or Write back for normal file editing.",L"直接模式无法修改 S3 对象中的部分数据。常规文件编辑请使用自动或写回模式。"):tr(L"Direct mode rejects operations that require a local write cache.",L"直接模式拒绝需要本地写入缓存的操作。"));
