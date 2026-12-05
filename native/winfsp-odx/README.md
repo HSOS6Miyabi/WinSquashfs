@@ -12,4 +12,4 @@ The workflow installs a temporary test driver. Its driver artifact is for develo
 
 ## Live validation
 
-The Windows ARM64 live-driver workflow completed successfully in GitHub Actions run `46899279386`. The test executed standard offload read/write controls, confirmed a Windows disk `CopyFileW` used one S3 conditional server-side copy with zero source data reads, and confirmed the custom UNC namespace copied the same data correctly through its ordinary path.
+The Windows ARM64 live-driver workflow completed successfully in [GitHub Actions run 47387185579](https://github.com/HSOS6Miyabi/WinSquashfs/actions/runs/47387185579) for commit `afa2624f418fad18b68451bbf8392e7a6ee49a0f`. The test executed standard offload read/write controls, confirmed a Windows disk `CopyFileW` used one S3 conditional server-side copy with zero source data reads, and confirmed the custom UNC namespace copied the same data correctly through its ordinary path.
