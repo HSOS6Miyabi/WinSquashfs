@@ -13,7 +13,7 @@
 | WebDAV、S3、FTP、FTPS、SFTP、SCP | 已完成 | GitHub Actions `47474688890`：六种协议服务器测试、Windows 挂载和三架构中英文远程连接界面自动测试通过；S3 严格 Path-style、区域留空的 SigV4 兼容签名、可配置 Multipart Upload 与详细授权错误测试通过 |
 | 远程缓存、恢复与服务器端复制 | 已完成 | GitHub Actions `47474688890`：缓存策略、恢复、冲突处理、S3 Multipart Upload 和资源管理器服务器端复制通过；ODX/S3 条件服务器端复制专项 `47387185579` 通过 |
 | ADB 协议与 UNC 集成 | 已完成 | GitHub Actions `47474688890`：ADB/Root UNC、Unicode、并发读取和嵌套镜像测试通过；Android adbd 模拟器专项 `47042996204` 的批量属性读取、2,000 项目录枚举和长路径测试通过 |
-| WinUI 中英文界面与常规 DPI | 已完成 | GitHub Actions `47474688890`：x64、x86、ARM64 中英文启动尺寸、工作区居中、响应式双栏、S3 凭据名称、归档及远程连接交互测试通过；托管桌面 DPI 为 96 |
+| WinUI 中英文界面与常规 DPI | 待测试 | 主窗口按工作区和 DPI 计算启动尺寸，测试覆盖正常和紧凑显示器启动、双栏布局及中英文 S3 区域说明；本次三架构回归待完成 |
 | Windows 11 资源管理器一级菜单 | 待测试 | GitHub Actions `47474688890` 的实际菜单、挂载和卸载测试通过；v0.2.5 发行流程 `47478544537` 尚需通过 ARM64 桌面交互回归 |
 | NSIS 安装、升级、卸载与发行包 | 已完成 | GitHub Actions `47474688890`：三架构安装、实际挂载、运行中重新安装、锁定 DLL 更新、卸载、旧版本升级和发行候选文件组装通过 |
 | UNC 内核组件 | 已完成 | GitHub Actions `47474688890` 的托管 ARM64 内核集成通过；专项 `46935392351` 覆盖 x64、x86、ARM64 三架构驱动构建和别名解析 |
@@ -35,7 +35,7 @@
 - 最近一次完成完整产品回归的提交：`d51652262e2a9648064db4bbf0a755b4ed399b71`。
 - 完整回归：[GitHub Actions 47474688890](https://github.com/HSOS6Miyabi/WinSquashfs/actions/runs/47474688890)，24 个任务通过，正式发布任务按配置跳过。
 - 三架构均通过 Windows 核心、真实归档读取及创建、WinFsp 挂载、远程协议集成、Linux Sanitizer、安装和升级、Windows 11 Explorer、UNC 内核集成及依赖缓存恢复测试。
-- 主窗口首选尺寸为 1440 × 940 DIP，按显示器 DPI 换算并限制在工作区内。测试桌面的工作区为 1600 × 852 像素（96 DPI），三架构中英文启动窗口尺寸均为 1440 × 852 像素。初始窗口尺寸、居中、实际内容宽度、页面标题和响应式双栏排列均通过自动测试。
+- 主窗口首选尺寸为 1600 × 1000 DIP，较大的显示器上按工作区的 90% 调整，最大为 1840 × 1120 DIP。窗口按显示器 DPI 换算并限制在工作区内，居中显示。启动测试检查实际窗口边界、内容宽度和双栏排列，并在支持切换显示模式的托管测试机上检查紧凑显示器的实际启动过程。
 - 远程连接编辑页采用等宽双栏，窄窗口采用纵向布局。S3 的连接名称与协议、存储桶与签名区域、分块上传阈值与首选分块大小均经过布局检查；简体中文凭据名称为“访问密钥 ID”和“秘密访问密钥”。
 - 三架构中英文界面回归包括归档浏览、创建、挂载、UNC、设备、设置和远程连接页面，以及常规、紧凑、窄窗口和宽窗口布局。运行截图：[x64](https://github.com/HSOS6Miyabi/WinSquashfs/actions/runs/47474688890/artifacts/15914286823)、[x86](https://github.com/HSOS6Miyabi/WinSquashfs/actions/runs/47474688890/artifacts/15913817994)、[ARM64](https://github.com/HSOS6Miyabi/WinSquashfs/actions/runs/47474688890/artifacts/15913119429)。
 - 三架构均通过运行中重新安装及卸载回归：关闭已安装程序、UNC 后台进程和挂载卷，处理占用中的资源管理器扩展 DLL，保留内容相同的运行库 DLL。旧版本 v0.1.4、v0.2.2 的升级测试通过。独立安装专项：[GitHub Actions 47392127545](https://github.com/HSOS6Miyabi/WinSquashfs/actions/runs/47392127545)。

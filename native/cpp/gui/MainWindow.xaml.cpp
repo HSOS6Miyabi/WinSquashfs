@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 #include "pch.h"
 #include "MainWindow.xaml.h"
+#include "window_layout.hpp"
 #include "archive_file_source.hpp"
 #include "remote_recovery.hpp"
 #include "../unc_alias_policy.hpp"
@@ -23,18 +24,6 @@ using namespace Microsoft::UI::Xaml::Automation;
 using namespace archivefs;
 namespace fs=std::filesystem;
 namespace {
-constexpr int initial_window_extent(int available,unsigned dpi,int preferred_dip){
-    return std::min(available,static_cast<int>((static_cast<long long>(preferred_dip)*(dpi?dpi:96)+48)/96));
-}
-static_assert(initial_window_extent(1920,96,1440)==1440);
-static_assert(initial_window_extent(1920,120,1440)==1800);
-static_assert(initial_window_extent(1920,144,1440)==1920);
-static_assert(initial_window_extent(2560,192,1440)==2560);
-static_assert(initial_window_extent(1366,96,1440)==1366);
-static_assert(initial_window_extent(600,96,1440)==600);
-static_assert(initial_window_extent(728,96,940)==728);
-static_assert(initial_window_extent(2160,192,940)==1880);
-static_assert(initial_window_extent(1920,0,1440)==1440);
 hstring text(std::u16string_view s){return hstring(reinterpret_cast<const wchar_t*>(s.data()),static_cast<std::uint32_t>(s.size()));}
 hstring text(std::string_view s){try{return text(to_utf16(s));}catch(...){return L"[invalid UTF-8]";}}
 std::u16string display_name(ArchiveTree::NodePtr const& node){try{return to_utf16(node->name);}catch(const std::invalid_argument&){return node->windows_name;}}
@@ -420,8 +409,8 @@ MainWindow::MainWindow(){
         const auto& work=monitor.rcWork;
         const int available_width=work.right-work.left,available_height=work.bottom-work.top;
         if(available_width>0&&available_height>0){
-            const int width=initial_window_extent(available_width,dpi,1440);
-            const int height=initial_window_extent(available_height,dpi,940);
+            const int width=window_layout::initial_width(available_width,dpi);
+            const int height=window_layout::initial_height(available_height,dpi);
             SetWindowPos(handle,nullptr,work.left+(available_width-width)/2,
                 work.top+(available_height-height)/2,width,height,SWP_NOZORDER|SWP_NOACTIVATE);
         }
@@ -429,8 +418,8 @@ MainWindow::MainWindow(){
     try{
         AppWindow().SetIcon(text((application_directory()/L"Assets"/L"app-icon.ico").u16string()));
     }catch(const hresult_error&){}
-    auto root=LayoutRoot();root.RequestedTheme(settings_.theme=="dark"?ElementTheme::Dark:settings_.theme=="light"?ElementTheme::Light:ElementTheme::Default);root.Padding(Thickness{8,8,8,8});for(int i=0;i<2;++i){RowDefinition row;row.Height(i==0?GridLength{1,GridUnitType::Star}:GridLength{1,GridUnitType::Auto});root.RowDefinitions().Append(row);}
-    nav_host_=NavigationView();nav_host_.PaneDisplayMode(NavigationViewPaneDisplayMode::Auto);nav_host_.IsBackButtonVisible(NavigationViewBackButtonVisible::Collapsed);nav_host_.IsSettingsVisible(false);nav_host_.OpenPaneLength(208);nav_host_.CompactModeThresholdWidth(480);nav_host_.ExpandedModeThresholdWidth(960);
+    auto root=LayoutRoot();root.Language(chinese_?L"zh-CN":L"en-US");root.RequestedTheme(settings_.theme=="dark"?ElementTheme::Dark:settings_.theme=="light"?ElementTheme::Light:ElementTheme::Default);root.Padding(Thickness{8,8,8,8});for(int i=0;i<2;++i){RowDefinition row;row.Height(i==0?GridLength{1,GridUnitType::Star}:GridLength{1,GridUnitType::Auto});root.RowDefinitions().Append(row);}
+    nav_host_=NavigationView();nav_host_.PaneDisplayMode(NavigationViewPaneDisplayMode::Auto);nav_host_.IsBackButtonVisible(NavigationViewBackButtonVisible::Collapsed);nav_host_.IsSettingsVisible(false);nav_host_.OpenPaneLength(208);nav_host_.CompactModeThresholdWidth(480);nav_host_.ExpandedModeThresholdWidth(window_layout::expanded_navigation_width_dip);
     const std::array<hstring,7> titles{tr(L"Browse",L"浏览"),tr(L"Create",L"创建"),tr(L"Mounted archives",L"挂载管理"),tr(L"UNC access",L"UNC 访问"),tr(L"Settings and about",L"设置与关于"),tr(L"Devices",L"设备管理"),tr(L"Remote connections",L"远程连接")};
     const std::array<hstring,7> ids{L"NavBrowse",L"NavPack",L"NavMount",L"NavUnc",L"NavTools",L"NavDevices",L"NavRemote"};
     const std::array<Symbol,7> icons{Symbol::Folder,Symbol::Add,Symbol::Folder,Symbol::Link,Symbol::Setting,Symbol::Phone,Symbol::World};
@@ -881,7 +870,7 @@ policy.Children().Append(remote_grid({idle,max,memory,total_memory},2,158));loca
 void MainWindow::device_page(){
     auto children=body_.Children();children.Append(label(tr(L"Connected devices",L"设备管理"),24));
     try{settings_=Settings::load();}catch(...){report(std::current_exception());}
-    children.Append(label(tr(L"Browse portable devices and Android files through UNC paths. ADB uses the existing server; Root access requires authorization on the device.",L"通过 UNC 路径浏览便携设备及 Android 文件。ADB 连接已有服务，Root 访问需要在设备上授权。")));
+    children.Append(label(tr(L"Browse portable devices and Android files through UNC paths. ADB uses the existing server; Root access requires authorization on the device.",L"通过 UNC 路径浏览便携设备及 Android 文件。ADB 使用现有的 ADB 服务，Root 访问需要在设备上授权。")));
     auto options=panel();options.Children().Append(identify(label(tr(L"Connection settings",L"连接设置"),18),L"DeviceOptionsHeading"));
     auto connected=panel();connected.Children().Append(identify(label(tr(L"Available devices",L"可用设备"),18),L"DeviceListHeading"));
     auto mtp=identify(check(tr(L"Enable MTP / PTP",L"启用 MTP / PTP"),settings_.enable_mtp),L"DeviceMtp");
@@ -1243,7 +1232,7 @@ void MainWindow::remote_editor(std::vector<RemoteConnection> profiles,int index)
     PasswordBox session;field_header(session,tr(L"Session token (optional)",L"会话令牌（可选）"));field_layout(session);identify(session,L"RemoteSessionToken");session.Password(text(initial.session_token));
     auto bucket=identify(box(tr(L"Bucket",L"存储桶"),text(initial.bucket)),L"RemoteBucket");bucket.PlaceholderText(L"my-bucket");
     auto region=identify(box(tr(L"Signing region (optional)",L"签名区域（可选）"),text(initial.region)),L"RemoteRegion");
-    region.PlaceholderText(tr(L"Blank uses us-east-1 for SigV4 compatibility",L"留空时使用 us-east-1 进行 SigV4 兼容签名"));
+    region.PlaceholderText(tr(L"Leave blank",L"可留空"));
     auto addressing=identify(combo(tr(L"S3 addressing",L"S3 地址形式"),
         {tr(L"Path style (endpoint/bucket)",L"路径形式（endpoint/bucket）"),tr(L"Virtual-hosted style (bucket.endpoint)",L"虚拟主机形式（bucket.endpoint）")},
         initial.s3_virtual_host?1:0),L"RemoteS3Addressing");
@@ -1314,6 +1303,7 @@ void MainWindow::remote_editor(std::vector<RemoteConnection> profiles,int index)
     general.Children().Append(validation);
     general.Children().Append(remote_grid({name,protocol}));general.Children().Append(endpoint);
     auto s3_fields=panel();s3_fields.Children().Append(remote_grid({bucket,region}));
+    s3_fields.Children().Append(identify(label(tr(L"Leave the signing region blank to use us-east-1 for SigV4 compatibility.",L"签名区域留空时，使用 us-east-1 进行 SigV4 兼容签名。"),12),L"RemoteRegionHint"));
     s3_fields.Children().Append(addressing);s3_fields.Children().Append(remote_grid({multipart_threshold,multipart_part}));
     s3_fields.Children().Append(label(tr(
         L"Path style is recommended for third-party S3 services. Multipart upload uses the configured threshold and preferred part size; very large objects automatically use larger parts to stay within the S3 10,000-part limit.",

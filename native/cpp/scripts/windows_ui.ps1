@@ -133,7 +133,7 @@ function Assert-PackedFields($w,[string]$first,[string]$second,[string]$hidden){
 }
 
 
-function Assert-PageSplit($w,[string]$first,[string]$second){
+function Assert-PageSplit($w,[string]$first,[string]$second,[switch]$RequireTwoColumns){
   $null=Wait-Until {
     $v=(Control $w 'PageScroll' $false).Current.BoundingRectangle
     $a=(Control $w $first $false).Current.BoundingRectangle
@@ -141,6 +141,7 @@ function Assert-PageSplit($w,[string]$first,[string]$second){
     $dpi=[WindowCapture]::GetDpiForWindow($p.MainWindowHandle)
     $scale=$dpi/96.0
     $wide=($v.Width/$scale-52) -ge 600
+    if($RequireTwoColumns -and !$wide){return $false}
     $bounded=$a.Width -gt 0 -and $b.Width -gt 0 -and $a.Left -ge $v.Left-3 -and $b.Left -ge $v.Left-3 -and $a.Right -le $v.Right+3 -and $b.Right -le $v.Right+3 -and ($a.Left-$v.Left) -lt 60*$scale
     if($wide){$bounded -and $b.Left -ge $a.Right-3 -and [Math]::Abs($b.Top-$a.Top) -lt 48*$scale}
     else{$bounded -and $b.Top -gt $a.Top -and [Math]::Abs($b.Left-$a.Left) -lt 30*$scale}
@@ -159,8 +160,12 @@ function Assert-StartupWindow($w,$process){
   if(![WindowCapture]::GetWindowRect($h,[ref]$rect)){throw 'Cannot read initial window bounds'}
   $width=$rect.Right-$rect.Left
   $height=$rect.Bottom-$rect.Top
-  $expectedWidth=[Math]::Min($area.Width,[Math]::Floor((1440*$dpi+48)/96))
-  $expectedHeight=[Math]::Min($area.Height,[Math]::Floor((940*$dpi+48)/96))
+  $minWidth=[Math]::Floor((1600*$dpi+48)/96)
+  $maxWidth=[Math]::Floor((1840*$dpi+48)/96)
+  $minHeight=[Math]::Floor((1000*$dpi+48)/96)
+  $maxHeight=[Math]::Floor((1120*$dpi+48)/96)
+  $expectedWidth=[Math]::Min($area.Width,[Math]::Min($maxWidth,[Math]::Max($minWidth,[Math]::Floor(($area.Width*9+5)/10))))
+  $expectedHeight=[Math]::Min($area.Height,[Math]::Min($maxHeight,[Math]::Max($minHeight,[Math]::Floor(($area.Height*9+5)/10))))
   Write-Host "Initial window: ${width}x${height} pixels, DPI $dpi, work area $area"
   if($rect.Left -lt $area.Left -or $rect.Top -lt $area.Top -or $rect.Right -gt $area.Right -or $rect.Bottom -gt $area.Bottom){
     throw 'Initial window extends beyond the monitor working area'
@@ -178,8 +183,15 @@ function Assert-StartupWindow($w,$process){
   }
   Write-Host "PASS initial window size, work area, centering and content width ($Language)"
 }
+function Assert-StartupSplit($w,[string]$first,[string]$second){
+  $p.Refresh()
+  $handle=$p.MainWindowHandle
+  $scale=[WindowCapture]::GetDpiForWindow($handle)/96.0
+  $area=[System.Windows.Forms.Screen]::FromHandle($handle).WorkingArea
+  Assert-PageSplit $w $first $second -RequireTwoColumns:($area.Width/$scale -ge 820)
+}
 function Assert-StartupPage($w,[string]$name,[string]$first,[string]$second,[string]$englishFirst,[string]$chineseFirst,[string]$englishSecond,[string]$chineseSecond){
-  Assert-PageSplit $w $first $second
+  Assert-StartupSplit $w $first $second
   $expectedFirst=if($Language -eq 'zh-CN'){$chineseFirst}else{$englishFirst}
   $expectedSecond=if($Language -eq 'zh-CN'){$chineseSecond}else{$englishSecond}
   if((Control $w $first $false).Current.Name -ne $expectedFirst -or
@@ -187,6 +199,15 @@ function Assert-StartupPage($w,[string]$name,[string]$first,[string]$second,[str
     throw "Incorrect localized page headings: $name ($Language)"
   }
   Save-WindowScreenshot $p "startup-$name" -PreserveSize
+}
+function Assert-RegionHint($w){
+  $expected=if($Language -eq 'zh-CN'){'签名区域留空时，使用 us-east-1 进行 SigV4 兼容签名。'}else{'Leave the signing region blank to use us-east-1 for SigV4 compatibility.'}
+  $null=Wait-Until {
+    $hint=Find-Id $w 'RemoteRegionHint'
+    $hint -and $hint.Current.Name -ceq $expected
+  } 'localized S3 signing region guidance'
+  $null=Assert-ControlWithinWindow $w 'RemoteRegionHint' $false
+  Write-Host "PASS localized S3 signing region guidance ($Language)"
 }
 function Assert-AdvancedLayout($w){
   $exp=Assert-ControlWithinWindow $w 'AdvancedParameters' $false
@@ -620,7 +641,7 @@ try{
       if($empty -and !$empty.Current.IsOffscreen){return 'RemoteEmptyDetails'}
       if($selected -and !$selected.Current.IsOffscreen){return 'RemoteSelectedName'}
     } 'initial remote details'
-    Assert-PageSplit $w 'RemoteListHeading' $detailsId
+    Assert-StartupSplit $w 'RemoteListHeading' $detailsId
     $expectedList=if($Language -eq 'zh-CN'){'已保存的连接'}else{'Saved connections'}
     if((Control $w 'RemoteListHeading' $false).Current.Name -ne $expectedList){throw 'Incorrect localized remote list heading'}
     Save-WindowScreenshot $p 'startup-remote-overview' -PreserveSize
@@ -633,6 +654,7 @@ try{
       (Control $w 'RemoteUser' $false).Current.Name -ceq $accessKeyLabel -and
       (Control $w 'RemoteSecret' $false).Current.Name -ceq $secretKeyLabel
     } 'localized S3 credential labels'
+    Assert-RegionHint $w
     $scroll=(Control $w 'PageScroll').GetCurrentPattern([System.Windows.Automation.ScrollPattern]::Pattern)
     if($scroll.Current.VerticallyScrollable){$scroll.SetScrollPercent(-1,0)}
     $scale=[WindowCapture]::GetDpiForWindow($p.MainWindowHandle)/96.0
@@ -657,6 +679,42 @@ try{
     $null=Control $w 'RemoteNew'
   }
   Close-Gui
+  # Change only disposable hosted desktops; restore the original mode before
+  # subsequent archive and remote filesystem interaction tests.
+  if($env:GITHUB_ACTIONS -eq 'true' -and $env:RUNNER_ENVIRONMENT -eq 'github-hosted'){
+    $original=New-Object WindowCapture+DisplayMode
+    if([WindowCapture]::TryUseCompactDesktop([ref]$original)){
+      try{
+        Start-Sleep -Milliseconds 700
+        $p=Start-Process $gui -WorkingDirectory $AppDirectory -PassThru
+        $w=Window $p 'OpenImage'
+        Assert-StartupWindow $w $p
+        Assert-StartupPage $w 'compact-browser' 'BrowserFilesHeading' 'BrowserPreviewHeading' 'Files' '文件列表' 'Preview and properties' '预览与属性'
+        if($Suite -ne 'Remote'){
+          Navigate $w 'NavPack'
+          Assert-StartupPage $w 'compact-create' 'CreateSourceHeading' 'CreateOutputHeading' 'Source files and folders' '源文件与文件夹' 'Output and compression' '输出与压缩'
+        }
+        if($Suite -ne 'Archive'){
+          Navigate $w 'NavRemote'
+          Invoke-Control $w 'RemoteNew'
+          Choose $w 'RemoteProtocol' 'S3'
+          Assert-RegionHint $w
+          Assert-StartupPage $w 'compact-remote-s3' 'RemoteGeneralHeading' 'RemoteAuthHeading' 'Connection' '连接' 'Authentication' '身份验证'
+          Invoke-Control $w 'RemoteCancel'
+          $discardLabel=if($Language -eq 'zh-CN'){'放弃修改'}else{'Discard changes'}
+          Remote-DialogButton $w 'RemoteDiscardDialog' $discardLabel
+          $null=Control $w 'RemoteNew'
+        }
+        Close-Gui
+        Write-Host "PASS compact display startup ($Language)"
+      }finally{
+        try{Close-Gui}finally{
+          if(![WindowCapture]::RestoreDesktop($original)){throw 'Cannot restore original desktop display mode'}
+          Start-Sleep -Milliseconds 700
+        }
+      }
+    }else{Write-Host 'Compact display startup skipped: no supported smaller display mode'}
+  }
   if($Suite -eq 'Remote'){
     & $cli unc-start
     if($LASTEXITCODE){throw 'Cannot start UNC agent'}
