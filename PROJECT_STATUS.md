@@ -32,6 +32,7 @@
 
 - 主窗口的首选尺寸为 1440 × 940 个逻辑像素（DIP），按当前显示器 DPI 换算为物理像素，宽度和高度分别限制在工作区内，并在工作区居中。屏幕宽度充足时默认采用双栏布局，窄窗口保留纵向排列。启动尺寸计算的 C++ 编译期断言覆盖常见缩放比例和小尺寸工作区。中英文启动窗口截图及三架构交互测试状态为待测试。
 - 启动窗口截图文件名以 `native-en-US-startup-` 或 `native-zh-CN-startup-` 开头。截图前保留窗口位置和尺寸，检查显示器工作区、DPI、实际内容宽度、页面标题和双栏排列。
+- 本轮三架构验证：[GitHub Actions 47473819347](https://github.com/HSOS6Miyabi/WinSquashfs/actions/runs/47473819347)，产品提交 `f3aa1c775f2d2f7ef3cb9f1810e2f7c45aa21efe`。
 
 - 当前安装、升级与卸载专项尚待完成：[三架构安装验证](https://github.com/HSOS6Miyabi/WinSquashfs/actions/runs/47392127545)使用 #433 已构建的程序及主分支安装脚本 `d0b29b5c855c0b9da79e586b1edc952cb1cf89c4`。
 - 最近一次完成三架构界面回归：[GitHub Actions #433](https://github.com/HSOS6Miyabi/WinSquashfs/actions/runs/47387185400)，产品提交 `afa2624f418fad18b68451bbf8392e7a6ee49a0f`。三架构中英文归档和远程连接界面交互测试全部通过。实际界面截图：[x64](https://github.com/HSOS6Miyabi/WinSquashfs/actions/runs/47387185400/artifacts/15868749114)、[x86](https://github.com/HSOS6Miyabi/WinSquashfs/actions/runs/47387185400/artifacts/15870472026)、[ARM64](https://github.com/HSOS6Miyabi/WinSquashfs/actions/runs/47387185400/artifacts/15871030542)。检查包括常规窗口、820 × 560 紧凑窗口、640 × 760 窄窗口及 1600 × 850 宽窗口，三架构共生成 332 张截图。托管测试桌面为 96 DPI；实体设备及混合 DPI 需要专用测试环境。
