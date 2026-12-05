@@ -147,6 +147,47 @@ function Assert-PageSplit($w,[string]$first,[string]$second){
   } "responsive two-column placement: $first / $second" 12
   Write-Host "PASS responsive page split: $first / $second"
 }
+function Assert-StartupWindow($w,$process){
+  Assert-WindowDpiAwareness $process
+  Start-Sleep -Milliseconds 700
+  $process.Refresh()
+  $h=$process.MainWindowHandle
+  $area=[System.Windows.Forms.Screen]::FromHandle($h).WorkingArea
+  $dpi=[WindowCapture]::GetDpiForWindow($h)
+  $scale=$dpi/96.0
+  $rect=New-Object WindowCapture+Rect
+  if(![WindowCapture]::GetWindowRect($h,[ref]$rect)){throw 'Cannot read initial window bounds'}
+  $width=$rect.Right-$rect.Left
+  $height=$rect.Bottom-$rect.Top
+  $expectedWidth=[Math]::Min($area.Width,[Math]::Floor((1440*$dpi+48)/96))
+  $expectedHeight=[Math]::Min($area.Height,[Math]::Floor((940*$dpi+48)/96))
+  Write-Host "Initial window: ${width}x${height} pixels, DPI $dpi, work area $area"
+  if($rect.Left -lt $area.Left -or $rect.Top -lt $area.Top -or $rect.Right -gt $area.Right -or $rect.Bottom -gt $area.Bottom){
+    throw 'Initial window extends beyond the monitor working area'
+  }
+  if([Math]::Abs($width-$expectedWidth) -gt 2 -or [Math]::Abs($height-$expectedHeight) -gt 2){
+    throw "Unexpected initial window size: ${width}x${height}; expected ${expectedWidth}x${expectedHeight}"
+  }
+  if([Math]::Abs(($rect.Left-$area.Left)-($area.Right-$rect.Right)) -gt 2 -or
+     [Math]::Abs(($rect.Top-$area.Top)-($area.Bottom-$rect.Bottom)) -gt 2){
+    throw 'Initial window is not centered in the monitor working area'
+  }
+  $viewport=(Control $w 'PageScroll').Current.BoundingRectangle
+  if($area.Width/$scale -ge 820 -and $viewport.Width/$scale -lt 652){
+    throw 'Initial window does not provide enough content width for two columns'
+  }
+  Write-Host "PASS initial window size, work area, centering and content width ($Language)"
+}
+function Assert-StartupPage($w,[string]$name,[string]$first,[string]$second,[string]$englishFirst,[string]$chineseFirst,[string]$englishSecond,[string]$chineseSecond){
+  Assert-PageSplit $w $first $second
+  $expectedFirst=if($Language -eq 'zh-CN'){$chineseFirst}else{$englishFirst}
+  $expectedSecond=if($Language -eq 'zh-CN'){$chineseSecond}else{$englishSecond}
+  if((Control $w $first $false).Current.Name -ne $expectedFirst -or
+     (Control $w $second $false).Current.Name -ne $expectedSecond){
+    throw "Incorrect localized page headings: $name ($Language)"
+  }
+  Save-WindowScreenshot $p "startup-$name" -PreserveSize
+}
 function Assert-AdvancedLayout($w){
   $exp=Assert-ControlWithinWindow $w 'AdvancedParameters' $false
   $scroll=Assert-ControlWithinWindow $w 'PageScroll'
@@ -552,6 +593,48 @@ try{
   [IO.File]::WriteAllText("$root\extra.txt",'second selected file')
   & $cli unc-stop;if($LASTEXITCODE){throw 'Cannot stop UNC agent'}
   [IO.File]::WriteAllText($settings,(@{Root=$root;Alias=$alias;IncludeDrives=$false;IdleSeconds=60;MaxIdleImages=8;StartAtLogin=$false;Language=$Language}|ConvertTo-Json -Compress))
+  # Capture the unmodified initial window before any test resizes it.
+  $p=Start-Process $gui -WorkingDirectory $AppDirectory -PassThru
+  $w=Window $p 'OpenImage'
+  Assert-StartupWindow $w $p
+  Assert-StartupPage $w 'browser' 'BrowserFilesHeading' 'BrowserPreviewHeading' 'Files' '文件列表' 'Preview and properties' '预览与属性'
+  if($Suite -ne 'Remote'){
+    Navigate $w 'NavPack'
+    Assert-StartupPage $w 'create' 'CreateSourceHeading' 'CreateOutputHeading' 'Source files and folders' '源文件与文件夹' 'Output and compression' '输出与压缩'
+    Navigate $w 'NavMount'
+    Assert-StartupPage $w 'mount' 'MountOptionsHeading' 'MountedListHeading' 'New mount' '新建挂载' 'Active mounts' '已挂载的存档'
+    Navigate $w 'NavUnc'
+    Assert-StartupPage $w 'unc' 'UncLocationHeading' 'UncPolicyHeading' 'Namespace and directories' '命名空间与目录' 'Cache and startup' '缓存与启动'
+    $languageName=if($Language -eq 'zh-CN'){'简体中文'}else{'English'}
+    if((Selected-ComboName $w 'LanguageChoice') -ne $languageName){throw 'Incorrect localized language selection'}
+    Navigate $w 'NavDevices'
+    Assert-StartupPage $w 'devices' 'DeviceListHeading' 'DeviceOptionsHeading' 'Available devices' '可用设备' 'Connection settings' '连接设置'
+    Navigate $w 'NavTools'
+    Assert-StartupPage $w 'settings' 'AppearanceHeading' 'ExplorerHeading' 'Appearance' '外观' 'File Explorer integration' '资源管理器集成'
+  }
+  if($Suite -ne 'Archive'){
+    Navigate $w 'NavRemote'
+    $null=Control $w 'RemoteListHeading'
+    $null=Wait-Until {
+      $empty=Find-Id $w 'RemoteEmptyDetails';$selected=Find-Id $w 'RemoteSelectedName'
+      if($empty -and !$empty.Current.IsOffscreen){return 'RemoteEmptyDetails'}
+      if($selected -and !$selected.Current.IsOffscreen){return 'RemoteSelectedName'}
+    } 'initial remote details'
+    $detailsId=if((Find-Id $w 'RemoteEmptyDetails') -and !(Find-Id $w 'RemoteEmptyDetails').Current.IsOffscreen){'RemoteEmptyDetails'}else{'RemoteSelectedName'}
+    Assert-PageSplit $w 'RemoteListHeading' $detailsId
+    Save-WindowScreenshot $p 'startup-remote-overview' -PreserveSize
+    Invoke-Control $w 'RemoteNew'
+    Assert-StartupPage $w 'remote-editor' 'RemoteGeneralHeading' 'RemoteAuthHeading' 'Connection' '连接' 'Authentication' '身份验证'
+    Choose $w 'RemoteProtocol' 'S3'
+    $scroll=(Control $w 'PageScroll').GetCurrentPattern([System.Windows.Automation.ScrollPattern]::Pattern)
+    if($scroll.Current.VerticallyScrollable){$scroll.SetScrollPercent(-1,0)}
+    Assert-StartupPage $w 'remote-s3' 'RemoteGeneralHeading' 'RemoteAuthHeading' 'Connection' '连接' 'Authentication' '身份验证'
+    Invoke-Control $w 'RemoteCancel'
+    $discardLabel=if($Language -eq 'zh-CN'){'放弃修改'}else{'Discard changes'}
+    Remote-DialogButton $w 'RemoteDiscardDialog' $discardLabel
+    $null=Control $w 'RemoteNew'
+  }
+  Close-Gui
   if($Suite -eq 'Remote'){
     & $cli unc-start
     if($LASTEXITCODE){throw 'Cannot start UNC agent'}

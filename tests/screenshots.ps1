@@ -140,21 +140,24 @@ function Assert-WindowDpiAwareness($process) {
     Write-Host "PASS PerMonitorV2 window DPI=$dpi; displays=$([System.Windows.Forms.Screen]::AllScreens.Count)"
 }
 
-function Save-WindowScreenshot($process,[string]$name,[int]$width=1200,[int]$height=780,$screen=[System.Windows.Forms.Screen]::PrimaryScreen) {
+function Save-WindowScreenshot($process,[string]$name,[int]$width=1200,[int]$height=780,$screen=[System.Windows.Forms.Screen]::PrimaryScreen,[switch]$PreserveSize) {
     if($script:ScreenshotPrefix){$name=$script:ScreenshotPrefix+$name}
     $process.Refresh()
     $h=$process.MainWindowHandle
     if($h -eq [IntPtr]::Zero){throw "Window handle is missing: $name"}
     $area=$screen.WorkingArea
-    $requestedWidth=$width;$requestedHeight=$height
-    $width=[Math]::Min($width,$area.Width)
-    $height=[Math]::Min($height,$area.Height)
-    if($width -ne $requestedWidth -or $height -ne $requestedHeight){
-        Write-Host "Capture $name limited by display working area: requested ${requestedWidth}x${requestedHeight}; actual ${width}x${height}"
+    if(!$PreserveSize){
+        $requestedWidth=$width;$requestedHeight=$height
+        $width=[Math]::Min($width,$area.Width)
+        $height=[Math]::Min($height,$area.Height)
+        if($width -ne $requestedWidth -or $height -ne $requestedHeight){
+            Write-Host "Capture $name limited by display working area: requested ${requestedWidth}x${requestedHeight}; actual ${width}x${height}"
+        }
     }
     $deadline=[DateTime]::UtcNow.AddSeconds(8)
     do{
-        if(![WindowCapture]::SetWindowPos($h,[IntPtr](-1),$area.Left,$area.Top,$width,$height,0x0040)){
+        $flags=if($PreserveSize){0x0043}else{0x0040}
+        if(![WindowCapture]::SetWindowPos($h,[IntPtr](-1),$area.Left,$area.Top,$width,$height,$flags)){
             throw "Cannot position application window: $name"
         }
         Activate-TestWindow $process | Out-Null

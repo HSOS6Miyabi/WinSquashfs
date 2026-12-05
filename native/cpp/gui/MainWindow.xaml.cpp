@@ -23,6 +23,18 @@ using namespace Microsoft::UI::Xaml::Automation;
 using namespace archivefs;
 namespace fs=std::filesystem;
 namespace {
+constexpr int initial_window_extent(int available,unsigned dpi,int preferred_dip){
+    return std::min(available,static_cast<int>((static_cast<long long>(preferred_dip)*(dpi?dpi:96)+48)/96));
+}
+static_assert(initial_window_extent(1920,96,1440)==1440);
+static_assert(initial_window_extent(1920,120,1440)==1800);
+static_assert(initial_window_extent(1920,144,1440)==1920);
+static_assert(initial_window_extent(2560,192,1440)==2560);
+static_assert(initial_window_extent(1366,96,1440)==1366);
+static_assert(initial_window_extent(600,96,1440)==600);
+static_assert(initial_window_extent(728,96,940)==728);
+static_assert(initial_window_extent(2160,192,940)==1880);
+static_assert(initial_window_extent(1920,0,1440)==1440);
 hstring text(std::u16string_view s){return hstring(reinterpret_cast<const wchar_t*>(s.data()),static_cast<std::uint32_t>(s.size()));}
 hstring text(std::string_view s){try{return text(to_utf16(s));}catch(...){return L"[invalid UTF-8]";}}
 std::u16string display_name(ArchiveTree::NodePtr const& node){try{return to_utf16(node->name);}catch(const std::invalid_argument&){return node->windows_name;}}
@@ -399,15 +411,22 @@ MainWindow::MainWindow(){
     chinese_=settings_.language=="zh-CN"||(settings_.language=="system"&&PRIMARYLANGID(GetUserDefaultUILanguage())==LANG_CHINESE);
     Title(L"WinArchiveFSPro");
     try{SystemBackdrop(Microsoft::UI::Xaml::Media::MicaBackdrop());}catch(const hresult_error&){}
-    try{
-        int width=1360,height=900;RECT work{};
-        if(SystemParametersInfoW(SPI_GETWORKAREA,0,&work,0)){
-            auto available_width=static_cast<int>(work.right-work.left)-64;
-            auto available_height=static_cast<int>(work.bottom-work.top)-64;
-            width=std::min(width,std::max(720,available_width));
-            height=std::min(height,std::max(600,available_height));
+    // The window rectangle is in physical pixels, while the layout uses DIPs.
+    // Keep the entire initial rectangle inside the work area of its monitor.
+    const auto handle=hwnd();
+    MONITORINFO monitor{};monitor.cbSize=sizeof(monitor);
+    if(GetMonitorInfoW(MonitorFromWindow(handle,MONITOR_DEFAULTTONEAREST),&monitor)){
+        const auto dpi=GetDpiForWindow(handle);
+        const auto& work=monitor.rcWork;
+        const int available_width=work.right-work.left,available_height=work.bottom-work.top;
+        if(available_width>0&&available_height>0){
+            const int width=initial_window_extent(available_width,dpi,1440);
+            const int height=initial_window_extent(available_height,dpi,940);
+            SetWindowPos(handle,nullptr,work.left+(available_width-width)/2,
+                work.top+(available_height-height)/2,width,height,SWP_NOZORDER|SWP_NOACTIVATE);
         }
-        AppWindow().Resize({width,height});
+    }
+    try{
         AppWindow().SetIcon(text((application_directory()/L"Assets"/L"app-icon.ico").u16string()));
     }catch(const hresult_error&){}
     auto root=LayoutRoot();root.RequestedTheme(settings_.theme=="dark"?ElementTheme::Dark:settings_.theme=="light"?ElementTheme::Light:ElementTheme::Default);root.Padding(Thickness{8,8,8,8});for(int i=0;i<2;++i){RowDefinition row;row.Height(i==0?GridLength{1,GridUnitType::Star}:GridLength{1,GridUnitType::Auto});root.RowDefinitions().Append(row);}
@@ -507,7 +526,7 @@ void MainWindow::browser(){
     }catch(...){report(std::current_exception());}},L"BatchExtract"));children.Append(command_grid(commands,5,132));
     drive_choice_=identify(combo(tr(L"Drive letter",L"盘符"),{tr(L"Automatic",L"自动")}),L"DriveChoice");drive_choice_.MinWidth(0);refresh_drive_choices();
     mount_button_=button(tr(L"Mount archive",L"挂载存档"),[this]{mount_image();},L"MountImage");accent(mount_button_);mount_button_.VerticalAlignment(VerticalAlignment::Bottom);
-    verify_button_=button(tr(L"Verify",L"校验"),[this]{if(!archive_)return;auto tree=archive_;run([this,tree](std::stop_token s){auto r=tree->verify(s);return [this,r]{status_.Text(text(std::to_string(r.files)+" files / "+std::to_string(r.bytes)+" bytes"));};},tr(L"Verifying",L"正在校验"));},L"VerifyImage");
+    verify_button_=button(tr(L"Verify",L"校验"),[this]{if(!archive_)return;auto tree=archive_;run([this,tree](std::stop_token s){auto r=tree->verify(s);return [this,r]{status_.Text(text(std::to_string(r.files))+tr(L" files / ",L" 个文件 / ")+text(std::to_string(r.bytes))+tr(L" bytes",L" 字节"));};},tr(L"Verifying",L"正在校验"));},L"VerifyImage");
     verify_button_.VerticalAlignment(VerticalAlignment::Bottom);children.Append(field_action_row(drive_choice_,command_grid({mount_button_,verify_button_},2,144),false,460,156));
     extract_selected_button_=button(tr(L"Extract selected",L"提取选中项"),[this]{extract(false);},L"ExtractSelected");
     extract_all_button_=button(tr(L"Extract all",L"全部提取"),[this]{extract(true);},L"ExtractAll");
@@ -828,7 +847,7 @@ void MainWindow::unc_page(){auto children=body_.Children();children.Append(label
     children.Append(state);
     auto location=panel();location.Children().Append(identify(label(tr(L"Namespace and directories",L"命名空间与目录"),18),L"UncLocationHeading"));
     auto policy=panel();policy.Children().Append(identify(label(tr(L"Cache and startup",L"缓存与启动"),18),L"UncPolicyHeading"));
-    if(!image_.empty()){try{auto unc=Settings::load().unc_path(image_);auto target=identify(box(tr(L"Current archive path",L"当前存档路径"),text(unc)),L"UncImagePath");target.IsReadOnly(true);location.Children().Append(target);std::vector<UIElement> links;links.push_back(button(tr(L"Copy UNC path",L"复制 UNC 路径"),[this,unc]{try{Windows::ApplicationModel::DataTransfer::DataPackage d;d.SetText(text(unc));Windows::ApplicationModel::DataTransfer::Clipboard::SetContent(d);}catch(...){report(std::current_exception());}},L"CopyUnc"));links.push_back(button(tr(L"Open UNC",L"打开 UNC"),[this]{if(!image_.empty())open_image(image_,4);},L"OpenUnc"));location.Children().Append(command_grid(links,2,148));}catch(...){}}auto root=box(tr(L"Source directory",L"源目录"),text(settings_.root.u16string()));auto alias=box(tr(L"Share name",L"共享名称"),text(settings_.alias));auto idle=numeric(tr(L"Idle timeout (seconds)",L"空闲超时（秒）"),0,86400,settings_.idle_seconds);auto max=numeric(tr(L"Maximum idle archives",L"最大空闲存档数"),0,1024,settings_.max_idle_images);auto memory=numeric(tr(L"Cache per archive (MiB)",L"每个存档的缓存（MiB）"),0,4096,settings_.cache_mib);auto total_memory=numeric(tr(L"Total decoded-data cache (MiB)",L"解压数据缓存总容量（MiB）"),0,4096,settings_.total_cache_mib);auto drives=check(tr(L"Expose local and mapped drives",L"公开本地和映射的驱动器"),settings_.include_drives);auto login=check(tr(L"Start at login",L"登录时启动"),settings_.start_at_login);auto tray=identify(check(tr(L"Show notification area icon",L"显示通知区域图标"),settings_.show_tray_icon),L"UncTray");auto language=combo(tr(L"Language (restart application)",L"语言（重启应用后生效）"),{L"system",L"en-US",L"zh-CN"},settings_.language=="zh-CN"?2:settings_.language=="en-US"?1:0);auto browse_root=button(tr(L"Browse",L"浏览"),[this,root]{try{auto p=pick(true);if(!p.empty())root.Text(text(p.front().u16string()));}catch(...){report(std::current_exception());}},L"BrowseUncRoot");location.Children().Append(field_action_row(root,browse_root,false,270));location.Children().Append(alias);
+    if(!image_.empty()){try{auto unc=Settings::load().unc_path(image_);auto target=identify(box(tr(L"Current archive path",L"当前存档路径"),text(unc)),L"UncImagePath");target.IsReadOnly(true);location.Children().Append(target);std::vector<UIElement> links;links.push_back(button(tr(L"Copy UNC path",L"复制 UNC 路径"),[this,unc]{try{Windows::ApplicationModel::DataTransfer::DataPackage d;d.SetText(text(unc));Windows::ApplicationModel::DataTransfer::Clipboard::SetContent(d);}catch(...){report(std::current_exception());}},L"CopyUnc"));links.push_back(button(tr(L"Open UNC",L"打开 UNC"),[this]{if(!image_.empty())open_image(image_,4);},L"OpenUnc"));location.Children().Append(command_grid(links,2,148));}catch(...){}}auto root=box(tr(L"Source directory",L"源目录"),text(settings_.root.u16string()));auto alias=box(tr(L"Share name",L"共享名称"),text(settings_.alias));auto idle=numeric(tr(L"Idle timeout (seconds)",L"空闲超时（秒）"),0,86400,settings_.idle_seconds);auto max=numeric(tr(L"Maximum idle archives",L"最大空闲存档数"),0,1024,settings_.max_idle_images);auto memory=numeric(tr(L"Cache per archive (MiB)",L"每个存档的缓存（MiB）"),0,4096,settings_.cache_mib);auto total_memory=numeric(tr(L"Total decoded-data cache (MiB)",L"解压数据缓存总容量（MiB）"),0,4096,settings_.total_cache_mib);auto drives=check(tr(L"Expose local and mapped drives",L"公开本地和映射的驱动器"),settings_.include_drives);auto login=check(tr(L"Start at login",L"登录时启动"),settings_.start_at_login);auto tray=identify(check(tr(L"Show notification area icon",L"显示通知区域图标"),settings_.show_tray_icon),L"UncTray");auto language=combo(tr(L"Language (restart application)",L"语言（重启应用后生效）"),{tr(L"System default",L"跟随系统"),L"English",L"简体中文"},settings_.language=="zh-CN"?2:settings_.language=="en-US"?1:0);auto browse_root=button(tr(L"Browse",L"浏览"),[this,root]{try{auto p=pick(true);if(!p.empty())root.Text(text(p.front().u16string()));}catch(...){report(std::current_exception());}},L"BrowseUncRoot");location.Children().Append(field_action_row(root,browse_root,false,270));location.Children().Append(alias);
     auto alias_editor=panel();
     auto extra=std::make_shared<std::vector<LocalAlias>>(settings_.extra_shares);
     auto list=identify(ListView(),L"ExtraShareList");list.HorizontalContentAlignment(HorizontalAlignment::Stretch);alias_editor.Children().Append(list);
@@ -858,7 +877,7 @@ void MainWindow::unc_page(){auto children=body_.Children();children.Append(label
     extra_actions.push_back(button(tr(L"Remove alias",L"删除别名"),[extra,list,refresh]{auto i=list.SelectedIndex();if(i>=0&&static_cast<std::size_t>(i)<extra->size()){extra->erase(extra->begin()+i);refresh();}},L"RemoveExtraShare"));alias_editor.Children().Append(command_grid(extra_actions,2,132));
     auto alias_expander=identify(Expander(),L"ExtraShareEditor");alias_expander.Header(box_value(tr(L"Additional directory aliases",L"其他目录别名")));alias_expander.Content(alias_editor);alias_expander.HorizontalAlignment(HorizontalAlignment::Stretch);alias_expander.HorizontalContentAlignment(HorizontalAlignment::Stretch);location.Children().Append(alias_expander);
 policy.Children().Append(remote_grid({idle,max,memory,total_memory},2,158));location.Children().Append(drives);policy.Children().Append(login);policy.Children().Append(tray);policy.Children().Append(language);children.Append(split_page(remote_card(location),remote_card(policy)));
-    identify(root,L"UncRoot");identify(alias,L"UncAlias");identify(drives,L"UncDrives");identify(login,L"UncLogin");identify(language,L"LanguageChoice");std::vector<UIElement> row;row.push_back(button(tr(L"Save and apply",L"保存并应用"),[=,this]{try{auto s=settings_;s.root=fs::path(u16(root.Text()));s.alias=u16(alias.Text());s.idle_seconds=number(idle,86400);s.max_idle_images=number(max,1024);s.cache_mib=number(memory,4096);s.total_cache_mib=number(total_memory,4096);s.include_drives=checked(drives);s.start_at_login=checked(login);s.show_tray_icon=checked(tray);s.language=selected_text(language);s.extra_shares=*extra;run([this,s,state](std::stop_token t){bool running=agent_running();s.save();if(running){stop_agent(t);start_agent(t);}return [this,s,state]{settings_=s;state.Text(agent_running()?tr(L"Running",L"运行中"):tr(L"Stopped",L"已停止"));};},tr(L"Applying settings",L"正在应用设置"));}catch(...){report(std::current_exception());}},L"ApplyUnc"));row.push_back(button(tr(L"Start",L"启动"),[this,state]{run([this,state](std::stop_token t){start_agent(t);return [this,state]{state.Text(tr(L"Running",L"运行中"));};},tr(L"Starting UNC agent",L"正在启动后台进程"));},L"StartUnc"));row.push_back(button(tr(L"Stop",L"停止"),[this,state]{run([this,state](std::stop_token t){stop_agent(t);return [this,state]{state.Text(tr(L"Stopped",L"已停止"));};},tr(L"Stopping UNC agent",L"正在停止后台进程"));},L"StopUnc"));accent(row.front().as<Button>());page_actions_.Children().Append(command_grid(row,3,150));children.Append(label(L"\\\\afr$\\path\\image.squashfs\n\\\\afr$\\UNC\\server\\share\\image.dwarfs\n\\\\afr$\\C\\image.erofs"));}
+    identify(root,L"UncRoot");identify(alias,L"UncAlias");identify(drives,L"UncDrives");identify(login,L"UncLogin");identify(language,L"LanguageChoice");std::vector<UIElement> row;row.push_back(button(tr(L"Save and apply",L"保存并应用"),[=,this]{try{auto s=settings_;s.root=fs::path(u16(root.Text()));s.alias=u16(alias.Text());s.idle_seconds=number(idle,86400);s.max_idle_images=number(max,1024);s.cache_mib=number(memory,4096);s.total_cache_mib=number(total_memory,4096);s.include_drives=checked(drives);s.start_at_login=checked(login);s.show_tray_icon=checked(tray);s.language=language.SelectedIndex()==2?"zh-CN":language.SelectedIndex()==1?"en-US":"system";s.extra_shares=*extra;run([this,s,state](std::stop_token t){bool running=agent_running();s.save();if(running){stop_agent(t);start_agent(t);}return [this,s,state]{settings_=s;state.Text(agent_running()?tr(L"Running",L"运行中"):tr(L"Stopped",L"已停止"));};},tr(L"Applying settings",L"正在应用设置"));}catch(...){report(std::current_exception());}},L"ApplyUnc"));row.push_back(button(tr(L"Start",L"启动"),[this,state]{run([this,state](std::stop_token t){start_agent(t);return [this,state]{state.Text(tr(L"Running",L"运行中"));};},tr(L"Starting UNC agent",L"正在启动后台进程"));},L"StartUnc"));row.push_back(button(tr(L"Stop",L"停止"),[this,state]{run([this,state](std::stop_token t){stop_agent(t);return [this,state]{state.Text(tr(L"Stopped",L"已停止"));};},tr(L"Stopping UNC agent",L"正在停止后台进程"));},L"StopUnc"));accent(row.front().as<Button>());page_actions_.Children().Append(command_grid(row,3,150));children.Append(label(L"\\\\afr$\\path\\image.squashfs\n\\\\afr$\\UNC\\server\\share\\image.dwarfs\n\\\\afr$\\C\\image.erofs"));}
 void MainWindow::device_page(){
     auto children=body_.Children();children.Append(label(tr(L"Connected devices",L"设备管理"),24));
     try{settings_=Settings::load();}catch(...){report(std::current_exception());}
@@ -1298,7 +1317,7 @@ void MainWindow::remote_editor(std::vector<RemoteConnection> profiles,int index)
     s3_fields.Children().Append(addressing);s3_fields.Children().Append(remote_grid({multipart_threshold,multipart_part}));
     s3_fields.Children().Append(label(tr(
         L"Path style is recommended for third-party S3 services. Multipart upload uses the configured threshold and preferred part size; very large objects automatically use larger parts to stay within the S3 10,000-part limit.",
-        L"第三方 S3 服务建议使用路径形式。达到阈值后使用 S3 Multipart Upload；程序优先采用设置的分块大小，超大对象会自动增大分块，以满足 S3 最多 10,000 个分块的限制。")));
+        L"第三方 S3 服务建议使用路径形式。达到设定阈值后采用 S3 分块上传。程序优先采用设定的分块大小；对于超大对象，会自动增大分块大小，确保分块数量不超过 10,000 个。")));
     auto aws_endpoint=button(tr(L"Use AWS regional endpoint",L"使用 AWS 区域地址"),[this,endpoint,region]{
         auto r=to_utf8(u16(region.Text()));
         if(r.empty()||r.find_first_not_of("abcdefghijklmnopqrstuvwxyz0123456789-")!=r.npos){status_.Text(tr(L"Enter a valid AWS region first.",L"请先输入有效的 AWS 区域。"));return;}
