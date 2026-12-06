@@ -395,12 +395,21 @@ jobs:
           if-no-files-found: error
   installer-recovery:
     runs-on: windows-2025
-    timeout-minutes: 10
+    timeout-minutes: 25
     steps:
       - uses: actions/checkout@v7
       - name: Test locked payloads and process termination
         shell: powershell
         run: ./tests/installer-recovery.ps1
+      - uses: ./.github/actions/install-winfsp
+      - name: Restore verified NSIS installer
+        uses: actions/cache@v6
+        with:
+          path: artifacts/nsis/nsis-3.13-setup.exe
+          key: archivefs-nsis-3.13-DB9A1038BBC0E53FEF24F423FD609979BD578E942F1BE1198DB186D1C42652A3
+      - name: Test installation recovery with compiled installer
+        shell: powershell
+        run: ./tests/installer-recovery-integration.ps1
   windows-core:
     needs: [mode, installer-recovery]
     concurrency:
