@@ -591,7 +591,8 @@ void MainWindow::browser(){
     auto search_subfolders=item(tr(L"Search subfolders",L"搜索子目录"),[this]{search_subtree();},L"BrowserSearchSubfolders");
     MenuFlyoutSeparator separator2;menu.Items().Append(separator2);
 
-    MenuFlyoutSubItem mount;mount.Text(tr(L"Mount archive",L"挂载存档"));identify(mount,L"BrowserMountMenu");menu.Items().Append(mount);
+    auto mount_auto=item(tr(L"Mount archive",L"挂载存档"),[this]{if(!image_.empty())mount_path(image_,{});},L"BrowserMount");
+    MenuFlyoutSubItem mount_drive;mount_drive.Text(tr(L"Mount to drive",L"挂载到盘符"));identify(mount_drive,L"BrowserMountDriveMenu");menu.Items().Append(mount_drive);
     auto verify=item(tr(L"Verify archive",L"校验存档"),[this]{
         if(!archive_)return;auto tree=archive_;
         run([this,tree](std::stop_token s){auto r=tree->verify(s);return [this,r]{
@@ -612,25 +613,23 @@ void MainWindow::browser(){
     }catch(...){report(std::current_exception());}},L"BrowserForgetPassword");
     auto close=item(tr(L"Close archive",L"关闭存档"),[this]{archive_.reset();directory_.reset();image_.clear();refresh_entries();},L"BrowserClose");
 
-    menu.Opening([this,open_folder,extract_selected,extract_all,search_subfolders,mount,verify,open_unc,copy_unc,close](auto const&,auto const&){
+    menu.Opening([this,open_folder,extract_selected,extract_all,search_subfolders,mount_auto,mount_drive,verify,open_unc,copy_unc,close](auto const&,auto const&){
         const bool opened=static_cast<bool>(archive_);
         const auto index=entries_?entries_.SelectedIndex():-1;
         const bool selected=index>=0&&static_cast<std::size_t>(index)<visible_.size();
         bool directory=false;
         if(selected&&archive_)try{auto node=archive_->resolve_link(visible_[index]);directory=node&&node->info.kind==FileKind::directory;}catch(...){}
         open_folder.IsEnabled(directory);extract_selected.IsEnabled(opened&&selected);extract_all.IsEnabled(opened);
-        search_subfolders.IsEnabled(opened&&filter_&&!filter_.Text().empty());mount.IsEnabled(opened);verify.IsEnabled(opened);
+        search_subfolders.IsEnabled(opened&&filter_&&!filter_.Text().empty());mount_auto.IsEnabled(opened);mount_drive.IsEnabled(opened);verify.IsEnabled(opened);
         open_unc.IsEnabled(opened);copy_unc.IsEnabled(opened);close.IsEnabled(opened);
 
-        mount.Items().Clear();
+        mount_drive.Items().Clear();
         if(opened){
-            MenuFlyoutItem automatic;automatic.Text(tr(L"Automatic drive letter",L"自动选择盘符"));identify(automatic,L"BrowserMountAutomatic");
-            automatic.Click([this](auto const&,auto const&){if(!image_.empty())mount_path(image_,{});});mount.Items().Append(automatic);
             auto mask=GetLogicalDrives();
             for(int i=25;i>=3;--i)if(!(mask&(1u<<i))){
                 std::u16string drive{static_cast<char16_t>(u'A'+i),u':'};
                 MenuFlyoutItem choice;choice.Text(text(drive));AutomationProperties::SetAutomationId(choice,L"BrowserMountDrive");
-                choice.Click([this,drive](auto const&,auto const&){if(!image_.empty())mount_path(image_,drive);});mount.Items().Append(choice);
+                choice.Click([this,drive](auto const&,auto const&){if(!image_.empty())mount_path(image_,drive);});mount_drive.Items().Append(choice);
             }
         }
     });
