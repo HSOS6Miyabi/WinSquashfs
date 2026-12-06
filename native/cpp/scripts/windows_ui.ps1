@@ -18,12 +18,12 @@ $gui=Join-Path $AppDirectory 'WinArchiveFSPro.exe'
 $alias='ui-'+[guid]::NewGuid().ToString('N').Substring(0,8)
 $p=$null
 function Find-Id($parent,[string]$id){$condition=New-Object System.Windows.Automation.PropertyCondition([System.Windows.Automation.AutomationElement]::AutomationIdProperty,$id);$parent.FindFirst([System.Windows.Automation.TreeScope]::Descendants,$condition)}
-function Wait-Until([scriptblock]$condition,[string]$description,[int]$seconds=40){
+function Wait-Until([scriptblock]$pollPredicate,[string]$description,[int]$seconds=40){
   $until=[DateTime]::UtcNow.AddSeconds($seconds)
   $lastError=$null
   do{
-    try{$result=&$condition;if($result){return $result}}
-    catch{$lastError=$_.Exception.GetType().Name}
+    try{$result=&$pollPredicate;if($result){return $result}}
+    catch{$lastError=$_.Exception.GetType().Name+": "+$_.Exception.Message}
     Start-Sleep -Milliseconds 200
   }while([DateTime]::UtcNow -lt $until)
   if($lastError){throw "Timeout: $description (last exception: $lastError)"}
@@ -478,10 +478,24 @@ function Show-Control($w,[string]$id,[bool]$enabled=$true){
 }
 function Find-BrowserMenuItem([string]$id){
   $desktop=[System.Windows.Automation.AutomationElement]::RootElement
-  $condition=New-Object System.Windows.Automation.PropertyCondition([System.Windows.Automation.AutomationElement]::AutomationIdProperty,$id)
+  # Polling scriptblocks execute in a child scope of Wait-Until. Keep the
+  # UIA property condition distinct from the polling predicate.
+  $menuCondition=New-Object System.Windows.Automation.PropertyCondition([System.Windows.Automation.AutomationElement]::AutomationIdProperty,$id)
+  $appProcessCondition=New-Object System.Windows.Automation.PropertyCondition([System.Windows.Automation.AutomationElement]::ProcessIdProperty,$p.Id)
   Wait-Until {
-    foreach($element in $desktop.FindAll([System.Windows.Automation.TreeScope]::Descendants,$condition)){
-      if($element.Current.ProcessId -eq $p.Id -and !$element.Current.IsOffscreen){return $element}
+    $p.Refresh()
+    $menuRoots=@()
+    if($p.MainWindowHandle -ne [IntPtr]::Zero){
+      $menuRoots+=@([System.Windows.Automation.AutomationElement]::FromHandle($p.MainWindowHandle))
+    }
+    foreach($appWindow in $desktop.FindAll([System.Windows.Automation.TreeScope]::Children,$appProcessCondition)){
+      $menuRoots+=@($appWindow)
+    }
+    foreach($menuRoot in $menuRoots){
+      if(!$menuRoot){continue}
+      foreach($element in $menuRoot.FindAll([System.Windows.Automation.TreeScope]::Descendants,$menuCondition)){
+        if($element.Current.ProcessId -eq $p.Id -and !$element.Current.IsOffscreen){return $element}
+      }
     }
   } "browser context menu item $id" 8
 }
@@ -941,8 +955,9 @@ try{
   $driveMenu=Find-BrowserMenuItem 'BrowserMountDriveMenu'
   $expand=$driveMenu.GetCurrentPattern([System.Windows.Automation.ExpandCollapsePattern]::Pattern)
   $expand.Expand()
-  $null=Wait-Until {Find-BrowserMenuItem 'BrowserMountDrive'} 'explicit mount drive option'
-  [System.Windows.Forms.SendKeys]::SendWait('{ESC}')
+  $null=Find-BrowserMenuItem 'BrowserMountDrive'
+  # Close the submenu and the parent flyout before reopening it.
+  [System.Windows.Forms.SendKeys]::SendWait('{ESC}{ESC}')
   Assert-BrowserMenuEnabled $w 'BrowserExtractSelected' $false
   if((Control $w 'UpDirectory' $false).Current.IsEnabled){throw 'Root navigation unexpectedly enabled'}
 
