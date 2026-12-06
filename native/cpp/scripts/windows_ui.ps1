@@ -476,6 +476,35 @@ function Show-Control($w,[string]$id,[bool]$enabled=$true){
   }
   return (Control $w $id $enabled)
 }
+function Find-BrowserMenuItem([string]$id){
+  $desktop=[System.Windows.Automation.AutomationElement]::RootElement
+  $condition=New-Object System.Windows.Automation.PropertyCondition([System.Windows.Automation.AutomationElement]::AutomationIdProperty,$id)
+  Wait-Until {
+    foreach($element in $desktop.FindAll([System.Windows.Automation.TreeScope]::Descendants,$condition)){
+      if($element.Current.ProcessId -eq $p.Id -and !$element.Current.IsOffscreen){return $element}
+    }
+  } "browser context menu item $id" 8
+}
+function Open-BrowserMenu($w){
+  if(!(Activate-TestWindow $p)){throw 'Cannot activate application for browser context menu'}
+  $list=Show-Control $w 'FileList'
+  $bounds=$list.Current.BoundingRectangle
+  if($bounds.Width -le 2 -or $bounds.Height -le 2){throw 'Browser file list has no clickable area'}
+  [WindowCapture]::RightClick([int](($bounds.Left+$bounds.Right)/2),[int]($bounds.Bottom-12))
+}
+function Browser-MenuItem($w,[string]$id){
+  Open-BrowserMenu $w
+  Find-BrowserMenuItem $id
+}
+function Invoke-BrowserMenu($w,[string]$id){
+  $item=Browser-MenuItem $w $id
+  $item.GetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern).Invoke()
+}
+function Assert-BrowserMenuEnabled($w,[string]$id,[bool]$expected){
+  $item=Browser-MenuItem $w $id
+  if($item.Current.IsEnabled -ne $expected){throw "Browser context menu enabled state mismatch: $id expected=$expected"}
+  [System.Windows.Forms.SendKeys]::SendWait('{ESC}')
+}
 function Set-RemoteNumber($w,[string]$id,[double]$value){
   $element=Show-Control $w $id
   $pattern=$null
@@ -616,7 +645,7 @@ try{
   [IO.File]::WriteAllText($settings,(@{Root=$root;Alias=$alias;IncludeDrives=$false;IdleSeconds=60;MaxIdleImages=8;StartAtLogin=$false;Language=$Language}|ConvertTo-Json -Compress))
   # Capture the unmodified initial window before any test resizes it.
   $p=Start-Process $gui -WorkingDirectory $AppDirectory -PassThru
-  $w=Window $p 'OpenImage'
+  $w=Window $p 'FileList'
   Assert-StartupWindow $w $p
   Assert-StartupPage $w 'browser' 'BrowserFilesHeading' 'BrowserPreviewHeading' 'Files' '文件列表' 'Preview and properties' '预览与属性'
   if($Suite -ne 'Remote'){
@@ -687,7 +716,7 @@ try{
       try{
         Start-Sleep -Milliseconds 700
         $p=Start-Process $gui -WorkingDirectory $AppDirectory -PassThru
-        $w=Window $p 'OpenImage'
+        $w=Window $p 'FileList'
         Assert-StartupWindow $w $p
         Assert-StartupPage $w 'compact-browser' 'BrowserFilesHeading' 'BrowserPreviewHeading' 'Files' '文件列表' 'Preview and properties' '预览与属性'
         if($Suite -ne 'Remote'){
@@ -719,7 +748,7 @@ try{
     & $cli unc-start
     if($LASTEXITCODE){throw 'Cannot start UNC agent'}
     $p=Start-Process $gui -WorkingDirectory $AppDirectory -PassThru
-    $w=Window $p 'OpenImage'
+    $w=Window $p 'FileList'
   }else{
   $encrypted=Join-Path $root 'encrypted.zip'
   $fixture=Join-Path $PSScriptRoot '..\tests\fixtures\test_read_format_zip_traditional_encryption_data.zip.uu'
@@ -751,7 +780,7 @@ try{
   Set-ArchivePassword $dialog '12345678'
   Submit-ArchivePasswordDialog $dialog
   $null=Wait-Until {foreach($item in (Items $w 'FileList')){if($item.Current.Name -like 'foo.txt*'){return $item}}} 'unlocked archive entries'
-  $null=Control $w 'MountImage'
+  $null=Control $w 'FileList'
   Close-Gui
   & $cli verify $encrypted
   if($LASTEXITCODE){throw 'Session password was not shared with CLI'}
@@ -889,12 +918,14 @@ try{
   $image=$images[0]
   $p=Start-Process $gui -ArgumentList @('--open',('"'+$image+'"')) -PassThru
   $w=Window $p 'FileList'
-  $null=Control $w 'MountImage'
   $null=Wait-Until {foreach($item in (Items $w 'FileList')){if($item.Current.Name -like 'extra.txt*'){return $item}}} 'initial archive entries'
   Assert-StartupWindow $w $p
   Assert-StartupPage $w 'browser-with-archive' 'BrowserFilesHeading' 'BrowserPreviewHeading' 'Files' '文件列表' 'Preview and properties' '预览与属性'
+  $null=Assert-ControlWithinWindow $w 'BrowserNameHeading'
+  $null=Assert-ControlWithinWindow $w 'BrowserDetailHeading'
+
   Set-Value $w 'FileFilter' 'hello.txt'
-  Invoke-Control $w 'SearchSubtree'
+  Invoke-BrowserMenu $w 'BrowserSearchSubfolders'
   $null=Wait-Until {foreach($item in (Items $w 'FileList')){if($item.Current.Name -like '*hello.txt*'){return $item}}} 'recursive file search'
   $searchStatus=if($Language -eq 'zh-CN'){'1 个搜索结果'}else{'1 result'}
   $null=Wait-Until {(Control $w 'StatusText' $false).Current.Name -eq $searchStatus} 'localized search result count'
@@ -902,22 +933,32 @@ try{
   Set-Value $w 'FileFilter' ''
   $readyStatus=if($Language -eq 'zh-CN'){'就绪'}else{'Ready'}
   $null=Wait-Until {(Control $w 'StatusText' $false).Current.Name -eq $readyStatus} 'browser status after clearing search'
-  foreach($id in @('CloseImage','VerifyImage','ExtractAll','OpenUnc','CopyUnc')) {
-    if(!(Control $w $id $false).Current.IsEnabled){throw "Open image action disabled: $id"}
+
+  foreach($id in @('BrowserClose','BrowserVerify','BrowserExtractAll','BrowserOpenUnc','BrowserCopyUnc','BrowserMount','BrowserMountDriveMenu')) {
+    Assert-BrowserMenuEnabled $w $id $true
   }
-  foreach($id in @('UpDirectory','ExtractSelected')) {
-    if((Control $w $id $false).Current.IsEnabled){throw "Root or unselected action enabled: $id"}
-  }
+  Open-BrowserMenu $w
+  $driveMenu=Find-BrowserMenuItem 'BrowserMountDriveMenu'
+  $expand=$driveMenu.GetCurrentPattern([System.Windows.Automation.ExpandCollapsePattern]::Pattern)
+  $expand.Expand()
+  $null=Wait-Until {Find-BrowserMenuItem 'BrowserMountDrive'} 'explicit mount drive option'
+  [System.Windows.Forms.SendKeys]::SendWait('{ESC}')
+  Assert-BrowserMenuEnabled $w 'BrowserExtractSelected' $false
+  if((Control $w 'UpDirectory' $false).Current.IsEnabled){throw 'Root navigation unexpectedly enabled'}
+
   $entry=Wait-Until {foreach($item in (Items $w 'FileList')){if($item.Current.Name -like 'extra.txt*'){return $item}}} 'file list entry'
-  $entry.GetCurrentPattern([System.Windows.Automation.SelectionItemPattern]::Pattern).Select()
+  if(!(Activate-TestWindow $p)){throw 'Cannot activate application for file-item context menu'}
+  $entryBounds=$entry.Current.BoundingRectangle
+  [WindowCapture]::RightClick([int](($entryBounds.Left+$entryBounds.Right)/2),[int](($entryBounds.Top+$entryBounds.Bottom)/2))
+  $selectedAction=Find-BrowserMenuItem 'BrowserExtractSelected'
+  if(!$selectedAction.Current.IsEnabled){throw 'Right-clicked file did not enable Extract selected'}
+  [System.Windows.Forms.SendKeys]::SendWait('{ESC}')
+  $null=Wait-Until {$entry.GetCurrentPattern([System.Windows.Automation.SelectionItemPattern]::Pattern).Current.IsSelected} 'right-click selected file'
   $null=Wait-Until {(Value $w 'FilePreview') -like '*second selected file*'} 'file preview'
-  $null=Control $w 'ExtractSelected'
   Save-WindowScreenshot $p 'browser-preview'
-  Assert-CompactActions $w @('OpenImage','CloseImage','BatchExtract')
-  Assert-CompactActions $w @('MountImage','VerifyImage')
-  Assert-CompactActions $w @('ExtractSelected','ExtractAll','OpenUnc','CopyUnc')
+
   Assert-FieldAction $w 'ArchivePath' 'UpDirectory'
-  Assert-FieldAction $w 'FileFilter' 'SearchSubtree'
+  foreach($id in @('ArchivePath','FileFilter','FileList','FilePreview')){$null=Assert-ControlWithinWindow $w $id $false}
   $null=Wait-Until {
     $item=(Items $w 'FileList') | Where-Object {$_.Current.Name -like 'extra.txt*'} | Select-Object -First 1
     if(!$item){return}
@@ -931,22 +972,12 @@ try{
   $preview=Assert-ControlWithinWindow $w 'FilePreview'
   $viewport=(Control $w 'PageScroll' $false).Current.BoundingRectangle
   if($viewport.Bottom-$workspace.Bottom -gt 110 -or [Math]::Abs($workspace.Height-$preview.Height) -gt 4){throw "Browser workspace does not use the available vertical space: $workspace / $preview / $viewport"}
+
   Save-WindowScreenshot $p 'browser-compact' 820 560
-  $compactViewport=(Control $w 'PageScroll' $false).Current.BoundingRectangle
-  $scale=[WindowCapture]::GetDpiForWindow($p.MainWindowHandle)/96.0
-  if($compactViewport.Width/$scale -ge 625){
-    Assert-SingleActionRow $w @('OpenImage','CloseImage','BatchExtract')
-    $fileRect=(Control $w 'FileList' $false).Current.BoundingRectangle
-    $visibleHeight=[Math]::Min($compactViewport.Bottom,$fileRect.Bottom)-[Math]::Max($compactViewport.Top,$fileRect.Top)
-    if($visibleHeight/$scale -lt 48){throw "Compact browser leaves too little space for the file list: $visibleHeight pixels"}
-  }
-  Assert-CompactActions $w @('MountImage','VerifyImage')
-  Assert-CompactActions $w @('ExtractSelected','ExtractAll','OpenUnc','CopyUnc')
   Assert-PageSplit $w 'BrowserFilesHeading' 'BrowserPreviewHeading'
-  foreach($id in @('MountImage','ExtractSelected','ExtractAll')){
-    if((Control $w $id).Current.IsOffscreen){throw "Compact window action is offscreen: $id"}
-  }
+  foreach($id in @('ArchivePath','FileFilter','FileList')){$null=Assert-ControlWithinWindow $w $id}
   Save-WindowScreenshot $p 'browser-restored'
+
   $screenIndex=0
   $observedDpi=@()
   $observedDisplays=@()
@@ -958,7 +989,7 @@ try{
     if($actualScreen.DeviceName -ne $screen.DeviceName){throw "Window did not move to $($screen.DeviceName)"}
     $observedDpi+= [WindowCapture]::GetDpiForWindow($p.MainWindowHandle)
     $observedDisplays+= $actualScreen.DeviceName
-    foreach($id in @('MountImage','ExtractSelected','ExtractAll')){
+    foreach($id in @('ArchivePath','FileFilter','FileList')){
       if((Control $w $id).Current.IsOffscreen){throw "Monitor transition hid $id"}
     }
     $screenIndex++
@@ -968,13 +999,12 @@ try{
   }
   Write-Host "PASS monitor transitions: $($observedDisplays -join ', '); DPI: $($observedDpi -join ', ')"
   Save-WindowScreenshot $p 'browser-primary'
-  $expectedMount=if($Language -eq 'zh-CN'){'挂载存档'}else{'Mount archive'}
-  if((Control $w 'MountImage' $false).Current.Name -ne $expectedMount){throw 'Archive mount action uses outdated image-only wording'}
+
   $summary=(Control $w 'ImageSummary' $false).Current.Name
   if($summary.Contains($root)){throw 'Archive summary exposes the full source path instead of a compact file identity'}
   if($summary -notlike (([IO.Path]::GetFileName($image))+' *')){throw "Archive summary does not start with the file name: $summary"}
   $before=@([IO.DriveInfo]::GetDrives().Name)
-  Invoke-Control $w 'MountImage'
+  Invoke-BrowserMenu $w 'BrowserMount'
   $drive=Wait-Until {foreach($d in [IO.DriveInfo]::GetDrives()){if($d.Name -notin $before -and [IO.File]::Exists($d.Name+'extra.txt')){return $d.Name}}} 'mounted drive'
   if([IO.File]::ReadAllText($drive+'extra.txt') -ne 'second selected file'){throw 'Wrong mount data'}
   Navigate $w 'NavMount'
@@ -1423,10 +1453,11 @@ try{
   }
   if($Suite -ne 'Remote'){
   Navigate $w 'NavBrowse'
-  Invoke-Control $w 'CloseImage'
-  foreach($id in @('MountImage','CloseImage','VerifyImage','ExtractSelected','ExtractAll','OpenUnc','CopyUnc','UpDirectory')) {
-    if((Control $w $id $false).Current.IsEnabled){throw "Closed image action enabled: $id"}
+  Invoke-BrowserMenu $w 'BrowserClose'
+  foreach($id in @('BrowserMount','BrowserClose','BrowserVerify','BrowserExtractSelected','BrowserExtractAll','BrowserOpenUnc','BrowserCopyUnc')) {
+    Assert-BrowserMenuEnabled $w $id $false
   }
+  if((Control $w 'UpDirectory' $false).Current.IsEnabled){throw 'Closed archive navigation remains enabled'}
   Close-Gui
   if([IO.File]::ReadAllText($unc+'\extra.txt') -ne 'second selected file'){throw 'GUI exit stopped UNC service'}
   }else{Close-Gui}

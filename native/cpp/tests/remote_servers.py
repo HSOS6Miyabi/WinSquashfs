@@ -77,6 +77,106 @@ def ftp(root, tls=False):
         worker.join(timeout=5)
 
 
+def http_redirects():
+    records = []
+    redirect_code = [301]
+
+    class Target(BaseHTTPRequestHandler):
+        def log_message(self, _format, *_args):
+            pass
+
+        def _body(self):
+            length = int(self.headers.get("Content-Length", "0"))
+            return self.rfile.read(length) if length else b""
+
+        def _handle(self):
+            body = self._body()
+            records.append((self.command, self.path, self.headers.get("Authorization", ""), body))
+            if self.command == "PROPFIND":
+                payload = b'<?xml version="1.0"?><d:multistatus xmlns:d="DAV:"/>'
+                self.send_response(207)
+                self.send_header("Content-Type", "application/xml")
+                self.send_header("Content-Length", str(len(payload)))
+                self.end_headers()
+                self.wfile.write(payload)
+                return
+            if self.command == "GET" and "list-type=2" in urlsplit(self.path).query:
+                payload = b"<ListBucketResult><IsTruncated>false</IsTruncated></ListBucketResult>"
+                self.send_response(200)
+                self.send_header("Content-Type", "application/xml")
+                self.send_header("Content-Length", str(len(payload)))
+                self.end_headers()
+                self.wfile.write(payload)
+                return
+            if self.command == "PUT":
+                self.send_response(200)
+                self.send_header("ETag", '"redirect-etag"')
+                self.send_header("Content-Length", "0")
+                self.end_headers()
+                return
+            self.send_response(405)
+            self.send_header("Content-Length", "0")
+            self.end_headers()
+
+        do_GET = _handle
+        do_PUT = _handle
+        do_PROPFIND = _handle
+
+    target = ThreadingHTTPServer(("127.0.0.1", 0), Target)
+
+    class Redirect(BaseHTTPRequestHandler):
+        def log_message(self, _format, *_args):
+            pass
+
+        def _handle(self):
+            length = int(self.headers.get("Content-Length", "0"))
+            if length:
+                self.rfile.read(length)
+            self.send_response(redirect_code[0])
+            self.send_header("Location", f"http://localhost:{target.server_port}{self.path}")
+            self.send_header("Content-Length", "0")
+            self.end_headers()
+
+        do_GET = _handle
+        do_PUT = _handle
+        do_PROPFIND = _handle
+
+    redirect = ThreadingHTTPServer(("127.0.0.1", 0), Redirect)
+    workers = [
+        threading.Thread(target=target.serve_forever, daemon=True),
+        threading.Thread(target=redirect.serve_forever, daemon=True),
+    ]
+    for worker in workers:
+        worker.start()
+    try:
+        endpoint = f"http://127.0.0.1:{redirect.server_port}"
+        for code in range(300, 400):
+            redirect_code[0] = code
+            for protocol in ("dav", "s3"):
+                records.clear()
+                values = dict(endpoint=endpoint, root="/", user="redirect-user", secret="redirect-secret")
+                if protocol == "s3":
+                    values["bucket"] = "redirect-bucket"
+                test(protocol, phase="redirect", **values)
+                expected = ["PROPFIND", "PUT"] if protocol == "dav" else ["GET", "PUT"]
+                assert [record[0] for record in records] == expected, (code, protocol, records)
+                assert all(record[2] for record in records), (code, protocol, records)
+                if protocol == "dav":
+                    assert records[0][2].startswith("Basic "), (code, records)
+                    assert b"propfind" in records[0][3].lower(), (code, records)
+                else:
+                    assert records[0][2].startswith("AWS4-HMAC-SHA256 "), (code, records)
+                assert records[1][3] == b"abc", (code, protocol, records)
+        print("PASS WebDAV and S3 cross-host HTTP 300-399 redirects with credentials, methods and upload bodies", flush=True)
+    finally:
+        redirect.shutdown()
+        target.shutdown()
+        redirect.server_close()
+        target.server_close()
+        for worker in workers:
+            worker.join(timeout=5)
+
+
 def strict_s3_path_and_error():
     requests = []
 
@@ -279,6 +379,7 @@ elif __name__ == "__main__":
         root = Path(tmp)
         ftp(root)
         ftp(root, True)
+        http_redirects()
         strict_s3_path_and_error()
         s3()
         ssh(root)

@@ -1,6 +1,6 @@
 # Native Windows ODX extension for WinFsp 2.2
 
-This extension adds standard buffered `FSCTL_OFFLOAD_READ` and `FSCTL_OFFLOAD_WRITE` handling to writable ArchiveFS volumes. It accepts whole-file transfers to an already sized destination and forwards the operation to the ArchiveFS user-mode control handler. Source and destination versions are checked by the remote projection before S3 performs the conditional server-side copy.
+This extension adds standard buffered `FSCTL_OFFLOAD_READ` and `FSCTL_OFFLOAD_WRITE` handling to writable ArchiveFS volumes. It accepts whole-file transfers to an already sized destination and forwards the operation to the ArchiveFS user-mode control handler. Source and destination versions are checked by the remote projection before S3 performs the conditional server-side copy. HTTP redirect handling and SigV4 recalculation remain in the user-mode S3 transport, so ODX uses the same redirected S3 request behavior as other server-side copy operations.
 
 ArchiveFS keeps the file node exclusively acquired while preparing an ODX operation. Byte-locked, oplocked, image-mapped, read-only, partial-range, and unsupported requests are declined. For cached disk mounts, the driver uses WinFsp's cache-coherency helper before forwarding the operation: source data is flushed before an offload read, while destination data is flushed and purged before an offload write. This follows the cache-coherency procedure documented for Windows ODX and prevents a server-side copy from bypassing dirty or stale cache pages.
 

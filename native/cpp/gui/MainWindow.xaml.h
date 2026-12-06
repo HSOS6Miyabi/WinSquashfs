@@ -33,10 +33,8 @@ private:
     Microsoft::UI::Dispatching::DispatcherQueueTimer mount_timer_{nullptr};
     Microsoft::UI::Xaml::Controls::TextBlock status_{nullptr};
     Microsoft::UI::Xaml::Controls::ProgressRing progress_{nullptr};
-    Microsoft::UI::Xaml::Controls::Button cancel_{nullptr},mount_button_{nullptr},
-        close_button_{nullptr},up_button_{nullptr},verify_button_{nullptr},
-        extract_selected_button_{nullptr},extract_all_button_{nullptr},
-        open_unc_button_{nullptr},copy_unc_button_{nullptr},mount_open_button_{nullptr},mount_eject_button_{nullptr},search_button_{nullptr};
+    Microsoft::UI::Xaml::Controls::Button cancel_{nullptr},up_button_{nullptr},
+        mount_open_button_{nullptr},mount_eject_button_{nullptr};
     Microsoft::UI::Xaml::Controls::Button source_remove_button_{nullptr},source_clear_button_{nullptr};
     Microsoft::UI::Xaml::Controls::ComboBox drive_choice_{nullptr};
     Microsoft::UI::Xaml::Controls::TextBlock image_summary_{nullptr},mount_empty_{nullptr};

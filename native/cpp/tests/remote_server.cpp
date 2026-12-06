@@ -84,6 +84,12 @@ void test_archive(const RemoteConnection& c,const std::shared_ptr<RemoteTranspor
     t->remove("/test-dir/archive.zip",false);
 }
 
+void test_http_redirects(RemoteTransport& t){
+    check(t.list("/").empty(),"redirected directory listing");
+    t.replace("/redirect.bin",3,bytes("abc"),{},true);
+    std::cout<<"PASS redirected directory listing and upload\n";
+}
+
 void test_s3_markers(RemoteTransport& t,std::string_view phase){
     if(phase=="strict-path"){
         check(t.list("/").empty(),"strict path-style bucket listing");
@@ -342,11 +348,15 @@ int main(int argc,char** argv){
             check(probe_ssh_host_key(c)==c.host_key,"SSH host key");
         auto t=make_remote_transport(c);
         if(argc==3){
+            auto phase=std::string_view(argv[2]);
+            if(phase=="redirect"&&(c.protocol==RemoteProtocol::dav||c.protocol==RemoteProtocol::s3)){
+                test_http_redirects(*t);return 0;
+            }
             if(c.protocol!=RemoteProtocol::s3)throw std::invalid_argument("S3 mode requires S3 connection");
 #ifdef ARCHIVEFS_WITH_WINFSP
-            if(std::string_view(argv[2])=="winfsp"){test_s3_mount(c);return 0;}
+            if(phase=="winfsp"){test_s3_mount(c);return 0;}
 #endif
-            test_s3_markers(*t,argv[2]);return 0;
+            test_s3_markers(*t,phase);return 0;
         }
         check(t->list("/").empty(),"remote test directory not empty");
         archivefs::tests::test_remote_cache_profiles(c,std::filesystem::temp_directory_path());

@@ -7,7 +7,7 @@ The optional minifilter gives network-hosted archives a short read-only UNC spel
 
 The filter also reparses the exact server roots `\\afr$\` and `\\afw$\` to their respective `root` shares. `afr$` contains read-only local archives, device namespaces, read-only remote connections and remote archive views. `afw$` contains writable remote connections.
 
-The driver only rewrites names. File data, authentication, remote protocol operations, S3 addressing and signing, caching, recovery, multipart uploads and archive parsing remain in the WinFsp user-mode filesystems.
+The driver only rewrites names. File data, authentication, remote protocol operations, HTTP redirects, S3 addressing and signing, caching, recovery, multipart uploads and archive parsing remain in the WinFsp user-mode filesystems. Changes to the WinUI archive browser do not alter the minifilter namespace or path-rewrite rules.
 
 ## Build and installation
 
