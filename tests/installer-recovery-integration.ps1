@@ -100,8 +100,9 @@ public static class InstallerTestApplication {
     $stage=@(Get-ChildItem -LiteralPath $stageRoot -Directory)
     if($stage.Count -ne 1){throw 'Expected one staged installer'}
     $request=Get-Content -LiteralPath (Join-Path $stage[0].FullName 'request.json') -Raw | ConvertFrom-Json
-    if($request.InstallDirectory -ne $installation -or $request.Language -ne '2052' -or $request.MountMenu -ne '1'){
-        throw 'Deferred installation options were not preserved'
+    $registeredDirectory=(Get-ItemProperty -LiteralPath 'HKLM:\Software\WinArchiveFSPro').InstallDir
+    if($request.InstallDirectory -ne [IO.Path]::GetFullPath($registeredDirectory) -or $request.Language -ne '2052' -or $request.MountMenu -ne '1'){
+        throw "Deferred installation options were not preserved: $($request | ConvertTo-Json -Compress); registered directory: $registeredDirectory"
     }
     if((Get-FileHash -LiteralPath (Join-Path $stage[0].FullName 'setup.exe')).Hash -ne (Get-FileHash -LiteralPath $upgrade).Hash){
         throw 'Staged installer does not match the original'
