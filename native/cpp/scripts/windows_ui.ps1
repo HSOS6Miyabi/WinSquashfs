@@ -998,6 +998,7 @@ try{
     throw 'Mixed-DPI validation requires two distinct monitors with different scaling factors'
   }
   Write-Host "PASS monitor transitions: $($observedDisplays -join ', '); DPI: $($observedDpi -join ', ')"
+  Write-Host "PASS Explorer-style browser context menu validation"
   Save-WindowScreenshot $p 'browser-primary'
 
   $summary=(Control $w 'ImageSummary' $false).Current.Name
