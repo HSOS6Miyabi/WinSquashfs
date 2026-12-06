@@ -81,6 +81,15 @@ public static class InstallerTestApplication {
     Assert-NoPendingSetup
     Write-Host 'PASS installer continues after the stop helper fails'
 
+    $shellKey='HKLM:\Software\Classes\CLSID\{9B20352F-1BC4-48E6-AE3B-146F32657DA9}\InprocServer32'
+    $shell=(Get-Item -LiteralPath $shellKey).GetValue('')
+    $lock=[IO.File]::Open($shell,'Open','Read','Read')
+    Invoke-Process $upgrade '/S /LANG=1033 /MOUNTMENU=0' 0
+    if((Get-Item -LiteralPath $shellKey).GetValue('') -eq $shell){throw 'The installer reused an occupied shell DLL'}
+    Assert-NoPendingSetup
+    $lock.Dispose();$lock=$null
+    Write-Host 'PASS a locked superseded Explorer extension does not require deferred installation'
+
     # Install a previous generation, then simulate a locked changed file.
     Invoke-Process $original '/S /LANG=1033 /MOUNTMENU=0' 0
     $shellKey='HKLM:\Software\Classes\CLSID\{9B20352F-1BC4-48E6-AE3B-146F32657DA9}\InprocServer32'

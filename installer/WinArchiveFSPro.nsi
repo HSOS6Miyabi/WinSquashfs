@@ -118,10 +118,15 @@ Var MountMenuChoice
 Var MountMenuCheck
 Var ShellDll
 Var ResumeSetup
+Var RestartExplorerChoice
 LangString StopInstances ${LANG_ENGLISH} "Stopping running WinArchiveFSPro instances..."
 LangString StopInstances ${LANG_SIMPCHINESE} "正在停止 WinArchiveFSPro 实例……"
 LangString StopInstancesWarning ${LANG_ENGLISH} "Some WinArchiveFSPro processes could not be stopped. Continuing with file updates."
 LangString StopInstancesWarning ${LANG_SIMPCHINESE} "部分 WinArchiveFSPro 进程未能停止，将继续尝试更新文件。"
+LangString RestartExplorerPrompt ${LANG_ENGLISH} "File Explorer is using files that must be updated. Restart File Explorer now to continue installation? Open Explorer windows and the taskbar may close briefly. Save any file operations before continuing."
+LangString RestartExplorerPrompt ${LANG_SIMPCHINESE} "文件资源管理器正在占用需要更新的文件。是否现在重新启动文件资源管理器并继续安装？已打开的资源管理器窗口和任务栏可能暂时关闭，请先完成正在进行的文件操作。"
+LangString RestartExplorerStatus ${LANG_ENGLISH} "Restarting File Explorer and retrying file updates..."
+LangString RestartExplorerStatus ${LANG_SIMPCHINESE} "正在重新启动文件资源管理器并重试文件更新……"
 LangString DeferredSetup ${LANG_ENGLISH} "Files are in use. Restart Windows and sign in with the administrator account used for this installation to complete setup automatically."
 LangString DeferredSetup ${LANG_SIMPCHINESE} "部分文件正在使用中。请重新启动 Windows，并使用此次安装所用的管理员账户登录，安装程序将自动完成安装。"
 LangString DeferredSetupError ${LANG_ENGLISH} "Could not schedule installation to continue. See WinArchiveFSPro-setup-resume.log in your temporary folder."
@@ -232,6 +237,18 @@ Function .onInit
     ${EndIf}
   ${Else}
     !insertmacro MUI_LANGDLL_DISPLAY
+  ${EndIf}
+  StrCpy $RestartExplorerChoice "ask"
+  ClearErrors
+  ${GetOptions} $R0 "/RESTARTEXPLORER=" $R1
+  ${IfNot} ${Errors}
+    ${If} $R1 == "0"
+    ${OrIf} $R1 == "1"
+      StrCpy $RestartExplorerChoice $R1
+    ${Else}
+      SetErrorLevel 2
+      Quit
+    ${EndIf}
   ${EndIf}
   StrCpy $ResumeSetup 0
   ClearErrors
@@ -389,6 +406,7 @@ Section "WinArchiveFSPro"
   ${EndIf}
   SetOutPath "$PLUGINSDIR"
   File /oname=install-payload.ps1 "install-payload.ps1"
+  File /oname=restart-explorer.ps1 "restart-explorer.ps1"
   StrCpy $0 "$SYSDIR\WindowsPowerShell\v1.0\powershell.exe"
   IfFileExists "$WINDIR\Sysnative\WindowsPowerShell\v1.0\powershell.exe" 0 +2
     StrCpy $0 "$WINDIR\Sysnative\WindowsPowerShell\v1.0\powershell.exe"
@@ -399,7 +417,22 @@ Section "WinArchiveFSPro"
   ${If} ${Errors}
     StrCpy $1 1
   ${EndIf}
+  ${If} $1 == 3011
+    ${If} $RestartExplorerChoice == "0"
+      Goto defer_application_install
+    ${ElseIf} $RestartExplorerChoice == "ask"
+      MessageBox MB_ICONQUESTION|MB_YESNO|MB_DEFBUTTON2 "$(RestartExplorerPrompt)" /SD IDNO IDNO defer_application_install
+    ${EndIf}
+    DetailPrint "$(RestartExplorerStatus)"
+    StrCpy $1 1
+    ClearErrors
+    ExecWait '"$0" -NoLogo -NoProfile -NonInteractive -ExecutionPolicy Bypass -File "$PLUGINSDIR\install-payload.ps1" -Source "$PLUGINSDIR\payload" -Destination "$INSTDIR\app" -Uninstaller "$INSTDIR\Uninstall.exe" -RestartExplorer' $1
+    ${If} ${Errors}
+      StrCpy $1 1
+    ${EndIf}
+  ${EndIf}
   ${If} $1 == 3010
+  ${OrIf} $1 == 3011
     Goto defer_application_install
   ${ElseIf} $1 != 0
     MessageBox MB_ICONSTOP "$(CopyApplicationError)" /SD IDOK
@@ -413,8 +446,6 @@ Section "WinArchiveFSPro"
   IfFileExists "$PLUGINSDIR\payload\WinArchiveFSPro.Explorer-arm64.msix" +2 0
     Delete "$INSTDIR\app\WinArchiveFSPro.Explorer-arm64.msix"
   ; Explorer may still have an earlier COM DLL mapped. Use a new filename.
-  ClearErrors
-  Delete /REBOOTOK "$INSTDIR\app\winsqfs-shell-*.dll"
   ClearErrors
   shell_filename:
   GetTempFileName $0 "$INSTDIR\app"
@@ -532,6 +563,25 @@ Section "WinArchiveFSPro"
   WriteRegStr HKLM "Software\Classes\Directory\Background\shellex\ContextMenuHandlers\WinArchiveFSPro.ServerPaste" "" "${PASTE_CLSID}"
   WriteRegStr HKLM "Software\Classes\Directory\shellex\ContextMenuHandlers\WinArchiveFSPro.ServerPaste" "" "${PASTE_CLSID}"
   WriteRegStr HKLM "Software\Microsoft\Windows\CurrentVersion\Shell Extensions\Approved" "${PASTE_CLSID}" "WinArchiveFSPro Server Paste"
+  ; Remove superseded DLLs after registering the new shell extension.
+  ; A locked, unreferenced DLL can be removed at a future normal reboot.
+  ClearErrors
+  FindFirst $4 $5 "$INSTDIR\app\winsqfs-shell-*.dll"
+  ${IfNot} ${Errors}
+    ${Do}
+      ${If} $5 != $ShellDll
+        ClearErrors
+        Delete "$INSTDIR\app\$5"
+        ${If} ${Errors}
+          System::Call 'kernel32::MoveFileExW(w "$INSTDIR\app\$5", p 0, i 4)i.r6'
+        ${EndIf}
+      ${EndIf}
+      ClearErrors
+      FindNext $4 $5
+    ${LoopUntil} ${Errors}
+    FindClose $4
+  ${EndIf}
+  ClearErrors
   WriteRegStr HKLM "${UNINSTALL_KEY}" "DisplayName" "WinArchiveFSPro"
   WriteRegStr HKLM "${UNINSTALL_KEY}" "DisplayVersion" "${PRODUCT_VERSION}"
   WriteRegStr HKLM "${UNINSTALL_KEY}" "DisplayIcon" "$INSTDIR\app\WinArchiveFSPro.exe"

@@ -26,6 +26,7 @@ try{
     $locks+=@([IO.File]::Open((Join-Path $destination 'changed.dll'),'Open','Read','Read'))
     $argsForCopy=@('-Source',$source,'-Destination',$destination)
     Invoke-Helper 'install-payload.ps1' $argsForCopy 3010
+    Invoke-Helper 'install-payload.ps1' ($argsForCopy+@('-RestartExplorer')) 3010
     if([IO.File]::ReadAllText((Join-Path $destination 'archivefs.exe')) -ne 'old application'){throw 'Application changed before deferred update'}
     $locks[1].Dispose()
     $locks[1]=[IO.File]::Open((Join-Path $destination 'changed.dll'),'Open','Read','None')
@@ -39,6 +40,29 @@ try{
     [IO.File]::WriteAllText((Join-Path $source 'conflict'),'file')
     Invoke-Helper 'install-payload.ps1' $argsForCopy 1
     Write-Host 'PASS locked, exclusively opened, identical and conflicting payload destinations'
+
+    . (Join-Path $installer 'restart-explorer.ps1')
+    $owner=New-Object 'ArchiveFSExplorerRestart+ProcessInfo'
+    $owner.ApplicationType=4
+    $owner.SessionId=1
+    $owner.Restartable=$true
+    $owners=[ArchiveFSExplorerRestart+ProcessInfo[]]@($owner)
+    if(![ArchiveFSExplorerRestart]::CanRestart($owners,1,0)){throw 'Restartable Explorer was rejected'}
+    if([ArchiveFSExplorerRestart]::CanRestart($owners,0,0) -or
+        [ArchiveFSExplorerRestart]::CanRestart($owners,2,0) -or
+        [ArchiveFSExplorerRestart]::CanRestart($owners,1,1)){
+        throw 'Explorer restart was permitted outside the eligible session'
+    }
+    $owner.ApplicationType=1
+    if([ArchiveFSExplorerRestart]::CanRestart([ArchiveFSExplorerRestart+ProcessInfo[]]@($owners[0],$owner),1,0)){
+        throw 'Unrelated application was eligible for shutdown'
+    }
+    $owner.ApplicationType=4
+    $owner.Restartable=$false
+    if([ArchiveFSExplorerRestart]::CanRestart([ArchiveFSExplorerRestart+ProcessInfo[]]@($owner),1,0)){
+        throw 'Non-restartable Explorer was eligible for shutdown'
+    }
+    Write-Host 'PASS Explorer restart restricted to restartable Explorer in the current interactive session'
 
     $ping=Join-Path $env:WINDIR 'System32\ping.exe'
     $inside=Join-Path $destination 'setup-test.exe'

@@ -2,7 +2,8 @@
 param(
     [Parameter(Mandatory=$true)][string]$Source,
     [Parameter(Mandatory=$true)][string]$Destination,
-    [string]$Uninstaller
+    [string]$Uninstaller,
+    [switch]$RestartExplorer
 )
 $ErrorActionPreference='Stop'
 $log=Join-Path $env:TEMP 'WinArchiveFSPro-setup-files.log'
@@ -44,7 +45,8 @@ function Get-PayloadFiles([string]$directory,[string]$relativeDirectory){
         else{[pscustomobject]@{File=$entry;Relative=$relative}}
     }
 }
-try{
+function Invoke-PayloadUpdate{
+    $script:blockedFiles=New-Object 'System.Collections.Generic.List[string]'
     $sourceRoot=(Resolve-Path -LiteralPath $Source).Path.TrimEnd('\')+'\'
     $targetRoot=[IO.Path]::GetFullPath($Destination).TrimEnd('\')+'\'
     Write-CopyLog "Updating application files in $targetRoot"
@@ -53,7 +55,7 @@ try{
     }
     $unchanged=0
     $updates=New-Object 'System.Collections.Generic.List[object]'
-    $blocked=New-Object 'System.Collections.Generic.List[string]'
+    $blocked=$script:blockedFiles
     foreach($entry in Get-PayloadFiles $sourceRoot ''){
         $file=$entry.File
         $target=Join-Path $targetRoot $entry.Relative
@@ -89,8 +91,8 @@ try{
     }
     # Check the entire payload before changing any installed application files.
     if($blocked.Count){
-        Write-CopyLog "Restart required to replace $($blocked.Count) files"
-        exit 3010
+        Write-CopyLog "Cannot immediately replace $($blocked.Count) files"
+        return 3010
     }
     foreach($update in $updates){
         $null=[IO.Directory]::CreateDirectory([IO.Path]::GetDirectoryName($update.Target))
@@ -99,15 +101,43 @@ try{
             catch{
                 if(!(Test-InUse $_.Exception $update.Target)){throw}
                 if($attempt -eq 2){
-                    Write-CopyLog "File became unavailable during the update: $($update.Target); restart required"
-                    exit 3010
+                    Write-CopyLog "File became unavailable during the update: $($update.Target)"
+                    $blocked.Add($update.Target)
+                    return 3010
                 }
                 Start-Sleep -Milliseconds 250
             }
         }
     }
     Write-CopyLog "Updated $($updates.Count) files; retained $unchanged identical files"
-    exit 0
+    return 0
+}
+try{
+    $result=Invoke-PayloadUpdate
+    if($result -ne 3010){exit $result}
+    $restart=$null
+    try{
+        . (Join-Path $PSScriptRoot 'restart-explorer.ps1')
+        $current=[Diagnostics.Process]::GetCurrentProcess()
+        try{$sessionId=[uint32]$current.SessionId}finally{$current.Dispose()}
+        $restart=[ArchiveFSExplorerRestart]::ForFiles($script:blockedFiles.ToArray(),$sessionId)
+    }catch{
+        Write-CopyLog "Restart Manager detection: $($_.Exception.Message)"
+    }
+    if(!$restart){exit 3010}
+    try{
+        if(!$RestartExplorer){exit 3011}
+        $shutdownResult=$restart.Shutdown()
+        Write-CopyLog "Restart Manager Explorer shutdown returned $shutdownResult"
+        if($shutdownResult -eq 0){$result=Invoke-PayloadUpdate}
+    }finally{
+        try{
+            $restartResult=$restart.Restart()
+            Write-CopyLog "Restart Manager Explorer restart returned $restartResult"
+            if($restartResult -ne 0){Write-Warning 'Windows Explorer could not be restored by Restart Manager.'}
+        }finally{$restart.Dispose()}
+    }
+    exit $result
 }catch{
     Write-CopyLog $_.Exception.ToString()
     Write-Error $_ -ErrorAction Continue
