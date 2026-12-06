@@ -95,15 +95,15 @@ try {
     $existing=@(Get-Process WinArchiveFSPro -ErrorAction SilentlyContinue|ForEach-Object Id)
     $shell.ShellExecute($image,'','','edit',1)
     $rootElement=[System.Windows.Automation.AutomationElement]::RootElement
-    $mountCondition=New-Object System.Windows.Automation.PropertyCondition([System.Windows.Automation.AutomationElement]::AutomationIdProperty,'MountImage')
+    $browserCondition=New-Object System.Windows.Automation.PropertyCondition([System.Windows.Automation.AutomationElement]::AutomationIdProperty,'ArchivePath')
     $ready=$false
     for($i=0;$i -lt 120 -and !$ready;$i++){
         foreach($process in @(Get-Process WinArchiveFSPro -ErrorAction SilentlyContinue|Where-Object {$_.Id -notin $existing})){
             $condition=New-Object System.Windows.Automation.PropertyCondition([System.Windows.Automation.AutomationElement]::ProcessIdProperty,$process.Id)
             $window=$rootElement.FindFirst([System.Windows.Automation.TreeScope]::Children,$condition)
             if($window){
-                $mount=$window.FindFirst([System.Windows.Automation.TreeScope]::Descendants,$mountCondition)
-                if($mount -and $mount.Current.IsEnabled){$gui=$process;$ready=$true;break}
+                $browser=$window.FindFirst([System.Windows.Automation.TreeScope]::Descendants,$browserCondition)
+                if($browser -and $browser.Current.IsEnabled){$gui=$process;$ready=$true;break}
             }
         }
         if(!$ready){Start-Sleep -Milliseconds 250}
@@ -116,10 +116,10 @@ try {
     [IO.File]::Delete($image)
     if([IO.File]::Exists($image)){throw 'Associated local image remains locked'}
     for($i=0;$i -lt 40;$i++){
-        if(!$mount.Current.IsEnabled -and ![IO.Directory]::Exists($projected)){break}
+        if(!$browser.Current.IsEnabled -and ![IO.Directory]::Exists($projected)){break}
         Start-Sleep -Milliseconds 250
     }
-    if($mount.Current.IsEnabled -or [IO.Directory]::Exists($projected)){throw 'Deleted image was not removed from both views'}
+    if($browser.Current.IsEnabled -or [IO.Directory]::Exists($projected)){throw 'Deleted image was not removed from both views'}
     if([IO.File]::ReadAllText($remoteProjected+'\payload.txt') -ne 'association test'){throw 'Deleting local image invalidated network image'}
     [IO.File]::Delete($remote)
     if([IO.File]::Exists($remote)){throw 'Associated remote image remains locked'}
