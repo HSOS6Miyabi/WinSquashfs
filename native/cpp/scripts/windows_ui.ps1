@@ -934,9 +934,15 @@ try{
   $readyStatus=if($Language -eq 'zh-CN'){'就绪'}else{'Ready'}
   $null=Wait-Until {(Control $w 'StatusText' $false).Current.Name -eq $readyStatus} 'browser status after clearing search'
 
-  foreach($id in @('BrowserClose','BrowserVerify','BrowserExtractAll','BrowserOpenUnc','BrowserCopyUnc','BrowserMount')) {
+  foreach($id in @('BrowserClose','BrowserVerify','BrowserExtractAll','BrowserOpenUnc','BrowserCopyUnc','BrowserMount','BrowserMountDriveMenu')) {
     Assert-BrowserMenuEnabled $w $id $true
   }
+  Open-BrowserMenu $w
+  $driveMenu=Find-BrowserMenuItem 'BrowserMountDriveMenu'
+  $expand=$driveMenu.GetCurrentPattern([System.Windows.Automation.ExpandCollapsePattern]::Pattern)
+  $expand.Expand()
+  $null=Wait-Until {Find-BrowserMenuItem 'BrowserMountDrive'} 'explicit mount drive option'
+  [System.Windows.Forms.SendKeys]::SendWait('{ESC}')
   Assert-BrowserMenuEnabled $w 'BrowserExtractSelected' $false
   if((Control $w 'UpDirectory' $false).Current.IsEnabled){throw 'Root navigation unexpectedly enabled'}
 
