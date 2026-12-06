@@ -3,6 +3,7 @@ $ErrorActionPreference='Stop'
 $repo=Split-Path -Parent $PSScriptRoot
 $root=Join-Path $env:TEMP ('ArchiveFS setup test '+[guid]::NewGuid().ToString('N'))
 $fixture=Join-Path $repo ('installer-recovery-'+[guid]::NewGuid().ToString('N'))
+$explorerFixture=Join-Path $repo ('installer-explorer-'+[guid]::NewGuid().ToString('N'))
 $installation=Join-Path $root 'custom installation'
 $app=Join-Path $installation 'app'
 $dist=Join-Path $root 'distribution'
@@ -90,6 +91,26 @@ public static class InstallerTestApplication {
     $lock.Dispose();$lock=$null
     Write-Host 'PASS a locked superseded Explorer extension does not require deferred installation'
 
+    # Simulate an eligible Explorer lock to exercise the actual NSIS decision branches.
+    Copy-Item -LiteralPath (Join-Path $repo 'installer') -Destination $explorerFixture -Recurse
+    $helper=Join-Path $explorerFixture 'install-payload.ps1'
+    $source=Get-Content -LiteralPath $helper -Raw
+    $marker='$ErrorActionPreference=''Stop'''
+    if(!$source.Contains($marker)){throw 'Cannot instrument the payload fixture'}
+    $source=$source.Replace($marker,"if(!"+'$RestartExplorer'+"){exit 3011}"+[Environment]::NewLine+$marker)
+    Set-Content -LiteralPath $helper -Value $source -Encoding UTF8
+    $explorerUpgrade=Build-Setup $explorerFixture '1.0.2' 'explorer recovery'
+    Invoke-Process $explorerUpgrade '/S /LANG=1033 /MOUNTMENU=0' 3010
+    Assert-Version '1.0.1'
+    Assert-File 'new data'
+    if(!(Get-PendingTask)){throw 'Declining Explorer restart did not schedule a deferred installation'}
+    Invoke-Process $explorerUpgrade '/S /LANG=1033 /MOUNTMENU=0 /RESTARTEXPLORER=1' 0
+    Assert-Version '1.0.2'
+    Assert-File 'explorer recovery'
+    Assert-NoPendingSetup
+    Write-Host 'PASS Explorer restart consent, retry and deferred fallback'
+
+
     # Install a previous generation, then simulate a locked changed file.
     Invoke-Process $original '/S /LANG=1033 /MOUNTMENU=0' 0
     $shellKey='HKLM:\Software\Classes\CLSID\{9B20352F-1BC4-48E6-AE3B-146F32657DA9}\InprocServer32'
@@ -158,6 +179,6 @@ public static class InstallerTestApplication {
         $uninstaller=Join-Path $installation 'Uninstall.exe'
         if(Test-Path -LiteralPath $uninstaller){Start-Process $uninstaller -ArgumentList '/S' -Wait}
     }finally{
-        Remove-Item -LiteralPath $root,$fixture -Recurse -Force -ErrorAction SilentlyContinue
+        Remove-Item -LiteralPath $root,$fixture,$explorerFixture -Recurse -Force -ErrorAction SilentlyContinue
     }
 }

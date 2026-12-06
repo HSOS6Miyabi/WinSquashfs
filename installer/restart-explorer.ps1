@@ -4,7 +4,6 @@ using System;
 using System.Collections.Generic;
 using System.ComponentModel;
 using System.Runtime.InteropServices;
-using System.Runtime.InteropServices.ComTypes;
 using System.Text;
 
 public sealed class ArchiveFSExplorerRestart : IDisposable {
@@ -15,7 +14,7 @@ public sealed class ArchiveFSExplorerRestart : IDisposable {
     [StructLayout(LayoutKind.Sequential)]
     public struct UniqueProcess {
         public uint ProcessId;
-        public FILETIME StartTime;
+        public System.Runtime.InteropServices.ComTypes.FILETIME StartTime;
     }
 
     [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
