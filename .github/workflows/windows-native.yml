@@ -393,8 +393,16 @@ jobs:
             artifacts/WinArchiveFSPro-Setup-x64.exe
             artifacts/dist/
           if-no-files-found: error
+  installer-recovery:
+    runs-on: windows-2025
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+      - name: Test locked payloads and process termination
+        shell: powershell
+        run: ./tests/installer-recovery.ps1
   windows-core:
-    needs: mode
+    needs: [mode, installer-recovery]
     concurrency:
       group: native-windows-core-${{ github.head_ref || github.ref_name }}-${{ needs.mode.outputs.full == 'true' && format('full-{0}', github.run_id) || 'quick' }}
       cancel-in-progress: ${{ needs.mode.outputs.full != 'true' }}

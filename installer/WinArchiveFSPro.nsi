@@ -75,6 +75,7 @@ SetCompressor /SOLID lzma
 !insertmacro MUI_PAGE_DIRECTORY
 Page custom MountMenuPage MountMenuLeave
 !insertmacro MUI_PAGE_INSTFILES
+!define MUI_FINISHPAGE_REBOOTLATER_DEFAULT
 !insertmacro MUI_PAGE_FINISH
 !insertmacro MUI_UNPAGE_WELCOME
 !insertmacro MUI_UNPAGE_CONFIRM
@@ -116,10 +117,17 @@ LangString MountPackageWarning ${LANG_SIMPCHINESE} "无法注册 Windows 11 新�
 Var MountMenuChoice
 Var MountMenuCheck
 Var ShellDll
+Var ResumeSetup
 LangString StopInstances ${LANG_ENGLISH} "Stopping running WinArchiveFSPro instances..."
 LangString StopInstances ${LANG_SIMPCHINESE} "正在停止 WinArchiveFSPro 实例……"
-LangString StopInstancesError ${LANG_ENGLISH} "Could not stop all installed WinArchiveFSPro processes. See the setup log."
-LangString StopInstancesError ${LANG_SIMPCHINESE} "无法停止所有已安装的 WinArchiveFSPro 进程。请查看安装日志。"
+LangString StopInstancesWarning ${LANG_ENGLISH} "Some WinArchiveFSPro processes could not be stopped. Continuing with file updates."
+LangString StopInstancesWarning ${LANG_SIMPCHINESE} "部分 WinArchiveFSPro 进程未能停止，将继续尝试更新文件。"
+LangString DeferredSetup ${LANG_ENGLISH} "Files are in use. Restart Windows and sign in with the administrator account used for this installation to complete setup automatically."
+LangString DeferredSetup ${LANG_SIMPCHINESE} "部分文件正在使用中。请重新启动 Windows，并使用此次安装所用的管理员账户登录，安装程序将自动完成安装。"
+LangString DeferredSetupError ${LANG_ENGLISH} "Could not schedule installation to continue. See WinArchiveFSPro-setup-resume.log in your temporary folder."
+LangString DeferredSetupError ${LANG_SIMPCHINESE} "无法安排后续安装。请查看临时目录中的 WinArchiveFSPro-setup-resume.log。"
+LangString CancelDeferredError ${LANG_ENGLISH} "Could not cancel a pending WinArchiveFSPro installation. See the setup resume log."
+LangString CancelDeferredError ${LANG_SIMPCHINESE} "无法取消待完成的 WinArchiveFSPro 安装。请查看 WinArchiveFSPro-setup-resume.log。"
 LangString CopyApplicationFiles ${LANG_ENGLISH} "Updating application files..."
 LangString CopyApplicationFiles ${LANG_SIMPCHINESE} "正在更新应用程序文件……"
 LangString CopyApplicationError ${LANG_ENGLISH} "Unable to update application files. See the WinArchiveFSPro-setup-files.log in your temporary folder."
@@ -137,10 +145,33 @@ LangString CopyApplicationError ${LANG_SIMPCHINESE} "无法更新应用程序文
     ExecWait '"$0" -NoLogo -NoProfile -NonInteractive -ExecutionPolicy Bypass -File "$PLUGINSDIR\stop-instances.ps1" -InstallDirectory "$INSTDIR"' $1
     ${If} ${Errors}
     ${OrIf} $1 != 0
-      MessageBox MB_ICONSTOP "$(StopInstancesError)" /SD IDOK
-      SetErrorLevel 1
-      Quit
+      DetailPrint "$(StopInstancesWarning)"
+      ClearErrors
     ${EndIf}
+  ${EndIf}
+!macroend
+
+!macro RunDeferredSetup MODE
+  InitPluginsDir
+  SetOutPath "$PLUGINSDIR"
+  File /oname=deferred-install.ps1 "deferred-install.ps1"
+  StrCpy $0 "$SYSDIR\WindowsPowerShell\v1.0\powershell.exe"
+  IfFileExists "$WINDIR\Sysnative\WindowsPowerShell\v1.0\powershell.exe" 0 +2
+    StrCpy $0 "$WINDIR\Sysnative\WindowsPowerShell\v1.0\powershell.exe"
+  ClearErrors
+  !if "${MODE}" == "Schedule"
+    ExecWait '"$0" -NoLogo -NoProfile -NonInteractive -ExecutionPolicy Bypass -File "$PLUGINSDIR\deferred-install.ps1" -Mode Schedule -Architecture ${PRODUCT_ARCH} -SetupPath "$EXEPATH" -InstallDirectory "$INSTDIR" -Language $LANGUAGE -MountMenu $MountMenuChoice' $1
+  !else
+    ExecWait '"$0" -NoLogo -NoProfile -NonInteractive -ExecutionPolicy Bypass -File "$PLUGINSDIR\deferred-install.ps1" -Mode Cancel -Architecture ${PRODUCT_ARCH}' $1
+  !endif
+!macroend
+!macro CancelDeferredSetup
+  !insertmacro RunDeferredSetup Cancel
+  ${If} ${Errors}
+  ${OrIf} $1 != 0
+    MessageBox MB_ICONSTOP "$(CancelDeferredError)" /SD IDOK
+    SetErrorLevel 1
+    Quit
   ${EndIf}
 !macroend
 
@@ -202,10 +233,19 @@ Function .onInit
   ${Else}
     !insertmacro MUI_LANGDLL_DISPLAY
   ${EndIf}
+  StrCpy $ResumeSetup 0
+  ClearErrors
+  ${GetOptions} $R0 "/RESUME=" $R1
+  ${IfNot} ${Errors}
+  ${AndIf} $R1 == "1"
+    StrCpy $ResumeSetup 1
+  ${EndIf}
   StrCpy $MountMenuChoice 1
   ReadRegStr $0 HKLM "Software\WinArchiveFSPro" "InstallDir"
   ${If} $0 != ""
-    StrCpy $INSTDIR $0
+    ${If} $ResumeSetup != 1
+      StrCpy $INSTDIR $0
+    ${EndIf}
     ReadRegStr $1 HKLM "Software\Classes\SystemFileAssociations\.squashfs\shell\WinArchiveFSPro.Mount\command" ""
     ${If} $1 == ""
       StrCpy $MountMenuChoice 0
@@ -337,13 +377,6 @@ Section "WinArchiveFSPro"
   !insertmacro StopInstalledInstances
   SetRegView ${PRODUCT_REGVIEW}
   SetShellVarContext all
-  SetOutPath "$INSTDIR\app"
-  Delete "$INSTDIR\app\WinArchiveFSPro.Explorer-x64.msix"
-  Delete "$INSTDIR\app\WinArchiveFSPro.Explorer-arm64.msix"
-  ; Explorer can keep an earlier in-process COM DLL mapped even after the
-  ; application closes. Each installation gets a distinct DLL filename.
-  ClearErrors
-  Delete /REBOOTOK "$INSTDIR\app\winsqfs-shell-*.dll"
   ClearErrors
 
   ; Stage the payload so identical shared runtime DLLs never need rewriting.
@@ -360,15 +393,28 @@ Section "WinArchiveFSPro"
   IfFileExists "$WINDIR\Sysnative\WindowsPowerShell\v1.0\powershell.exe" 0 +2
     StrCpy $0 "$WINDIR\Sysnative\WindowsPowerShell\v1.0\powershell.exe"
   DetailPrint "$(CopyApplicationFiles)"
+  StrCpy $1 1
   ClearErrors
-  ExecWait '"$0" -NoLogo -NoProfile -NonInteractive -ExecutionPolicy Bypass -File "$PLUGINSDIR\install-payload.ps1" -Source "$PLUGINSDIR\payload" -Destination "$INSTDIR\app"' $1
+  ExecWait '"$0" -NoLogo -NoProfile -NonInteractive -ExecutionPolicy Bypass -File "$PLUGINSDIR\install-payload.ps1" -Source "$PLUGINSDIR\payload" -Destination "$INSTDIR\app" -Uninstaller "$INSTDIR\Uninstall.exe"' $1
   ${If} ${Errors}
-  ${OrIf} $1 != 0
+    StrCpy $1 1
+  ${EndIf}
+  ${If} $1 == 3010
+    Goto defer_application_install
+  ${ElseIf} $1 != 0
     MessageBox MB_ICONSTOP "$(CopyApplicationError)" /SD IDOK
     SetErrorLevel 1
     Quit
   ${EndIf}
   SetOutPath "$INSTDIR\app"
+  ; Remove only obsolete package architectures after the payload is updated.
+  IfFileExists "$PLUGINSDIR\payload\WinArchiveFSPro.Explorer-x64.msix" +2 0
+    Delete "$INSTDIR\app\WinArchiveFSPro.Explorer-x64.msix"
+  IfFileExists "$PLUGINSDIR\payload\WinArchiveFSPro.Explorer-arm64.msix" +2 0
+    Delete "$INSTDIR\app\WinArchiveFSPro.Explorer-arm64.msix"
+  ; Explorer may still have an earlier COM DLL mapped. Use a new filename.
+  ClearErrors
+  Delete /REBOOTOK "$INSTDIR\app\winsqfs-shell-*.dll"
   ClearErrors
   shell_filename:
   GetTempFileName $0 "$INSTDIR\app"
@@ -391,7 +437,11 @@ Section "WinArchiveFSPro"
   ${If} $1 != 0
     DetailPrint "User settings will be imported when the application starts."
   ${EndIf}
+  ClearErrors
   WriteUninstaller "$INSTDIR\Uninstall.exe"
+  ${If} ${Errors}
+    Goto defer_application_install
+  ${EndIf}
   CreateDirectory "$SMPROGRAMS\WinArchiveFSPro"
   CreateShortCut "$SMPROGRAMS\WinArchiveFSPro\WinArchiveFSPro.lnk" "$INSTDIR\app\WinArchiveFSPro.exe"
   Delete "$SMPROGRAMS\WinArchiveFSPro\Uninstall.lnk"
@@ -490,6 +540,26 @@ Section "WinArchiveFSPro"
   WriteRegDWORD HKLM "${UNINSTALL_KEY}" "NoModify" 1
   WriteRegDWORD HKLM "${UNINSTALL_KEY}" "NoRepair" 1
   System::Call 'shell32::SHChangeNotify(i 0x08000000, i 0, p 0, p 0)'
+  ${If} $ResumeSetup != 1
+    !insertmacro CancelDeferredSetup
+  ${EndIf}
+  Goto application_install_done
+
+  defer_application_install:
+  ${If} $ResumeSetup != 1
+    !insertmacro RunDeferredSetup Schedule
+    ${If} ${Errors}
+    ${OrIf} $1 != 0
+      MessageBox MB_ICONSTOP "$(DeferredSetupError)" /SD IDOK
+      SetErrorLevel 1
+      Quit
+    ${EndIf}
+  ${EndIf}
+  DetailPrint "$(DeferredSetup)"
+  MessageBox MB_ICONINFORMATION "$(DeferredSetup)" /SD IDOK
+  SetRebootFlag true
+  SetErrorLevel 3010
+  application_install_done:
 SectionEnd
 
 Function un.onInit
@@ -508,6 +578,7 @@ Function un.onInit
 FunctionEnd
 
 Section "Uninstall"
+  !insertmacro CancelDeferredSetup
   !insertmacro StopInstalledInstances
   IfFileExists "$INSTDIR\app\archivefs.exe" 0 mount_cleanup_done
   ClearErrors
