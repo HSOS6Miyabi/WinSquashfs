@@ -206,6 +206,23 @@ std::string resolve_redirect_url(std::string_view current,std::string_view locat
     } free{raw};
     return raw;
 }
+std::array<std::string,3> http_origin(std::string_view address){
+    std::unique_ptr<CURLU,decltype(&curl_url_cleanup)> url(curl_url(),curl_url_cleanup);
+    if(!url)throw std::bad_alloc();
+    const auto value=std::string(address);
+    if(curl_url_set(url.get(),CURLUPART_URL,value.c_str(),CURLU_PATH_AS_IS|CURLU_DISALLOW_USER)!=CURLUE_OK)
+        failure(RemoteError::protocol,"Invalid HTTP redirect origin");
+    auto part=[&](CURLUPart key,unsigned flags=0u){
+        char* raw=nullptr;
+        if(curl_url_get(url.get(),key,&raw,flags)!=CURLUE_OK||!raw)
+            failure(RemoteError::protocol,"Invalid HTTP redirect origin");
+        std::unique_ptr<char,decltype(&curl_free)> result(raw,curl_free);
+        return std::string(result.get());
+    };
+    auto scheme=lower(part(CURLUPART_SCHEME));
+    if(scheme!="http"&&scheme!="https")failure(RemoteError::protocol,"Unsupported HTTP redirect scheme");
+    return {scheme,lower(part(CURLUPART_HOST)),part(CURLUPART_PORT,CURLU_DEFAULT_PORT)};
+}
 RemoteInput string_input(std::string data){
     return [data=std::move(data)](std::uint64_t offset,std::span<std::byte> out){
         if(offset>data.size())throw std::out_of_range("Upload source offset");
@@ -785,7 +802,10 @@ private:
                 auto target=t.response.header("location");
                 if(!target.empty()){
                     if(redirects>=127)failure(RemoteError::protocol,"Remote redirect limit exceeded");
-                    current_url=resolve_redirect_url(current_url,target,!is_s3());
+                    auto next_url=resolve_redirect_url(current_url,target,!is_s3());
+                    if(!c_.allow_cross_origin_redirects&&http_origin(req.url)!=http_origin(next_url))
+                        failure(RemoteError::protocol,"Cross-origin redirect blocked by connection settings");
+                    current_url=std::move(next_url);
                     continue;
                 }
             }

@@ -90,6 +90,18 @@ void test_http_redirects(RemoteTransport& t){
     std::cout<<"PASS redirected directory listing and upload\n";
 }
 
+void test_blocked_http_redirects(RemoteTransport& t){
+    auto blocked=[](auto operation){
+        bool rejected=false;
+        try{operation();}
+        catch(const RemoteFailure& e){rejected=e.code()==RemoteError::protocol&&std::string_view(e.what())=="Cross-origin redirect blocked by connection settings";}
+        check(rejected,"cross-origin redirect must be blocked");
+    };
+    blocked([&]{t.list("/");});
+    blocked([&]{t.replace("/redirect.bin",3,bytes("abc"),{},true);});
+    std::cout<<"PASS cross-origin redirect opt-out for listing and upload\n";
+}
+
 void test_s3_markers(RemoteTransport& t,std::string_view phase){
     if(phase=="strict-path"){
         check(t.list("/").empty(),"strict path-style bucket listing");
@@ -344,13 +356,16 @@ int main(int argc,char** argv){
     try{
         if(argc!=2&&argc!=3)return 2;
         RemoteConnection c;c.name="test";c.protocol=parse_remote_protocol(argv[1]);c.endpoint=env("REMOTE_ENDPOINT");c.root=env("REMOTE_ROOT");c.username=env("REMOTE_USER");c.secret=env("REMOTE_SECRET");c.host_key=env("REMOTE_HOST_KEY");c.private_key=env("REMOTE_PRIVATE_KEY");c.bucket=env("REMOTE_BUCKET");c.region=env("REMOTE_REGION");c.ca_file=env("REMOTE_CA_FILE");c.shell_root=env("REMOTE_SHELL_ROOT");c.sudo=env("REMOTE_SUDO")=="1";c.ssh_helper=env("REMOTE_DISABLE_HELPER")!="1";c.s3_virtual_host=env("REMOTE_S3_VIRTUAL_HOST")=="1";c.s3_multipart_threshold_mib=env_unsigned("REMOTE_S3_MULTIPART_THRESHOLD_MIB",c.s3_multipart_threshold_mib);c.s3_part_mib=env_unsigned("REMOTE_S3_PART_MIB",c.s3_part_mib);
+        if(env("REMOTE_ALLOW_CROSS_ORIGIN_REDIRECTS")=="0")c.allow_cross_origin_redirects=false;
         if(c.protocol==RemoteProtocol::sftp||c.protocol==RemoteProtocol::scp)
             check(probe_ssh_host_key(c)==c.host_key,"SSH host key");
         auto t=make_remote_transport(c);
         if(argc==3){
             auto phase=std::string_view(argv[2]);
-            if(phase=="redirect"&&(c.protocol==RemoteProtocol::dav||c.protocol==RemoteProtocol::s3)){
-                test_http_redirects(*t);return 0;
+            if((phase=="redirect"||phase=="redirect-blocked")&&(c.protocol==RemoteProtocol::dav||c.protocol==RemoteProtocol::s3)){
+                if(phase=="redirect-blocked")test_blocked_http_redirects(*t);
+                else test_http_redirects(*t);
+                return 0;
             }
             if(c.protocol!=RemoteProtocol::s3)throw std::invalid_argument("S3 mode requires S3 connection");
 #ifdef ARCHIVEFS_WITH_WINFSP

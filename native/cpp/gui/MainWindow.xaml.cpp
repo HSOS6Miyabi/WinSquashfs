@@ -1339,6 +1339,7 @@ void MainWindow::remote_editor(std::vector<RemoteConnection> profiles,int index)
     auto sudo=identify(check(tr(L"Use non-interactive sudo (requires server permission)",L"使用非交互式 sudo（需要服务器授权）"),initial.sudo),L"RemoteSudo");
     auto ca=identify(box(tr(L"TLS CA certificate file (optional)",L"TLS CA 证书文件（可选）"),text(initial.ca_file)),L"RemoteCaFile");
     auto partial=identify(check(tr(L"Enable server-specific partial PUT",L"启用服务器特有的部分 PUT"),initial.partial_put),L"RemotePartialPut");
+    auto allow_redirect=identify(check(tr(L"Allow cross-origin redirects",L"允许跨源重定向"),initial.allow_cross_origin_redirects),L"RemoteCrossOriginRedirects");
     auto implicit_tls=identify(check(tr(L"Use implicit TLS",L"使用隐式 TLS"),initial.implicit_tls),L"RemoteImplicitTls");
     auto readonly=identify(check(tr(L"Read-only connection",L"只读连接"),initial.read_only),L"RemoteReadOnly");
     auto mode=identify(combo(tr(L"Write policy",L"写入策略"),{tr(L"Automatic",L"自动"),tr(L"Write back",L"写回"),tr(L"Direct",L"直接")},initial.cache_mode=="writeback"?1:initial.cache_mode=="direct"?2:0),L"RemoteCacheMode");
@@ -1362,6 +1363,7 @@ void MainWindow::remote_editor(std::vector<RemoteConnection> profiles,int index)
             if(p.ssh_helper)p.shell_root=to_utf8(u16(shell_root.Text()));
         }
         if(p.protocol==RemoteProtocol::dav||p.protocol==RemoteProtocol::s3||p.protocol==RemoteProtocol::ftps)p.ca_file=to_utf8(u16(ca.Text()));
+        if(p.protocol==RemoteProtocol::dav||p.protocol==RemoteProtocol::s3)p.allow_cross_origin_redirects=checked(allow_redirect);
         p.partial_put=p.protocol==RemoteProtocol::dav&&checked(partial);p.implicit_tls=p.protocol==RemoteProtocol::ftps&&checked(implicit_tls);
         p.read_only=checked(readonly);p.cache_mode=mode.SelectedIndex()==1?"writeback":mode.SelectedIndex()==2?"direct":"auto";
         p.cache_mib=number(cache,32768);p.read_cache_mib=number(read_cache,1024);p.metadata_seconds=number(ttl,3600);p.timeout_seconds=number(timeout,3600);return p;
@@ -1411,6 +1413,9 @@ void MainWindow::remote_editor(std::vector<RemoteConnection> profiles,int index)
     auto unc=identify(label(L""),L"RemoteUncPreview");general.Children().Append(unc);
     auto credentials=panel();credentials.Children().Append(identify(label(tr(L"Authentication",L"身份验证"),18),L"RemoteAuthHeading"));credentials.Children().Append(remote_grid({user,secret}));
     credentials.Children().Append(session);
+    auto redirect_fields=panel();redirect_fields.Children().Append(allow_redirect);
+    redirect_fields.Children().Append(label(tr(L"Redirects can resend credentials and upload data to another host, port or scheme. Disable this option to keep requests on the configured origin.",L"重定向可能将凭据及上传数据重新发送到其他主机、端口或协议。取消勾选可将请求限制在配置的源站。"),12));
+    credentials.Children().Append(redirect_fields);
     auto ssh_fields=panel();
     auto probe=button(tr(L"Read host fingerprint",L"读取主机指纹"),[this,read,fingerprint]{
         try{auto p=read();run([p,fingerprint,this](std::stop_token){auto value=probe_ssh_host_key(p);return [this,fingerprint,value]{fingerprint.Text(text(value));status_.Text(tr(L"Compare the fingerprint with a trusted server record before saving.",L"保存前，请与可信的服务器主机指纹记录核对。"));};},tr(L"Reading SSH host key",L"正在读取 SSH 主机密钥"));}
@@ -1489,6 +1494,7 @@ void MainWindow::remote_editor(std::vector<RemoteConnection> profiles,int index)
         const bool s3=p==RemoteProtocol::s3,ssh_protocol=p==RemoteProtocol::sftp||p==RemoteProtocol::scp;
         const bool web=p==RemoteProtocol::dav||s3;
         s3_fields.Visibility(s3?Visibility::Visible:Visibility::Collapsed);session.Visibility(s3?Visibility::Visible:Visibility::Collapsed);
+        redirect_fields.Visibility(web?Visibility::Visible:Visibility::Collapsed);
         ssh_fields.Visibility(ssh_protocol?Visibility::Visible:Visibility::Collapsed);ssh_options.Visibility(ssh_protocol?Visibility::Visible:Visibility::Collapsed);
         ssh.Visibility(p==RemoteProtocol::sftp?Visibility::Visible:Visibility::Collapsed);sudo.Visibility(p==RemoteProtocol::scp?Visibility::Visible:Visibility::Collapsed);
         shell_root.IsEnabled(p==RemoteProtocol::scp||checked(ssh));
@@ -1522,7 +1528,7 @@ void MainWindow::remote_editor(std::vector<RemoteConnection> profiles,int index)
     for(auto const& field:{name,endpoint,root,user,bucket,region,fingerprint,key,shell_root,ca})field.TextChanged(changed);
     secret.PasswordChanged(changed);session.PasswordChanged(changed);protocol.SelectionChanged(changed);mode.SelectionChanged(changed);addressing.SelectionChanged(changed);
     protocol.DropDownClosed(changed);mode.DropDownClosed(changed);addressing.DropDownClosed(changed);
-    for(auto const& field:{ssh,sudo,partial,implicit_tls,readonly}){field.Checked(changed);field.Unchecked(changed);}
+    for(auto const& field:{ssh,sudo,partial,implicit_tls,readonly,allow_redirect}){field.Checked(changed);field.Unchecked(changed);}
     for(auto const& field:{cache,read_cache,ttl,timeout,multipart_threshold,multipart_part})field.ValueChanged(changed);
     (*update)();
     const auto baseline=read();

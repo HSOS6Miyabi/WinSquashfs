@@ -1203,6 +1203,8 @@ try{
   $cancelLabel=if($Language -eq 'zh-CN'){'取消'}else{'Cancel'}
   $expectedComplete=if($Language -eq 'zh-CN'){'已完成'}else{'Completed'}
   Invoke-Control $w 'RemoteNew'
+  $redirectToggle=(Show-Control $w 'RemoteCrossOriginRedirects').GetCurrentPattern([System.Windows.Automation.TogglePattern]::Pattern)
+  if($redirectToggle.Current.ToggleState -ne [System.Windows.Automation.ToggleState]::On){throw 'WebDAV cross-origin redirects should be allowed by default'}
   Save-WindowScreenshot $p 'remote-editor-columns'
   Assert-CompactActions $w @('RemoteSave','RemoteTest','RemoteCancel')
   Assert-PageSplit $w 'RemoteGeneralHeading' 'RemoteAuthHeading'
@@ -1263,7 +1265,7 @@ try{
   $null=Wait-Until {
     if(Test-Path $remoteSettings){
       $row=@(Read-SavedRemoteProfiles|Where-Object {$_.name -eq $remoteName})
-      $row.Count -eq 1 -and $row[0].cache_mode -eq 'writeback' -and $row[0].root -eq '/dav' -and
+      $row.Count -eq 1 -and $row[0].allow_cross_origin_redirects -eq $true -and $row[0].cache_mode -eq 'writeback' -and $row[0].root -eq '/dav' -and
       $row[0].cache_mib -eq 17 -and $row[0].read_cache_mib -eq 0 -and $row[0].metadata_seconds -eq 0
     }
   } 'saved WebDAV connection and independent cache settings'
@@ -1289,6 +1291,10 @@ try{
   $null=Control $w 'RemoteS3Addressing'
   $null=Control $w 'RemoteS3MultipartThresholdMiB'
   $null=Control $w 'RemoteS3PartMiB'
+  $redirectToggle=(Show-Control $w 'RemoteCrossOriginRedirects').GetCurrentPattern([System.Windows.Automation.TogglePattern]::Pattern)
+  if($redirectToggle.Current.ToggleState -ne [System.Windows.Automation.ToggleState]::On){throw 'S3 cross-origin redirects should be allowed by default'}
+  $redirectToggle.Toggle()
+  if($redirectToggle.Current.ToggleState -ne [System.Windows.Automation.ToggleState]::Off){throw 'S3 redirect opt-out did not toggle'}
   Set-Value $w 'RemoteName' $s3Name
   Set-Value $w 'RemoteRegion' 'cn-north-1'
   $null=Show-Control $w 'RemoteAwsEndpoint'
@@ -1362,7 +1368,7 @@ try{
       $s3=@($rows|Where-Object {$_.name -eq $s3Name})
       $dav=@($rows|Where-Object {$_.name -eq $remoteName})
       $s3.Count -eq 1 -and $dav.Count -eq 1 -and $s3[0].protocol -eq 's3' -and $s3[0].root -eq '/documents/projects' -and
-      $s3[0].bucket -eq 'ui-test-bucket' -and $s3[0].region -eq '' -and !$s3[0].s3_virtual_host -and
+      $s3[0].bucket -eq 'ui-test-bucket' -and $s3[0].region -eq '' -and !$s3[0].s3_virtual_host -and $s3[0].allow_cross_origin_redirects -eq $false -and
       $s3[0].s3_multipart_threshold_mib -eq 5 -and $s3[0].s3_part_mib -eq 5 -and $s3[0].cache_mode -eq 'auto' -and
       $s3[0].cache_mib -eq 43 -and $s3[0].read_cache_mib -eq 8 -and $s3[0].metadata_seconds -eq 23 -and
       $dav[0].cache_mode -eq 'writeback' -and $dav[0].cache_mib -eq 17 -and $dav[0].read_cache_mib -eq 0
@@ -1402,6 +1408,8 @@ try{
   Assert-ListTextLayout $w 'RemoteConnections' @('RemoteConnectionName','RemoteConnectionEndpoint')
   Invoke-Control $w 'RemoteEdit'
   Assert-RemoteEnabled $w 'RemoteProtocol' $false
+  $redirectToggle=(Show-Control $w 'RemoteCrossOriginRedirects').GetCurrentPattern([System.Windows.Automation.TogglePattern]::Pattern)
+  if($redirectToggle.Current.ToggleState -ne [System.Windows.Automation.ToggleState]::Off){throw 'Saved S3 redirect opt-out was not restored'}
   if((Value $w 'RemoteBucket') -ne 'ui-test-bucket'){throw 'S3 bucket not restored'}
   if((Value $w 'RemoteRegion') -ne ''){throw 'Optional S3 signing region was not restored'}
   if((Read-RemoteNumber $w 'RemoteS3MultipartThresholdMiB') -ne 5 -or (Read-RemoteNumber $w 'RemoteS3PartMiB') -ne 5){throw 'S3 multipart controls did not restore saved values'}

@@ -80,6 +80,7 @@ def ftp(root, tls=False):
 def http_redirects():
     records = []
     redirect_code = [301]
+    destination = ["host"]
 
     class Target(BaseHTTPRequestHandler):
         def log_message(self, _format, *_args):
@@ -124,16 +125,24 @@ def http_redirects():
 
     target = ThreadingHTTPServer(("127.0.0.1", 0), Target)
 
-    class Redirect(BaseHTTPRequestHandler):
+    class Redirect(Target):
         def log_message(self, _format, *_args):
             pass
 
         def _handle(self):
+            if self.path.startswith("/redirect-target/"):
+                self.path = self.path[len("/redirect-target"):]
+                return super()._handle()
             length = int(self.headers.get("Content-Length", "0"))
             if length:
                 self.rfile.read(length)
             self.send_response(redirect_code[0])
-            self.send_header("Location", f"http://localhost:{target.server_port}{self.path}")
+            if destination[0] == "same":
+                location = "/redirect-target" + self.path
+            else:
+                host = "localhost" if destination[0] == "host" else "127.0.0.1"
+                location = f"http://{host}:{target.server_port}{self.path}"
+            self.send_header("Location", location)
             self.send_header("Content-Length", "0")
             self.end_headers()
 
@@ -168,6 +177,26 @@ def http_redirects():
                     assert records[0][2].startswith("AWS4-HMAC-SHA256 "), (code, records)
                 assert records[1][3] == b"abc", (code, protocol, records)
         print("PASS WebDAV and S3 cross-host HTTP 300-399 redirects with credentials, methods and upload bodies", flush=True)
+        for code in (301, 307, 308, 399):
+            redirect_code[0] = code
+            for protocol in ("dav", "s3"):
+                values = dict(endpoint=endpoint, root="/", user="redirect-user", secret="redirect-secret",
+                              allow_cross_origin_redirects=0)
+                if protocol == "s3":
+                    values["bucket"] = "redirect-bucket"
+                for cross in ("host", "port"):
+                    destination[0] = cross
+                    records.clear()
+                    test(protocol, phase="redirect-blocked", **values)
+                    assert not records, (code, protocol, cross, records)
+                destination[0] = "same"
+                records.clear()
+                test(protocol, phase="redirect", **values)
+                expected = ["PROPFIND", "PUT"] if protocol == "dav" else ["GET", "PUT"]
+                assert [record[0] for record in records] == expected, (code, protocol, records)
+                assert all(record[2] for record in records), (code, protocol, records)
+                assert records[1][3] == b"abc", (code, protocol, records)
+        print("PASS redirect opt-out blocks host and port changes without blocking same-origin redirects", flush=True)
     finally:
         redirect.shutdown()
         target.shutdown()

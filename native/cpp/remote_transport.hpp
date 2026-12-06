@@ -32,6 +32,8 @@ struct RemoteConnection {
     std::string cache_mode="auto";
     unsigned timeout_seconds=60,metadata_seconds=5,cache_mib=512,read_cache_mib=32;
     unsigned s3_multipart_threshold_mib=64,s3_part_mib=16;
+    // Preserve redirect compatibility for existing and new profiles unless opted out.
+    bool allow_cross_origin_redirects=true;
     bool operator==(const RemoteConnection&)const=default;
 };
 struct RemoteStat {

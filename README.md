@@ -96,7 +96,7 @@ For third-party S3 services, configure the following fields in the remote connec
 | Multipart threshold (MiB) | Default 64 MiB; configurable from 5 to 5120 MiB. |
 | Preferred part size (MiB) | Default 16 MiB; configurable from 5 to 5120 MiB. |
 
-The connection test preserves available S3 error codes, messages and reported bucket regions, including details such as `AccessDenied` and `SignatureDoesNotMatch`. WebDAV and S3 follow every HTTP 300–399 response that supplies a `Location` header, including redirects to a different host. The original method, credentials, headers and upload body are replayed; S3 recalculates SigV4 for the redirected URL.
+The connection test preserves available S3 error codes, messages and reported bucket regions, including details such as `AccessDenied` and `SignatureDoesNotMatch`. WebDAV and S3 follow every HTTP 300–399 response that supplies a `Location` header, including redirects to a different host. The original method, credentials, headers and upload body are replayed; S3 recalculates SigV4 for the redirected URL. **Allow cross-origin redirects** is enabled by default for new and existing profiles. Clear it in the WebDAV or S3 connection's Authentication section to reject redirects that change the scheme, hostname or effective port before forwarding any request. Same-origin redirects continue to work. Leave the setting enabled only for servers you trust to receive credentials and upload data at their redirect destinations.
 
 #### Protocol operations
 

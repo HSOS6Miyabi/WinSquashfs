@@ -28,7 +28,7 @@
 | Microsoft 签名 UNC 过滤驱动实机流程 | 待测试 | 需要安装 Microsoft 签名驱动的专用 Windows 测试机 |
 | Authenticode 正式签名流程 | 待测试 | 需要项目正式代码签名证书和专用签名环境 |
 | WinFsp ODX 生产驱动签名及发行 | 待测试 | 需要 Microsoft 生产驱动签名、兼容性验证及正式驱动包安装测试；现有 ARM64 流程使用独立测试驱动 |
-| v0.2.5 正式发行 | 待测试 | 需通过 ARM64 资源管理器交互回归，并确认正式 Release、标签与发行文件完整性 |
+| v0.2.6 正式发行 | 待验证 | 由完整发行工作流验证三架构安装及便携包、远程协议、界面和安装恢复后自动发布 |
 
 ## 完整产品回归与界面验证
 
@@ -67,13 +67,13 @@ Android 数据来自[模拟器中的真实 adbd 测试](https://github.com/HSOS6
 
 ## 最近一次正式发行
 
-- 版本：[v0.2.4](https://github.com/HSOS6Miyabi/WinSquashfs/releases/tag/v0.2.4)。
-- 源代码提交：`c2b0b56672c04b7e21495f2d7155fdc492d75c5f`。
-- 正式发布时间：2026-12-03 07:17:38 UTC。
+- 版本：[v0.2.5](https://github.com/HSOS6Miyabi/WinSquashfs/releases/tag/v0.2.5)。
+- 源代码提交：`e5c86caa3e78866c5227892bc50b418064227450`。
+- 正式发布时间：2026-12-05 08:15:25 UTC。
 - Release 为正式版，版本标签指向上述源代码提交。
 - 七个用户发行文件已上传，分别为 x64、x86、ARM64 安装版与便携版，以及 `SHA256SUMS.txt`。GitHub API 返回的文件 SHA-256 摘要均有效。
 - Release 同时包含七类内部构建缓存；三架构最新完整回归已通过依赖恢复、真实归档及 WinFsp 文件系统测试。
-- v0.2.5：待正式发行测试；[发行流程 47478544537](https://github.com/HSOS6Miyabi/WinSquashfs/actions/runs/47478544537) 的 ARM64 资源管理器测试尚未通过。
+- v0.2.6：发行级测试及正式发行尚待确认。
 
 ## WinFsp ODX 完整流程验证
 
