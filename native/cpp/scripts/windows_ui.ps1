@@ -148,6 +148,19 @@ function Assert-PageSplit($w,[string]$first,[string]$second,[switch]$RequireTwoC
   } "responsive two-column placement: $first / $second" 12
   Write-Host "PASS responsive page split: $first / $second"
 }
+function Assert-BrowserWorkspace($w){
+  $scale=[WindowCapture]::GetDpiForWindow($p.MainWindowHandle)/96.0
+  $null=Wait-Until {
+    $v=(Control $w 'PageScroll' $false).Current.BoundingRectangle
+    $list=(Control $w 'FileList' $false).Current.BoundingRectangle
+    $preview=(Control $w 'FilePreview' $false).Current.BoundingRectangle
+    if(($v.Width/$scale-52) -lt 600){return $true}
+    $list.Height -gt 100*$scale -and $preview.Height -gt 100*$scale -and
+      [Math]::Abs($list.Bottom-$preview.Bottom) -le 4*$scale -and
+      $v.Bottom-$list.Bottom -ge -4*$scale -and $v.Bottom-$list.Bottom -le 110*$scale
+  } 'browser workspace bottoms and viewport' 12
+  Write-Host 'PASS aligned browser workspace'
+}
 function Assert-StartupWindow($w,$process){
   Assert-WindowDpiAwareness $process
   Start-Sleep -Milliseconds 700
@@ -959,6 +972,21 @@ try{
   Invoke-Control $w 'ClearSources'
   $null=Wait-Until {(Items $w 'SourceList').Count -eq 0 -and (Value $w 'PackOutput') -eq ''} 'clear automatic output'
   Close-Gui
+  $specialArchive=Join-Path $root 'special-entries.tar'
+  & python -c "import tarfile,sys; a=tarfile.open(sys.argv[1],'w'); f=tarfile.TarInfo('link'); f.type=tarfile.SYMTYPE; f.linkname='target'; a.addfile(f); f=tarfile.TarInfo('pipe'); f.type=tarfile.FIFOTYPE; a.addfile(f); a.addfile(tarfile.TarInfo('target')); a.close()" $specialArchive
+  if($LASTEXITCODE){throw 'Cannot create special-entry test archive'}
+  $p=Start-Process $gui -ArgumentList @('--open',('"'+$specialArchive+'"')) -PassThru
+  $w=Window $p 'FileList'
+  foreach($name in @('link','pipe','target')){
+    $entry=Wait-Until {foreach($item in (Items $w 'FileList')){if($item.Current.Name -like ($name+' *')){return $item}}} "archive entry $name"
+    if(!(Activate-TestWindow $p)){throw 'Cannot activate archive browser'}
+    $bounds=$entry.Current.BoundingRectangle
+    [WindowCapture]::RightClick([int](($bounds.Left+$bounds.Right)/2),[int](($bounds.Top+$bounds.Bottom)/2))
+    $action=Find-BrowserMenuItem 'BrowserExtractSelected'
+    if($action.Current.IsEnabled -ne ($name -eq 'target')){throw "Invalid extract availability for $name"}
+    [System.Windows.Forms.SendKeys]::SendWait('{ESC}')
+  }
+  Close-Gui
   $image=$images[0]
   $p=Start-Process $gui -ArgumentList @('--open',('"'+$image+'"')) -PassThru
   $w=Window $p 'FileList'
@@ -1010,16 +1038,18 @@ try{
     $name=Find-Id $item 'ArchiveEntryName';$detail=Find-Id $item 'ArchiveEntryDetail'
     if(!$name -or !$detail -or $name.Current.IsOffscreen -or $detail.Current.IsOffscreen){return}
     $n=$name.Current.BoundingRectangle;$d=$detail.Current.BoundingRectangle
-    $name.Current.Name -eq 'extra.txt' -and $detail.Current.Name -match '^[0-9]+ B$' -and $d.Left -ge $n.Right-2
+    $scale=[WindowCapture]::GetDpiForWindow($p.MainWindowHandle)/96.0
+    $nh=(Control $w 'BrowserNameHeading' $false).Current.BoundingRectangle
+    $dh=(Control $w 'BrowserDetailHeading' $false).Current.BoundingRectangle
+    $name.Current.Name -eq 'extra.txt' -and $detail.Current.Name -match '^[0-9]+ B$' -and $d.Left -ge $n.Right-2 -and
+      [Math]::Abs($n.Left-$nh.Left) -le 6*$scale -and [Math]::Abs($d.Right-$dh.Right) -le 6*$scale
   } 'file name and metadata in separate columns'
   Assert-PageSplit $w 'BrowserFilesHeading' 'BrowserPreviewHeading'
-  $workspace=Assert-ControlWithinWindow $w 'FileList'
-  $preview=Assert-ControlWithinWindow $w 'FilePreview'
-  $viewport=(Control $w 'PageScroll' $false).Current.BoundingRectangle
-  if($viewport.Bottom-$workspace.Bottom -gt 110 -or [Math]::Abs($workspace.Height-$preview.Height) -gt 4){throw "Browser workspace does not use the available vertical space: $workspace / $preview / $viewport"}
+  Assert-BrowserWorkspace $w
 
   Save-WindowScreenshot $p 'browser-compact' 820 560
   Assert-PageSplit $w 'BrowserFilesHeading' 'BrowserPreviewHeading'
+  Assert-BrowserWorkspace $w
   foreach($id in @('ArchivePath','FileFilter','FileList')){$null=Assert-ControlWithinWindow $w $id}
   Save-WindowScreenshot $p 'browser-restored'
 

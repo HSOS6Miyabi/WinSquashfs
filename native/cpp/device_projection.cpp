@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
 #include "projection.hpp"
+#include "windows_name_allocator.hpp"
 #include "decoder_backend.hpp"
 #include <algorithm>
 #include <atomic>
@@ -111,12 +112,12 @@ template<class T>struct Named {std::u16string name;T value;};
 template<class T>std::vector<Named<T>> names(std::vector<T> items){
     std::sort(items.begin(),items.end(),[](auto const& a,auto const& b){return a.id<b.id;});
     std::set<std::u16string,WindowsNameLess> used;
+    WindowsNameAllocator<WindowsNameLess> allocator;
     std::vector<Named<T>> result;
     result.reserve(items.size());
     for(auto& item:items){
         auto base=encode_windows_name(item.name.empty()?item.id:item.name);
-        auto name=base;unsigned collision=1;
-        while(!used.insert(name).second)name=base+u"~"+to_utf16(std::to_string(collision++));
+        auto name=allocator.allocate(std::move(base),[&](const auto& candidate){return used.insert(candidate).second;});
         result.push_back({std::move(name),std::move(item)});
     }
     std::sort(result.begin(),result.end(),[](auto const& a,auto const& b){return WindowsNameLess{}(a.name,b.name);});

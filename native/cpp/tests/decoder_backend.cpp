@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-only
 #include "../decoder_backend.hpp"
 #include "../archive_tree.hpp"
+#include "../windows_name_allocator.hpp"
+#include <set>
 #include <array>
 #include <chrono>
 #include <filesystem>
@@ -19,7 +21,34 @@ struct TemporaryDirectory {
 static std::byte sample(std::size_t n, unsigned seed) {
     return std::byte(static_cast<unsigned char>((n * 17 + seed) % 251));
 }
+static void test_unique_names(){
+    for(unsigned start:{1u,2u}){
+        WindowsNameAllocator<WindowsNameLess> allocator(start);
+        std::set<std::u16string,WindowsNameLess> used;
+        std::uint64_t lookups=0;
+        auto allocate=[&](std::u16string base){
+            auto name=allocator.allocate(std::move(base),[&](const auto& candidate){
+                ++lookups;return used.insert(candidate).second;
+            });
+            return name;
+        };
+        const auto suffix=[](unsigned n){return u"~"+to_utf16(std::to_string(n));};
+        require(allocate(u"Data")==u"Data");
+        require(allocate(u"data"+suffix(start))==u"data"+suffix(start));
+        require(allocate(u"data")==u"data"+suffix(start+1));
+        require(allocate(u"DATA")==u"DATA"+suffix(start+2));
+        require(allocate(u"DATA"+suffix(start+3))==u"DATA"+suffix(start+3));
+        require(allocate(u"data")==u"data"+suffix(start+4));
+        const auto before=lookups;
+        constexpr unsigned count=1024;
+        require(allocate(u"item")==u"item");
+        for(unsigned i=0;i<count-1;++i)
+            require(allocate(u"item")==u"item"+suffix(start+i));
+        require(lookups-before==2*count-1);
+    }
+}
 int main(int argc,char** argv) {
+    test_unique_names();
     // Archive names can contain arbitrary Unix byte strings.
     for(std::uint32_t cp=0;cp<=0x10ffff;cp+=97){
         if(cp>=0xd800&&cp<=0xdfff)continue;

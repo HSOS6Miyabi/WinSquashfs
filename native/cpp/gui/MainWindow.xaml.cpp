@@ -325,7 +325,7 @@ Grid split_page(UIElement const& primary,UIElement const& secondary,double minim
 Grid remote_grid(std::initializer_list<UIElement> elements,unsigned maximum=2,double cell_width=220){
     return responsive_grid(std::vector<UIElement>(elements),maximum,cell_width);
 }
-Border remote_card(StackPanel const& content){
+Border remote_card(UIElement const& content){
     Border card;
     try{
         card=Markup::XamlReader::Load(LR"(<Border xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation" Background="{ThemeResource CardBackgroundFillColorDefaultBrush}" BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}" BorderThickness="1" CornerRadius="8"/>)").as<Border>();
@@ -529,7 +529,8 @@ void MainWindow::browser(){
     children.Append(remote_grid({path_row,filter_},2,282));
     body_.Children().Append(header);
 
-    entries_=identify(ListView(),L"FileList");configure_archive_list(entries_);entries_.Height(180);
+    entries_=identify(ListView(),L"FileList");configure_archive_list(entries_);entries_.MinHeight(0);
+    entries_.VerticalAlignment(VerticalAlignment::Stretch);
     entries_.HorizontalContentAlignment(HorizontalAlignment::Stretch);ScrollViewer::SetHorizontalScrollBarVisibility(entries_,ScrollBarVisibility::Disabled);
     entries_.SelectionMode(ListViewSelectionMode::Single);
     entries_.SelectionChanged([this](auto const&,auto const&){if(!busy_){update_browser_buttons();preview_selected();}});
@@ -551,24 +552,35 @@ void MainWindow::browser(){
         }
     });
 
-    auto files=panel();files.Spacing(6);
+    Grid files;files.RowSpacing(6);
+    for(auto unit:{GridUnitType::Auto,GridUnitType::Auto,GridUnitType::Star}){
+        RowDefinition row;row.Height(GridLength{1,unit});files.RowDefinitions().Append(row);
+    }
     files.Children().Append(identify(label(tr(L"Files",L"文件列表"),18),L"BrowserFilesHeading"));
-    Grid list_header;list_header.ColumnSpacing(12);
+    Grid list_header;list_header.ColumnSpacing(12);list_header.Margin(Thickness{12,0,12,0});
     ColumnDefinition name_column;name_column.Width(GridLength{1,GridUnitType::Star});list_header.ColumnDefinitions().Append(name_column);
     ColumnDefinition detail_column;detail_column.Width(GridLength{1,GridUnitType::Auto});list_header.ColumnDefinitions().Append(detail_column);
     auto name_heading=identify(label(tr(L"Name",L"名称"),12),L"BrowserNameHeading");list_header.Children().Append(name_heading);
     auto detail_heading=identify(label(tr(L"Type / size",L"类型 / 大小"),12),L"BrowserDetailHeading");
     detail_heading.MaxWidth(124);detail_heading.TextAlignment(TextAlignment::Right);Grid::SetColumn(detail_heading,1);list_header.Children().Append(detail_heading);
-    files.Children().Append(list_header);files.Children().Append(entries_);
+    Grid::SetRow(list_header,1);files.Children().Append(list_header);
+    Grid::SetRow(entries_,2);files.Children().Append(entries_);
 
-    auto preview_card=panel();preview_card.Spacing(6);
+    Grid preview_card;preview_card.RowSpacing(6);
+    for(auto unit:{GridUnitType::Auto,GridUnitType::Star}){
+        RowDefinition row;row.Height(GridLength{1,unit});preview_card.RowDefinitions().Append(row);
+    }
     preview_card.Children().Append(identify(label(tr(L"Preview and properties",L"预览与属性"),18),L"BrowserPreviewHeading"));
     preview_=identify(TextBox(),L"FilePreview");AutomationProperties::SetName(preview_,tr(L"Preview and properties",L"预览与属性"));
     preview_.PlaceholderText(tr(L"Select a file to view its properties or preview.",L"选择文件后查看属性或预览。"));
-    preview_.AcceptsReturn(true);preview_.IsReadOnly(true);preview_.TextWrapping(TextWrapping::Wrap);preview_.Height(180);
-    ScrollViewer::SetVerticalScrollBarVisibility(preview_,ScrollBarVisibility::Auto);preview_card.Children().Append(preview_);
+    preview_.AcceptsReturn(true);preview_.IsReadOnly(true);preview_.TextWrapping(TextWrapping::Wrap);preview_.MinHeight(0);
+    preview_.VerticalAlignment(VerticalAlignment::Stretch);
+    ScrollViewer::SetVerticalScrollBarVisibility(preview_,ScrollBarVisibility::Auto);
+    Grid::SetRow(preview_,1);preview_card.Children().Append(preview_);
 
-    auto browser_split=split_page(remote_card(files),remote_card(preview_card),600,1.15);
+    auto files_border=remote_card(files),preview_border=remote_card(preview_card);
+    files_border.Height(290);preview_border.Height(290);
+    auto browser_split=split_page(files_border,preview_border,600,1.15);
     identify(browser_split,L"BrowserContentSplit");body_.Children().Append(browser_split);
 
     MenuFlyout menu;
@@ -626,7 +638,8 @@ void MainWindow::browser(){
         const bool selected=index>=0&&static_cast<std::size_t>(index)<visible_.size();
         bool directory=false;
         if(selected&&archive_)try{auto node=archive_->resolve_link(visible_[index]);directory=node&&node->info.kind==FileKind::directory;}catch(...){}
-        open_folder.IsEnabled(directory);extract_selected.IsEnabled(opened&&selected);extract_all.IsEnabled(opened);
+        const bool extractable=selected&&(visible_[index]->info.kind==FileKind::regular||visible_[index]->info.kind==FileKind::directory);
+        open_folder.IsEnabled(directory);extract_selected.IsEnabled(opened&&extractable);extract_all.IsEnabled(opened);
         search_subfolders.IsEnabled(opened&&filter_&&!filter_.Text().empty());mount_auto.IsEnabled(opened);mount_drive.IsEnabled(opened);verify.IsEnabled(opened);
         open_unc.IsEnabled(opened);copy_unc.IsEnabled(opened);close.IsEnabled(opened);
 
@@ -642,14 +655,15 @@ void MainWindow::browser(){
     });
     entries_.ContextFlyout(menu);preview_.ContextFlyout(menu);browser_split.ContextFlyout(menu);
 
-    browser_resize_=[this,weak_header=make_weak(header)]{
+    browser_resize_=[this,weak_header=make_weak(header),weak_files=make_weak(files_border),weak_preview=make_weak(preview_border)]{
         if(page_!=0)return;
-        if(auto h=weak_header.get()){
-            auto width=body_.Width();
-            auto height=width>=600?std::clamp(scroll_.ActualHeight()-h.ActualHeight()-90.0,144.0,1000.0):220.0;
-            if(entries_.Height()!=height)entries_.Height(height);
-            if(preview_.Height()!=height)preview_.Height(height);
-        }
+        auto h=weak_header.get();auto files=weak_files.get();auto preview=weak_preview.get();
+        if(!h||!files||!preview)return;
+        auto margin=body_.Margin();
+        auto available=scroll_.ActualHeight()-h.ActualHeight()-margin.Top-margin.Bottom-body_.Spacing();
+        auto height=body_.Width()>=600?std::clamp(available,220.0,1100.0):290.0;
+        if(files.Height()!=height)files.Height(height);
+        if(preview.Height()!=height)preview.Height(height);
     };
     header.SizeChanged([this](auto const&,auto const&){if(browser_resize_)browser_resize_();});
     browser_resize_();body_.AllowDrop(true);refresh_entries();

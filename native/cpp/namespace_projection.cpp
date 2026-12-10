@@ -3,6 +3,7 @@
 #include "remote_transport.hpp"
 #include <algorithm>
 #include <atomic>
+#include <exception>
 #include <map>
 #include <shared_mutex>
 namespace archivefs {
@@ -55,7 +56,9 @@ public:
     void flush(const ProjectedNodePtr& n)override{
         if(n){if(n->route)n->route->flush(n->routed);return;}
         RouteMap routes;{std::shared_lock lock(mutex_);routes=routes_;}
-        for(auto& [name,p]:routes){(void)name;p->flush({});}
+        std::exception_ptr error;
+        for(auto& [name,p]:routes){(void)name;try{p->flush({});}catch(...){if(!error)error=std::current_exception();}}
+        if(error)std::rethrow_exception(error);
     }
     bool set_times(const ProjectedNodePtr& n,std::optional<std::int64_t> accessed,std::optional<std::int64_t> modified)override{require(n);return n->route->set_times(n->routed,accessed,modified);}
     void check_delete(const ProjectedNodePtr& n)override{require(n);n->route->check_delete(n->routed);}
