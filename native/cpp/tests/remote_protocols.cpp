@@ -7,6 +7,9 @@
 #include "remote_unc_path.hpp"
 #include "remote_ftp_timestamp.hpp"
 #include <array>
+#include <atomic>
+#include <chrono>
+#include <thread>
 #include <cstring>
 #include <iostream>
 #ifdef ARCHIVEFS_WITH_WINFSP
@@ -16,6 +19,133 @@
 using namespace archivefs;
 namespace {
 void check(bool b,const char* message){if(!b)throw std::runtime_error(message);}
+class TimestampTransport final:public RemoteTransport{
+public:
+    explicit TimestampTransport(std::string revision):revision_(std::move(revision)){}
+    std::atomic<unsigned> version{1};
+    unsigned stats=0;
+    RemoteStat stat(std::string_view path)override{
+        if(path=="/")return {"",true,0,0,{}};
+        if(path=="/timestamp.squashfs"){++stats;return {"timestamp.squashfs",false,32,version.load(),revision_};}
+        throw RemoteFailure(RemoteError::missing,"Missing timestamp test file");
+    }
+    std::vector<RemoteStat> list(std::string_view path)override{
+        check(path=="/","timestamp test listing");
+        return {stat("/timestamp.squashfs")};
+    }
+    void read(std::string_view path,std::uint64_t offset,std::span<std::byte> out,std::string_view)override{
+        check(path=="/timestamp.squashfs"&&offset<=32&&out.size()<=32-offset,"timestamp test read");
+        std::fill(out.begin(),out.end(),static_cast<std::byte>(version.load()));
+    }
+    void replace(std::string_view,std::uint64_t,const RemoteInput&,std::string_view,bool)override{throw std::logic_error("unexpected replace");}
+    void mkdir(std::string_view)override{throw std::logic_error("unexpected mkdir");}
+    void remove(std::string_view,bool)override{throw std::logic_error("unexpected remove");}
+    void rename(std::string_view,std::string_view,bool)override{throw std::logic_error("unexpected rename");}
+    bool supports_versioned_copy()const noexcept override{return true;}
+private:
+    const std::string revision_;
+};
+class TimestampBackend final:public ArchiveBackend{
+public:
+    explicit TimestampBackend(std::shared_ptr<const RandomAccessSource> source):source_(std::move(source)){}
+    ArchiveInfo info()const override{return {ArchiveFormat::squashfs,1,source_->size(),4096};}
+    FileInfo stat(InodeId id)const override{
+        if(id==1)return {1,FileKind::directory,0,0};
+        if(id==2)return {2,FileKind::regular,source_->size(),0};
+        throw std::out_of_range("timestamp test inode");
+    }
+    std::vector<DirectoryEntry> list(InodeId id)const override{
+        check(id==1,"timestamp test directory");
+        return {{"member.bin",stat(2)}};
+    }
+    void read_exact(InodeId id,std::uint64_t offset,std::span<std::byte> out)const override{
+        check(id==2,"timestamp test member");
+        source_->read_exact(offset,out);
+    }
+    void validate_source()const override{source_->validate();}
+    void validate_path()const override{source_->validate_path();}
+    bool source_changed()const noexcept override{return source_->source_changed();}
+private:
+    std::shared_ptr<const RandomAccessSource> source_;
+};
+void test_timestamp_generations(const std::filesystem::path& cache){
+    for(const auto& revision:{std::string{},std::string{"stable"}}){
+        auto transport=std::make_shared<TimestampTransport>(revision);
+        RemoteConnection c;c.name="timestamp";c.endpoint="http://localhost";c.read_only=true;
+        c.metadata_seconds=0;c.read_cache_mib=1;
+        auto raw=remote_projection(RemoteProtocol::dav,{c},cache,{},[transport](RemoteConnection){return transport;});
+        ArchiveSourceOpener opener=[](auto source){
+            return std::make_shared<ArchiveTree>(std::make_shared<ArchiveReader>(
+                std::make_shared<TimestampBackend>(std::move(source)),1024,32));
+        };
+        auto pool=std::make_shared<ImagePool>(
+            [](const std::filesystem::path&,SourcePolicy)->std::shared_ptr<ArchiveTree>{throw std::logic_error("unexpected local archive");},
+            ImagePool::Settings{},opener);
+        auto view=remote_archive_projection(raw,pool);
+        auto file=raw->open(u"\\timestamp\\timestamp.squashfs");
+        const auto member_path=u"\\timestamp\\timestamp.squashfs\\member.bin";
+        auto member=view->open(member_path);
+        std::array<std::byte,4> bytes{};
+        check(file&&member&&view->read(member,0,bytes)==bytes.size()&&bytes.front()==std::byte{1},"initial remote archive contents");
+        check(raw->read(file,0,bytes)==bytes.size()&&bytes.front()==std::byte{1},"initial remote file contents");
+        transport->version.store(2);
+        bool stale=false;
+        try{view->read(member,0,bytes);}catch(const RemoteFailure& e){stale=e.code()==RemoteError::conflict;}
+        check(stale,"modified timestamp retires old archive generation");
+        check(raw->read(file,0,bytes)==bytes.size()&&bytes.front()==std::byte{2},"updated raw remote contents");
+        auto fresh=view->open(member_path);
+        check(fresh&&view->read(fresh,0,bytes)==bytes.size()&&bytes.front()==std::byte{2},"reopened archive uses new remote data");
+        // Opening from a new listing must also update the generation.
+        transport->version.store(3);
+        auto latest=view->open(member_path);
+        check(latest&&view->read(latest,0,bytes)==bytes.size()&&bytes.front()==std::byte{3},"listing detects modified timestamp");
+    }
+    std::cout<<"PASS remote timestamp-based cache and archive generation invalidation\n";
+}
+void test_metadata_lifetime(const std::filesystem::path& cache){
+    auto transport=std::make_shared<TimestampTransport>("\"stable\"");
+    RemoteConnection c;c.name="metadata";c.endpoint="http://localhost";c.read_only=true;
+    c.metadata_seconds=2;c.read_cache_mib=1;
+    auto raw=remote_projection(RemoteProtocol::dav,{c},cache,{},[transport](RemoteConnection){return transport;});
+    const auto path=u"\\metadata\\timestamp.squashfs";
+    auto first=raw->open(path);
+    check(first&&raw->query_info(first).modified==1,"initial cached metadata");
+    const auto initial_stats=transport->stats;
+    std::this_thread::sleep_for(std::chrono::milliseconds(1200));
+    auto second=raw->open(path);
+    check(second&&raw->query_info(second).modified==1&&transport->stats==initial_stats,"directory cache reused within lifetime");
+    transport->version.store(2);
+    std::this_thread::sleep_for(std::chrono::milliseconds(1000));
+    check(raw->query_info(first).modified==2&&transport->stats>initial_stats,"cached lookup does not extend metadata lifetime");
+    auto third=raw->open(path);
+    check(third&&raw->query_info(third).modified==2,"refreshed metadata is visible");
+    transport->version.store(3);
+    check(static_cast<bool>(raw->prepare_offload(third,0,32)),"fresh metadata for server-side copy");
+    auto reopened=raw->open(path);
+    check(reopened&&raw->query_info(reopened).modified==3,"cached listing cannot replace newer server metadata");
+    std::cout<<"PASS remote metadata lifetime and fresh metadata precedence\n";
+}
+class FlushProjection final:public Projection{
+public:
+    explicit FlushProjection(bool fail):fail_(fail){}
+    unsigned calls=0;
+    ProjectedNodePtr open(std::u16string_view)const override{return {};}
+    std::vector<ProjectedNodePtr> list(const ProjectedNodePtr&)const override{return {};}
+    std::uint64_t capacity()const override{return 0;}
+    void flush(const ProjectedNodePtr&)override{
+        ++calls;
+        if(fail_)throw RemoteFailure(RemoteError::offline,"Test flush failure");
+    }
+private:
+    bool fail_;
+};
+void test_namespace_flush(){
+    auto first=std::make_shared<FlushProjection>(true),second=std::make_shared<FlushProjection>(false);
+    auto ns=namespace_projection();ns->replace_routes({{u"a",first},{u"b",second}});
+    bool failed=false;
+    try{ns->flush({});}catch(const RemoteFailure& e){failed=e.code()==RemoteError::offline;}
+    check(failed&&first->calls==1&&second->calls==1,"namespace flush attempts all routes");
+}
 #ifdef ARCHIVEFS_WITH_WINFSP
 void mounted_test(const std::shared_ptr<Projection>& p,const std::shared_ptr<Projection>& n){
     NativeMount dav(p,u"",u"\\\\afw$\\dav");
@@ -84,6 +214,7 @@ int main(int argc,char** argv){
         auto mode=std::string_view(argv[3]);
         if(mode=="cache-profiles"){archivefs::tests::test_remote_cache_profiles(c,argv[2]);return 0;}
         if(mode=="writeback"||mode=="recover"||mode=="conflict"||mode=="lost-response")c.cache_mode="writeback";
+        if(mode=="archives"){test_timestamp_generations(argv[2]);test_metadata_lifetime(argv[2]);test_namespace_flush();}
         if(mode=="archives"||mode=="archives-winfsp"){c.metadata_seconds=2;c.read_cache_mib=1;}
         auto p=remote_projection(RemoteProtocol::dav,{c},argv[2]);
         auto n=namespace_projection();n->replace_routes({{u"dav",p}});

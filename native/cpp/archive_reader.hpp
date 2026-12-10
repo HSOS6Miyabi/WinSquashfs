@@ -108,7 +108,7 @@ public:
     using Cache = ConcurrentCache<PageKey, std::byte, PageHash>;
     explicit ArchiveReader(std::shared_ptr<const ArchiveBackend> backend,
                            std::size_t budget = 64u << 20, std::size_t page_size = 256u << 10)
-        : backend_(std::move(backend)), cache_(page_budget(backend_,budget)), page_size_(page_size), caching_(page_budget(backend_,budget)!=0) {
+        : backend_(std::move(backend)), cache_budget_(page_budget(backend_,budget)), cache_(cache_budget_), page_size_(page_size) {
         if (!backend_ || page_size_ == 0) throw std::invalid_argument("invalid archive reader configuration");
     }
     ArchiveInfo info() const { backend_->validate_source(); return backend_->info(); }
@@ -148,7 +148,8 @@ public:
         // caller's buffer. Avoid re-reading compressed extents for each
         // cache page or evicting hot random-read pages with sequential data.
         const bool streaming=length>=(256u<<10)&&length/page_size_>=2;
-        if (!caching_||streaming) {
+        // A page that exceeds the cache budget would be decoded on every read.
+        if (cache_budget_<std::min<std::uint64_t>(file.size,page_size_)||streaming) {
             backend_->read_exact(id, offset, output.first(length));
             backend_->validate_source();
             cancelled(stop);
@@ -186,9 +187,9 @@ private:
         if (token.stop_requested()) throw std::runtime_error("read cancelled");
     }
     std::shared_ptr<const ArchiveBackend> backend_;
+    const std::size_t cache_budget_;
     mutable Cache cache_;
     std::size_t page_size_;
-    bool caching_;
 };
 
 } // namespace archivefs

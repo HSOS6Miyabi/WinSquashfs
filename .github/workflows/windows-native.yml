@@ -502,7 +502,7 @@ jobs:
   linux-sanitizers:
     needs: mode
     if: needs.mode.outputs.full == 'true'
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@v7
@@ -514,7 +514,7 @@ jobs:
           path: ${{ runner.temp }}/WinArchiveFSPro-source.zip
           if-no-files-found: error
       - name: Install build dependencies
-        run: sudo apt-get update && sudo apt-get install -y clang ninja-build libarchive-dev libssl-dev libcurl4-openssl-dev libxml2-dev libssh2-1-dev libzstd-dev libxxhash-dev
+        run: sudo apt-get update && sudo apt-get install -y clang ninja-build pkg-config libarchive-dev libssl-dev libcurl4-openssl-dev libxml2-dev libssh2-1-dev libzstd-dev libxxhash-dev zlib1g-dev liblzma-dev
       - name: Test release archive assembly
         run: bash scripts/test-release-packaging.sh
       - name: Configure sanitized core

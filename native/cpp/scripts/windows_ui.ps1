@@ -148,6 +148,19 @@ function Assert-PageSplit($w,[string]$first,[string]$second,[switch]$RequireTwoC
   } "responsive two-column placement: $first / $second" 12
   Write-Host "PASS responsive page split: $first / $second"
 }
+function Assert-BrowserWorkspace($w){
+  $scale=[WindowCapture]::GetDpiForWindow($p.MainWindowHandle)/96.0
+  $null=Wait-Until {
+    $v=(Control $w 'PageScroll' $false).Current.BoundingRectangle
+    $list=(Control $w 'FileList' $false).Current.BoundingRectangle
+    $preview=(Control $w 'FilePreview' $false).Current.BoundingRectangle
+    if(($v.Width/$scale-52) -lt 600){return $true}
+    $list.Height -gt 100*$scale -and $preview.Height -gt 100*$scale -and
+      [Math]::Abs($list.Bottom-$preview.Bottom) -le 4*$scale -and
+      $v.Bottom-$list.Bottom -ge -4*$scale -and $v.Bottom-$list.Bottom -le 110*$scale
+  } 'browser workspace bottoms and viewport' 12
+  Write-Host 'PASS aligned browser workspace'
+}
 function Assert-StartupWindow($w,$process){
   Assert-WindowDpiAwareness $process
   Start-Sleep -Milliseconds 700
@@ -871,10 +884,32 @@ try{
   $expected=if($Language -eq 'zh-CN'){'创建镜像'}else{'Create image'}
   if((Control $w 'CreateImage').Current.Name -ne $expected){throw ('Incorrect localized creation label: expected {0}; actual {1}' -f $expected,(Control $w 'CreateImage').Current.Name)}
   $oldOutput=Value $w 'PackOutput'
+  if($oldOutput -ne (Join-Path $root 'archive.squashfs')){throw "Unexpected default image output: $oldOutput"}
+  Choose $w 'ImageFormat' 'DwarFS'
+  $null=Wait-Until {(Value $w 'PackOutput') -eq (Join-Path $root 'archive.dwarfs')} 'format-specific default output'
+  $customOutput=Join-Path $root 'custom.image'
+  Set-Value $w 'PackOutput' $customOutput
+  Choose $w 'ImageFormat' 'SquashFS'
+  if((Value $w 'PackOutput') -ne $customOutput){throw 'Format change replaced explicit output'}
   Set-Value $w 'PackOutput' ''
   $null=Wait-Until {!(Control $w 'CreateImage' $false).Current.IsEnabled} 'creation disabled without output'
   Set-Value $w 'PackOutput' $oldOutput
   $null=Control $w 'CreateImage'
+  $advanced=(Control $w 'AdvancedParameters').GetCurrentPattern([System.Windows.Automation.ExpandCollapsePattern]::Pattern)
+  $advanced.Expand()
+  Set-RemoteNumber $w 'PackWorkers' 3
+  Set-RemoteNumber $w 'PackMemory' 128
+  Set-RemoteNumber $w 'PackTimestamp' 123
+  $null=Wait-Until {(Read-RemoteNumber $w 'PackWorkers') -eq 3} 'custom worker count'
+  Invoke-Control $w 'ResetPack'
+  $null=Wait-Until {(Read-RemoteNumber $w 'PackWorkers') -eq 0} 'reset worker count'
+  foreach($id in @('PackMemory','PackTimestamp')){
+    $element=Show-Control $w $id
+    $condition=New-Object System.Windows.Automation.PropertyCondition([System.Windows.Automation.AutomationElement]::ControlTypeProperty,[System.Windows.Automation.ControlType]::Edit)
+    $edit=$element.FindFirst([System.Windows.Automation.TreeScope]::Descendants,$condition)
+    if(!$edit -or $edit.GetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern).Current.Value -ne ''){throw "Reset did not clear $id"}
+  }
+  $advanced.Collapse()
   $images=@()
   foreach($format in @('SquashFS','DwarFS','EROFS')){
     Choose $w 'ImageFormat' $format
@@ -928,6 +963,29 @@ try{
     & $cli verify $created;if($LASTEXITCODE){throw "Invalid batch-created image: $created"}
   }
   Save-WindowScreenshot $p 'batch-create'
+  (Control $w 'SeparateArchives').GetCurrentPattern([System.Windows.Automation.TogglePattern]::Pattern).Toggle()
+  $null=Wait-Until {(Value $w 'PackOutput') -eq (Join-Path $root 'archive.squashfs')} 'automatic single archive output'
+  $selected=Wait-Until {foreach($item in (Items $w 'SourceList')){if((Find-Id $item 'SourceName').Current.Name -eq 'source'){return $item}}} 'source folder'
+  $selected.GetCurrentPattern([System.Windows.Automation.SelectionItemPattern]::Pattern).Select()
+  Invoke-Control $w 'RemoveSources'
+  $null=Wait-Until {(Items $w 'SourceList').Count -eq 1 -and (Value $w 'PackOutput') -eq (Join-Path $root 'extra.squashfs')} 'default output follows remaining source'
+  Invoke-Control $w 'ClearSources'
+  $null=Wait-Until {(Items $w 'SourceList').Count -eq 0 -and (Value $w 'PackOutput') -eq ''} 'clear automatic output'
+  Close-Gui
+  $specialArchive=Join-Path $root 'special-entries.tar'
+  & python -c "import tarfile,sys; a=tarfile.open(sys.argv[1],'w'); f=tarfile.TarInfo('link'); f.type=tarfile.SYMTYPE; f.linkname='target'; a.addfile(f); f=tarfile.TarInfo('pipe'); f.type=tarfile.FIFOTYPE; a.addfile(f); a.addfile(tarfile.TarInfo('target')); a.close()" $specialArchive
+  if($LASTEXITCODE){throw 'Cannot create special-entry test archive'}
+  $p=Start-Process $gui -ArgumentList @('--open',('"'+$specialArchive+'"')) -PassThru
+  $w=Window $p 'FileList'
+  foreach($name in @('link','pipe','target')){
+    $entry=Wait-Until {foreach($item in (Items $w 'FileList')){if($item.Current.Name -like ($name+' *')){return $item}}} "archive entry $name"
+    if(!(Activate-TestWindow $p)){throw 'Cannot activate archive browser'}
+    $bounds=$entry.Current.BoundingRectangle
+    [WindowCapture]::RightClick([int](($bounds.Left+$bounds.Right)/2),[int](($bounds.Top+$bounds.Bottom)/2))
+    $action=Find-BrowserMenuItem 'BrowserExtractSelected'
+    if($action.Current.IsEnabled -ne ($name -eq 'target')){throw "Invalid extract availability for $name"}
+    [System.Windows.Forms.SendKeys]::SendWait('{ESC}')
+  }
   Close-Gui
   $image=$images[0]
   $p=Start-Process $gui -ArgumentList @('--open',('"'+$image+'"')) -PassThru
@@ -980,16 +1038,18 @@ try{
     $name=Find-Id $item 'ArchiveEntryName';$detail=Find-Id $item 'ArchiveEntryDetail'
     if(!$name -or !$detail -or $name.Current.IsOffscreen -or $detail.Current.IsOffscreen){return}
     $n=$name.Current.BoundingRectangle;$d=$detail.Current.BoundingRectangle
-    $name.Current.Name -eq 'extra.txt' -and $detail.Current.Name -match '^[0-9]+ B$' -and $d.Left -ge $n.Right-2
+    $scale=[WindowCapture]::GetDpiForWindow($p.MainWindowHandle)/96.0
+    $nh=(Control $w 'BrowserNameHeading' $false).Current.BoundingRectangle
+    $dh=(Control $w 'BrowserDetailHeading' $false).Current.BoundingRectangle
+    $name.Current.Name -eq 'extra.txt' -and $detail.Current.Name -match '^[0-9]+ B$' -and $d.Left -ge $n.Right-2 -and
+      [Math]::Abs($n.Left-$nh.Left) -le 6*$scale -and [Math]::Abs($d.Right-$dh.Right) -le 6*$scale
   } 'file name and metadata in separate columns'
   Assert-PageSplit $w 'BrowserFilesHeading' 'BrowserPreviewHeading'
-  $workspace=Assert-ControlWithinWindow $w 'FileList'
-  $preview=Assert-ControlWithinWindow $w 'FilePreview'
-  $viewport=(Control $w 'PageScroll' $false).Current.BoundingRectangle
-  if($viewport.Bottom-$workspace.Bottom -gt 110 -or [Math]::Abs($workspace.Height-$preview.Height) -gt 4){throw "Browser workspace does not use the available vertical space: $workspace / $preview / $viewport"}
+  Assert-BrowserWorkspace $w
 
   Save-WindowScreenshot $p 'browser-compact' 820 560
   Assert-PageSplit $w 'BrowserFilesHeading' 'BrowserPreviewHeading'
+  Assert-BrowserWorkspace $w
   foreach($id in @('ArchivePath','FileFilter','FileList')){$null=Assert-ControlWithinWindow $w $id}
   Save-WindowScreenshot $p 'browser-restored'
 
@@ -1058,6 +1118,8 @@ try{
       $open -and !$open.Current.IsEnabled -and $eject -and !$eject.Current.IsEnabled -and
       (!$list -or $list.Current.IsOffscreen)
   } 'empty mounted archive view after eject'
+  # The released drive letter is immediately available without navigating away.
+  Choose $w 'DriveChoice' $drive.Substring(0,2)
   Save-WindowScreenshot $p 'mount-empty'
   Navigate $w 'NavTools'
   Save-WindowScreenshot $p 'settings-light'
