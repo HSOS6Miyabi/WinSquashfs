@@ -32,6 +32,11 @@ int main(int argc,char** argv){try{
     require(suggested_creation_output(single,ArchiveFormat::erofs,false)==root/"data.tar.erofs","compound filename suggestion");
     require(suggested_creation_output(single,ArchiveFormat::erofs,true)==root,"batch directory suggestion");
     require(suggested_creation_output(empty,ArchiveFormat::squashfs,false).empty(),"empty source suggestion");
+    require(suggested_creation_output(std::vector<fs::path>{fs::path("relative.tar.gz")},ArchiveFormat::squashfs,false)==fs::path(".")/"relative.tar.squashfs","relative source suggestion");
+    require(suggested_creation_output(std::vector<fs::path>{fs::path("relative.txt")},ArchiveFormat::erofs,true)==fs::path("."),"relative batch directory suggestion");
+    require(suggested_creation_output(std::vector<fs::path>{root/fs::path("folder/")},ArchiveFormat::squashfs,false)==root/"folder.squashfs","directory trailing separator");
+    require(suggested_creation_output(std::vector<fs::path>{root/fs::path(u"文件.tar.gz")},ArchiveFormat::erofs,false)==root/fs::path(u"文件.tar.erofs"),"Unicode output suggestion");
+    throws([&]{suggested_creation_output(single,ArchiveFormat::zip,false);});
     std::vector<std::byte> tar;write_tar({input,folder},[&](const void* ptr,std::size_t n){auto p=static_cast<const std::byte*>(ptr);tar.insert(tar.end(),p,p+n);});require(tar.size()%512==0,"TAR alignment");
     auto ar=archive_read_new();require(ar!=nullptr,"create reader");struct Reader{struct archive* ar;~Reader(){archive_read_free(ar);}}reader{ar};archive_read_support_format_tar(ar);archive_read_support_filter_none(ar);require(archive_read_open_memory(ar,tar.data(),tar.size())==ARCHIVE_OK,"open TAR");std::set<std::string> names;struct archive_entry* entry=nullptr;
     for(;;){int rc=archive_read_next_header(ar,&entry);if(rc==ARCHIVE_EOF)break;require(rc==ARCHIVE_OK,"read TAR header");auto n=std::string(archive_entry_pathname_utf8(entry));names.insert(n);if(n=="data.bin"){std::vector<char> actual(bytes.size());std::size_t p=0;while(p<actual.size()){auto got=archive_read_data(ar,actual.data()+p,actual.size()-p);require(got>0,"TAR short read");p+=static_cast<std::size_t>(got);}require(actual==bytes,"TAR byte mismatch");}}
