@@ -436,6 +436,7 @@ MainWindow::MainWindow(){
     content.SizeChanged([this](IInspectable const&,SizeChangedEventArgs const& args){
         auto width=std::clamp(static_cast<double>(args.NewSize().Width)-52.0,0.0,1600.0);
         body_.Width(width);page_actions_.Width(width);
+        if(browser_resize_)browser_resize_();
     });
     nav_host_.Content(content);Grid::SetRow(nav_host_,0);root.Children().Append(nav_host_);
     Grid footer;footer.ColumnSpacing(8);footer.Padding(Thickness{8,4,8,4});footer.MinHeight(32);
@@ -450,7 +451,13 @@ MainWindow::MainWindow(){
     status_.MaxLines(2);status_.TextTrimming(TextTrimming::CharacterEllipsis);
     status_.RegisterPropertyChangedCallback(TextBlock::TextProperty(),[](DependencyObject const& sender,DependencyProperty const&){auto value=sender.as<TextBlock>();ToolTipService::SetToolTip(value,box_value(value.Text()));});
     Grid::SetColumn(status_,2);footer.Children().Append(status_);Grid::SetRow(footer,1);root.Children().Append(footer);
-    mount_timer_=DispatcherQueue().CreateTimer();mount_timer_.Interval(std::chrono::seconds(1));mount_timer_.Tick([this](auto const&,auto const&){auto count=mounts_.size();std::erase_if(mounts_,[](auto& m){return !m->mounted();});if(count!=mounts_.size()&&!busy_){refresh_mounts();refresh_drive_choices();}if(!busy_)check_source();});mount_timer_.Start();
+    mount_timer_=DispatcherQueue().CreateTimer();mount_timer_.Interval(std::chrono::seconds(1));mount_timer_.Tick([this](auto const&,auto const&){
+        if(busy_||closing_)return;
+        const auto count=mounts_.size();
+        std::erase_if(mounts_,[](auto& m){return !m->mounted();});
+        if(count!=mounts_.size()){refresh_mounts();refresh_drive_choices();}
+        check_source();
+    });mount_timer_.Start();
     AppWindow().Closing([this](auto const&,Microsoft::UI::Windowing::AppWindowClosingEventArgs const& args){
         if(remote_confirmation_open_){args.Cancel(true);return;}
         if(!busy_&&page_==6&&remote_dirty_&&remote_dirty_()){args.Cancel(true);confirm_remote_leave(-1);}
@@ -485,16 +492,15 @@ void MainWindow::navigate(int page){
     if(page_==6&&remote_dirty_&&remote_dirty_()){
         confirm_remote_leave(page);return;
     }
-    remote_dirty_={};page_=page;++preview_revision_;preview_stop_.request_stop();device_stop_.request_stop();
+    remote_dirty_={};page_=page;++page_revision_;++preview_revision_;preview_stop_.request_stop();device_stop_.request_stop();
     if(nav_host_.SelectedItem()!=nav_items_[page])nav_host_.SelectedItem(nav_items_[page]);
-    pack_sources_changed_={};browser_resize_={};body_.Children().Clear();page_actions_.Children().Clear();page_actions_.Orientation(Orientation::Vertical);
+    pack_sources_changed_={};browser_resize_={};drive_choice_=nullptr;body_.Children().Clear();page_actions_.Children().Clear();page_actions_.Orientation(Orientation::Vertical);
     body_.AllowDrop(false);scroll_.ChangeView(nullptr,0.0,nullptr,true);
     try{switch(page){case 0:browser();break;case 1:creator();break;case 2:mount_page();break;case 3:unc_page();break;case 4:about_page();break;case 5:device_page();break;default:remote_page();}}
     catch(...){report(std::current_exception());}
     page_actions_host_.Visibility(page_actions_.Children().Size()?Visibility::Visible:Visibility::Collapsed);
 }
 void MainWindow::browser(){
-    drive_choice_=nullptr;
     auto header=panel();header.Spacing(8);auto children=header.Children();
     children.Append(label(tr(L"Archive browser",L"存档浏览器"),24));
     image_summary_=identify(label(L""),L"ImageSummary");image_summary_.MaxLines(2);image_summary_.TextTrimming(TextTrimming::CharacterEllipsis);children.Append(image_summary_);
@@ -673,7 +679,26 @@ fire_and_forget MainWindow::preview_selected(){
     auto lifetime=get_strong();preview_stop_.request_stop();preview_stop_=std::stop_source();auto token=preview_stop_.get_token();auto revision=++preview_revision_;auto i=entries_.SelectedIndex();if(!preview_)co_return;if(!archive_||i<0||static_cast<size_t>(i)>=visible_.size()){preview_.Text(L"");co_return;}auto node=visible_[i];auto tree=archive_;auto heading=display_name(node)+to_utf16("\n"+std::to_string(node->info.size)+" B\n");preview_.Text(text(heading));if(node->info.kind==FileKind::special){preview_.Text(hstring(std::wstring(text(heading))+std::wstring(tr(L"\nSpecial filesystem object; no byte stream is exposed.",L"\n特殊文件系统对象，不提供数据流。"))));co_return;}if(node->info.kind!=FileKind::regular&&node->info.kind!=FileKind::symlink)co_return;
     apartment_context ui;std::u16string value;std::exception_ptr error;co_await resume_background();try{if(node->info.kind==FileKind::symlink){auto target=tree->read_link(node);value=u"→ "+to_utf16(target);}else{std::vector<std::byte> bytes(static_cast<size_t>(std::min<uint64_t>(node->info.size,4096)));auto n=tree->read(node,0,bytes,token);std::string content;if(n)content.assign(reinterpret_cast<const char*>(bytes.data()),n);try{if(content.find('\0')!=std::string::npos)throw std::runtime_error("binary");value=to_utf16(content);}catch(...){std::ostringstream out;out<<std::hex<<std::setfill('0');for(size_t k=0;k<n;++k){out<<std::setw(2)<<std::to_integer<unsigned>(bytes[k])<<((k%16==15)?'\n':' ');}value=to_utf16(out.str());}}}catch(...){error=std::current_exception();}try{co_await ui;}catch(...){co_return;}if(closing_||page_!=0||revision!=preview_revision_||token.stop_requested())co_return;if(error){report(error);co_return;}preview_.Text(text(heading+u"\n"+value));
 }
-fire_and_forget MainWindow::accept_drop(DragEventArgs args,bool create){auto lifetime=get_strong();auto deferral=args.GetDeferral();try{if(!busy_&&!closing_&&args.DataView().Contains(Windows::ApplicationModel::DataTransfer::StandardDataFormats::StorageItems())){auto items=co_await args.DataView().GetStorageItemsAsync();if(!closing_&&!busy_){std::vector<fs::path> paths;for(auto item:items)if(!item.Path().empty())paths.emplace_back(u16(item.Path()));if(create){for(auto& p:paths)if(std::find(sources_.begin(),sources_.end(),p)==sources_.end())sources_.push_back(p);refresh_sources();}else if(!paths.empty())open_image(paths.front());}}}catch(...){if(!closing_)report(std::current_exception());}deferral.Complete();}
+fire_and_forget MainWindow::accept_drop(DragEventArgs args,bool create){
+    auto lifetime=get_strong();
+    auto deferral=args.GetDeferral();
+    const auto revision=page_revision_;
+    const auto page=create?1:0;
+    try{
+        if(!busy_&&!closing_&&page_==page&&args.DataView().Contains(Windows::ApplicationModel::DataTransfer::StandardDataFormats::StorageItems())){
+            auto items=co_await args.DataView().GetStorageItemsAsync();
+            if(!closing_&&!busy_&&page_==page&&page_revision_==revision){
+                std::vector<fs::path> paths;
+                for(auto item:items)if(!item.Path().empty())paths.emplace_back(u16(item.Path()));
+                if(create){
+                    for(auto& p:paths)if(std::find(sources_.begin(),sources_.end(),p)==sources_.end())sources_.push_back(p);
+                    refresh_sources();
+                }else if(!paths.empty())open_image(paths.front());
+            }
+        }
+    }catch(...){if(!closing_&&page_==page&&page_revision_==revision)report(std::current_exception());}
+    deferral.Complete();
+}
 void MainWindow::extract_batch_gui(std::shared_ptr<BatchExtraction> batch){
     if(!batch||batch->sources.empty())return;
     auto opener=make_archive_opener(application_directory());
@@ -913,7 +938,7 @@ void MainWindow::mount_page(){
     drive_choice_=identify(combo(tr(L"Drive letter",L"盘符"),{tr(L"Automatic",L"自动")}),L"DriveChoice");refresh_drive_choices();
     auto mount=button(tr(L"Mount archive",L"挂载存档"),[this]{try{auto p=pick(false,false,false,true);if(!p.empty())mount_path(p.front(),drive_choice_.SelectedIndex()>0?u16(unbox_value<hstring>(drive_choice_.SelectedItem())):std::u16string{});}catch(...){report(std::current_exception());}},L"MountOtherImage");accent(mount);mount.VerticalAlignment(VerticalAlignment::Bottom);
     mount_open_button_=button(tr(L"Open",L"打开"),[this]{auto i=mount_list_.SelectedIndex();if(i>=0&&static_cast<size_t>(i)<mounts_.size())try{open_in_explorer(mounts_[i]->drive()+u"\\");}catch(...){report(std::current_exception());}},L"OpenMountedImage");mount_open_button_.VerticalAlignment(VerticalAlignment::Bottom);
-    mount_eject_button_=button(tr(L"Eject",L"弹出"),[this]{auto i=mount_list_.SelectedIndex();if(i<0||static_cast<size_t>(i)>=mounts_.size())return;auto m=mounts_[i];run([this,m](std::stop_token){m->unmount();return [this,m]{std::erase(mounts_,m);refresh_mounts();};},tr(L"Ejecting",L"正在弹出"));},L"UnmountImage");mount_eject_button_.VerticalAlignment(VerticalAlignment::Bottom);
+    mount_eject_button_=button(tr(L"Eject",L"弹出"),[this]{auto i=mount_list_.SelectedIndex();if(i<0||static_cast<size_t>(i)>=mounts_.size())return;auto m=mounts_[i];run([this,m](std::stop_token){m->unmount();return [this,m]{std::erase(mounts_,m);refresh_mounts();refresh_drive_choices();};},tr(L"Ejecting",L"正在弹出"));},L"UnmountImage");mount_eject_button_.VerticalAlignment(VerticalAlignment::Bottom);
 
     auto options=panel();options.Children().Append(identify(label(tr(L"New mount",L"新建挂载"),18),L"MountOptionsHeading"));
     options.Children().Append(label(tr(L"Choose an archive and a drive letter.",L"选择需要挂载的存档及盘符。")));

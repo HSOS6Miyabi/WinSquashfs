@@ -1058,6 +1058,8 @@ try{
       $open -and !$open.Current.IsEnabled -and $eject -and !$eject.Current.IsEnabled -and
       (!$list -or $list.Current.IsOffscreen)
   } 'empty mounted archive view after eject'
+  # The released drive letter is immediately available without navigating away.
+  Choose $w 'DriveChoice' $drive.Substring(0,2)
   Save-WindowScreenshot $p 'mount-empty'
   Navigate $w 'NavTools'
   Save-WindowScreenshot $p 'settings-light'
