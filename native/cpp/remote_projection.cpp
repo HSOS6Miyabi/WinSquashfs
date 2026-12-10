@@ -98,6 +98,11 @@ fs::path unique_stage(const fs::path& root){
     fail(RemoteError::no_space,"Cannot allocate a unique remote cache directory");
 }
 }
+namespace {
+bool same_remote_version(const RemoteStat& a,const RemoteStat& b)noexcept{
+    return a.directory==b.directory&&a.size==b.size&&a.revision==b.revision&&a.modified==b.modified;
+}
+}
 struct RemoteMount:std::enable_shared_from_this<RemoteMount>{
     struct Listing{Clock::time_point expires;std::vector<Named> entries;};
     RemoteConnection config;
@@ -198,7 +203,7 @@ struct RemoteMount:std::enable_shared_from_this<RemoteMount>{
         std::lock_guard lock(mutex);
         if(auto it=states.find(path);it!=states.end())if(auto s=it->second.lock()){
             if(!s->dirty&&!s->deleted){
-                if(s->meta.revision!=meta.revision||s->meta.size!=meta.size)++s->epoch;
+                if(!same_remote_version(s->meta,meta))++s->epoch;
                 s->meta=std::move(meta);s->checked=Clock::now();
             }
             return s;
@@ -213,7 +218,7 @@ struct RemoteMount:std::enable_shared_from_this<RemoteMount>{
         if(s.dirty||s.path=="/"||Clock::now()-s.checked<std::chrono::seconds(config.metadata_seconds))return;
         auto info=transport->stat(s.path);
         if(info.directory!=s.meta.directory)fail(RemoteError::conflict,"Remote object type changed");
-        if(info.revision!=s.meta.revision||info.size!=s.meta.size)++s.epoch;
+        if(!same_remote_version(s.meta,info))++s.epoch;
         s.meta=std::move(info);s.checked=Clock::now();
     }
     void check_writable(RemoteFileState& s){
@@ -551,7 +556,7 @@ public:
         // Bypass the metadata cache: tokens are tied to the server revision.
         auto current=m->transport->stat(s.path);
         if(current.directory||current.size!=length||!versioned_etag(current.revision))return {};
-        if(current.revision!=s.meta.revision||current.size!=s.meta.size)++s.epoch;
+        if(!same_remote_version(s.meta,current))++s.epoch;
         s.meta=std::move(current);s.checked=Clock::now();
         return std::make_shared<RemoteOffloadSource>(node->remote);
     }
