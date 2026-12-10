@@ -871,10 +871,32 @@ try{
   $expected=if($Language -eq 'zh-CN'){'创建镜像'}else{'Create image'}
   if((Control $w 'CreateImage').Current.Name -ne $expected){throw ('Incorrect localized creation label: expected {0}; actual {1}' -f $expected,(Control $w 'CreateImage').Current.Name)}
   $oldOutput=Value $w 'PackOutput'
+  if($oldOutput -ne (Join-Path $root 'archive.squashfs')){throw "Unexpected default image output: $oldOutput"}
+  Choose $w 'ImageFormat' 'DwarFS'
+  $null=Wait-Until {(Value $w 'PackOutput') -eq (Join-Path $root 'archive.dwarfs')} 'format-specific default output'
+  $customOutput=Join-Path $root 'custom.image'
+  Set-Value $w 'PackOutput' $customOutput
+  Choose $w 'ImageFormat' 'SquashFS'
+  if((Value $w 'PackOutput') -ne $customOutput){throw 'Format change replaced explicit output'}
   Set-Value $w 'PackOutput' ''
   $null=Wait-Until {!(Control $w 'CreateImage' $false).Current.IsEnabled} 'creation disabled without output'
   Set-Value $w 'PackOutput' $oldOutput
   $null=Control $w 'CreateImage'
+  $advanced=(Control $w 'AdvancedParameters').GetCurrentPattern([System.Windows.Automation.ExpandCollapsePattern]::Pattern)
+  $advanced.Expand()
+  Set-RemoteNumber $w 'PackWorkers' 3
+  Set-RemoteNumber $w 'PackMemory' 128
+  Set-RemoteNumber $w 'PackTimestamp' 123
+  $null=Wait-Until {(Read-RemoteNumber $w 'PackWorkers') -eq 3} 'custom worker count'
+  Invoke-Control $w 'ResetPack'
+  $null=Wait-Until {(Read-RemoteNumber $w 'PackWorkers') -eq 0} 'reset worker count'
+  foreach($id in @('PackMemory','PackTimestamp')){
+    $element=Show-Control $w $id
+    $condition=New-Object System.Windows.Automation.PropertyCondition([System.Windows.Automation.AutomationElement]::ControlTypeProperty,[System.Windows.Automation.ControlType]::Edit)
+    $edit=$element.FindFirst([System.Windows.Automation.TreeScope]::Descendants,$condition)
+    if(!$edit -or $edit.GetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern).Current.Value -ne ''){throw "Reset did not clear $id"}
+  }
+  $advanced.Collapse()
   $images=@()
   foreach($format in @('SquashFS','DwarFS','EROFS')){
     Choose $w 'ImageFormat' $format
@@ -928,6 +950,14 @@ try{
     & $cli verify $created;if($LASTEXITCODE){throw "Invalid batch-created image: $created"}
   }
   Save-WindowScreenshot $p 'batch-create'
+  (Control $w 'SeparateArchives').GetCurrentPattern([System.Windows.Automation.TogglePattern]::Pattern).Toggle()
+  $null=Wait-Until {(Value $w 'PackOutput') -eq (Join-Path $root 'archive.squashfs')} 'automatic single archive output'
+  $selected=Wait-Until {foreach($item in (Items $w 'SourceList')){if((Find-Id $item 'SourceName').Current.Name -eq 'source'){return $item}}} 'source folder'
+  $selected.GetCurrentPattern([System.Windows.Automation.SelectionItemPattern]::Pattern).Select()
+  Invoke-Control $w 'RemoveSources'
+  $null=Wait-Until {(Items $w 'SourceList').Count -eq 1 -and (Value $w 'PackOutput') -eq (Join-Path $root 'extra.squashfs')} 'default output follows remaining source'
+  Invoke-Control $w 'ClearSources'
+  $null=Wait-Until {(Items $w 'SourceList').Count -eq 0 -and (Value $w 'PackOutput') -eq ''} 'clear automatic output'
   Close-Gui
   $image=$images[0]
   $p=Start-Process $gui -ArgumentList @('--open',('"'+$image+'"')) -PassThru

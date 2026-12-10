@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 #include "image_creation.hpp"
 #include "archive_tree.hpp"
+#include "gui/creation_output.hpp"
 #include <archive.h>
 #include <archive_entry.h>
 #include <array>
@@ -25,6 +26,12 @@ int main(int argc,char** argv){try{
 #endif
     Temp temp;auto root=temp.p/"sources";fs::create_directory(root);auto folder=root/"folder";fs::create_directory(folder);auto input=root/"data.bin";auto name=fs::path(u"文件 名称.txt");
     std::vector<char> bytes(8193);for(std::size_t i=0;i<bytes.size();++i)bytes[i]=static_cast<char>((i*17+10)%251);{std::ofstream f(input,std::ios::binary);f.write(bytes.data(),static_cast<std::streamsize>(bytes.size()));}{std::ofstream f(folder/name,std::ios::binary);f<<"Unicode";}
+    const std::vector<fs::path> multi{input,folder},single{root/"data.tar.gz"},empty;
+    require(suggested_creation_output(multi,ArchiveFormat::squashfs,false)==root/"archive.squashfs","multiple source suggestion");
+    require(suggested_creation_output(multi,ArchiveFormat::dwarfs,false)==root/"archive.dwarfs","format-specific suggestion");
+    require(suggested_creation_output(single,ArchiveFormat::erofs,false)==root/"data.tar.erofs","compound filename suggestion");
+    require(suggested_creation_output(single,ArchiveFormat::erofs,true)==root,"batch directory suggestion");
+    require(suggested_creation_output(empty,ArchiveFormat::squashfs,false).empty(),"empty source suggestion");
     std::vector<std::byte> tar;write_tar({input,folder},[&](const void* ptr,std::size_t n){auto p=static_cast<const std::byte*>(ptr);tar.insert(tar.end(),p,p+n);});require(tar.size()%512==0,"TAR alignment");
     auto ar=archive_read_new();require(ar!=nullptr,"create reader");struct Reader{struct archive* ar;~Reader(){archive_read_free(ar);}}reader{ar};archive_read_support_format_tar(ar);archive_read_support_filter_none(ar);require(archive_read_open_memory(ar,tar.data(),tar.size())==ARCHIVE_OK,"open TAR");std::set<std::string> names;struct archive_entry* entry=nullptr;
     for(;;){int rc=archive_read_next_header(ar,&entry);if(rc==ARCHIVE_EOF)break;require(rc==ARCHIVE_OK,"read TAR header");auto n=std::string(archive_entry_pathname_utf8(entry));names.insert(n);if(n=="data.bin"){std::vector<char> actual(bytes.size());std::size_t p=0;while(p<actual.size()){auto got=archive_read_data(ar,actual.data()+p,actual.size()-p);require(got>0,"TAR short read");p+=static_cast<std::size_t>(got);}require(actual==bytes,"TAR byte mismatch");}}
