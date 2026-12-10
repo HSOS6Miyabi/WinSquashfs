@@ -25,8 +25,8 @@ bool copy_remote_directory(RemoteTransport& transport,std::string_view from,std:
     std::vector<Item> plan{{std::string(from),{},transport.stat(from),0}};
     if(!plan.front().info.directory)throw std::invalid_argument("Remote source is not a directory");
     for(std::size_t i=0;i<plan.size();++i){
+        if(!plan[i].info.directory)continue;
         const auto parent=plan[i];
-        if(!parent.info.directory)continue;
         if(parent.depth>=128)throw std::length_error("Remote directory copy depth exceeded");
         std::set<std::string> names;
         for(auto& row:transport.list(parent.source)){
@@ -59,9 +59,9 @@ bool copy_remote_directory(RemoteTransport& transport,std::string_view from,std:
         }
         if(error)std::rethrow_exception(error);
     };
-    auto unchanged=[](const RemoteStat& a,const RemoteStat& b){
-        return a.directory==b.directory&&a.size==b.size&&a.modified==b.modified&&
-            (a.revision.empty()||a.revision==b.revision);
+    auto unchanged=[](const RemoteStat& expected,const RemoteStat& current){
+        return expected.directory==current.directory&&expected.size==current.size&&expected.modified==current.modified&&
+            (expected.revision.empty()||expected.revision==current.revision);
     };
     bool unsupported=false;
     try{
@@ -93,7 +93,7 @@ bool copy_remote_directory(RemoteTransport& transport,std::string_view from,std:
                     if(entries.size()!=expected.size())throw RemoteFailure(RemoteError::conflict,"Remote directory changed during copy");
                     std::sort(entries.begin(),entries.end(),[](auto& a,auto& b){return a.name<b.name;});
                     std::sort(expected.begin(),expected.end(),[](auto* a,auto* b){return a->info.name<b->info.name;});
-                    for(std::size_t i=0;i<entries.size();++i)if(entries[i].name!=expected[i]->info.name||!unchanged(entries[i],expected[i]->info))
+                    for(std::size_t i=0;i<entries.size();++i)if(entries[i].name!=expected[i]->info.name||!unchanged(expected[i]->info,entries[i]))
                         throw RemoteFailure(RemoteError::conflict,"Remote directory member changed during copy");
                 }
             }
