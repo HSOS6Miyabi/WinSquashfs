@@ -13,6 +13,7 @@ class CountedRemoteTransport final:public RemoteTransport{
 public:
     explicit CountedRemoteTransport(std::shared_ptr<RemoteTransport> t):inner(std::move(t)){}
     unsigned reads=0,lists=0;
+    std::string failed_upload;
     std::shared_ptr<RemoteTransport> inner;
     RemoteStat stat(std::string_view path)override{return inner->stat(path);}
     std::vector<RemoteStat> list(std::string_view path)override{++lists;return inner->list(path);}
@@ -24,6 +25,7 @@ public:
     }
     bool resize(std::string_view path,std::uint64_t size)override{return inner->resize(path,size);}
     void replace(std::string_view path,std::uint64_t size,const RemoteInput& input,std::string_view revision,bool exclusive)override{
+        if(!failed_upload.empty()&&path==failed_upload)throw RemoteFailure(RemoteError::offline,"Test upload failure");
         inner->replace(path,size,input,revision,exclusive);
     }
     void mkdir(std::string_view path)override{inner->mkdir(path);}
@@ -38,7 +40,7 @@ inline void test_remote_cache_profiles(RemoteConnection base,const std::filesyst
     struct Cleanup{fs::path path;~Cleanup(){std::error_code ec;fs::remove_all(path,ec);}} cleanup{local};
     auto server=make_remote_transport(base);
     constexpr std::string_view initial="0123456789";
-    for(auto path:{"/cache-a.bin","/cache-b.bin","/cache-direct.bin"})
+    for(auto path:{"/cache-a.bin","/cache-a-second.bin","/cache-b.bin","/cache-direct.bin"})
         server->replace(path,initial.size(),[initial](std::uint64_t offset,std::span<std::byte> out){
             auto n=std::min(out.size(),initial.size()-static_cast<std::size_t>(offset));
             std::memcpy(out.data(),initial.data()+static_cast<std::size_t>(offset),n);return n;
@@ -95,7 +97,23 @@ inline void test_remote_cache_profiles(RemoteConnection base,const std::filesyst
     cache_check(!std::memcmp(result.data(),"2AB5",4),"committed first profile data");
     server->read("/cache-b.bin",3,result,server->stat("/cache-b.bin").revision);
     cache_check(!std::memcmp(result.data(),"3AB6",4),"committed second profile data");
-    p->remove(first);p->remove(second);p->remove(third);
+    auto another=p->open(u"\\cache-a\\cache-a-second.bin");
+    cache_check(static_cast<bool>(another),"second file in first connection");
+    p->resize(first,0);p->resize(second,0);
+    cache_check(p->write(first,0,data,false,false)==2,"stage first upload");
+    cache_check(p->write(another,0,data,false,false)==2,"stage another upload");
+    cache_check(p->write(second,0,data,false,false)==2,"stage independent connection upload");
+    ta->failed_upload="/cache-a.bin";
+    bool failed=false;try{p->flush({});}catch(const RemoteFailure& e){failed=e.code()==RemoteError::offline;}
+    cache_check(failed,"aggregate flush reports upload failure");
+    cache_check(server->stat("/cache-a.bin").size==MiB,"failed upload preserves remote content");
+    server->read("/cache-a-second.bin",0,std::span(result).first(2),server->stat("/cache-a-second.bin").revision);
+    cache_check(!std::memcmp(result.data(),"AB",2),"other file in same connection flushed");
+    cache_check(server->stat("/cache-b.bin").size==2,"independent connection flushed");
+    ta->failed_upload.clear();
+    p->recover(first,false);
+    cache_check(server->stat("/cache-a.bin").size==2,"failed upload remains recoverable");
+    p->remove(first);p->remove(another);p->remove(second);p->remove(third);
     std::cout<<"PASS "<<remote_protocol_name(base.protocol)<<" independent cache policies, read and metadata caches, quotas and flushes\n";
 }
 }

@@ -6,6 +6,7 @@
 #include <algorithm>
 #include <array>
 #include <chrono>
+#include <exception>
 #include <fstream>
 #include <map>
 #include <mutex>
@@ -104,7 +105,7 @@ bool same_remote_version(const RemoteStat& a,const RemoteStat& b)noexcept{
 }
 }
 struct RemoteMount:std::enable_shared_from_this<RemoteMount>{
-    struct Listing{Clock::time_point expires;std::vector<Named> entries;};
+    struct Listing{Clock::time_point observed,expires;std::vector<Named> entries;};
     RemoteConnection config;
     std::shared_ptr<RemoteTransport> transport;
     fs::path cache;
@@ -181,11 +182,14 @@ struct RemoteMount:std::enable_shared_from_this<RemoteMount>{
     void invalidate(std::string_view path){
         listings.erase(remote_parent(path));listings.erase(std::string(path));
     }
-    std::vector<Named> listing(std::string_view path,bool refresh=false){
+    std::vector<Named> listing(std::string_view path,bool refresh=false,Clock::time_point* observed=nullptr){
         std::lock_guard lock(mutex);
         auto now=Clock::now();auto key=std::string(path);
         auto it=listings.find(key);
-        if(!refresh&&it!=listings.end()&&it->second.expires>now)return it->second.entries;
+        if(!refresh&&it!=listings.end()&&it->second.expires>now){
+            if(observed)*observed=it->second.observed;
+            return it->second.entries;
+        }
         auto rows=transport->list(path);
         std::set<std::string,std::less<>> seen;
         for(auto& row:rows){
@@ -195,21 +199,23 @@ struct RemoteMount:std::enable_shared_from_this<RemoteMount>{
         }
         for(auto& [full,s]:pending)if(remote_parent(full)==path&&!seen.contains(full))rows.push_back(s->meta);
         auto named=mapped_names(std::move(rows));
+        now=Clock::now();
+        if(observed)*observed=now;
         if(listings.size()>=256)listings.clear();
-        listings.insert_or_assign(std::move(key),Listing{now+std::chrono::seconds(config.metadata_seconds),named});
+        listings.insert_or_assign(std::move(key),Listing{now,now+std::chrono::seconds(config.metadata_seconds),named});
         return named;
     }
-    std::shared_ptr<RemoteFileState> state(std::string path,RemoteStat meta){
+    std::shared_ptr<RemoteFileState> state(std::string path,RemoteStat meta,Clock::time_point observed=Clock::now()){
         std::lock_guard lock(mutex);
         if(auto it=states.find(path);it!=states.end())if(auto s=it->second.lock()){
-            if(!s->dirty&&!s->deleted){
+            if(!s->dirty&&!s->deleted&&observed>s->checked){
                 if(!same_remote_version(s->meta,meta))++s->epoch;
-                s->meta=std::move(meta);s->checked=Clock::now();
+                s->meta=std::move(meta);s->checked=observed;
             }
             return s;
         }
         auto s=std::make_shared<RemoteFileState>();s->owner=shared_from_this();s->path=std::move(path);
-        s->meta=std::move(meta);s->index=hash(config.name+"\n"+s->path+"\n"+std::to_string(++sequence));s->checked=Clock::now();
+        s->meta=std::move(meta);s->index=hash(config.name+"\n"+s->path+"\n"+std::to_string(++sequence));s->checked=observed;
         if(states.size()>8192)std::erase_if(states,[](auto& x){return x.second.expired();});
         states[s->path]=s;return s;
     }
@@ -218,7 +224,7 @@ struct RemoteMount:std::enable_shared_from_this<RemoteMount>{
         if(s.dirty||s.path=="/"||Clock::now()-s.checked<std::chrono::seconds(config.metadata_seconds))return;
         auto info=transport->stat(s.path);
         if(info.directory!=s.meta.directory)fail(RemoteError::conflict,"Remote object type changed");
-        if(!same_remote_version(s.meta,info))++s.epoch;
+        if(!same_remote_version(s.meta,info)){++s.epoch;invalidate(s.path);}
         s.meta=std::move(info);s.checked=Clock::now();
     }
     void check_writable(RemoteFileState& s){
@@ -388,11 +394,12 @@ public:
         try{
             for(std::size_t i=1;i<components.size();++i){
                 if(!s->meta.directory)return {};
-                auto entries=m->listing(s->path);
+                Clock::time_point observed;
+                auto entries=m->listing(s->path,false,&observed);
                 auto match=std::find_if(entries.begin(),entries.end(),[&](auto& row){return equal(row.name,components[i]);});
                 if(match==entries.end())return {};
                 auto full=remote_join(s->path,match->info.name);
-                s=m->state(std::move(full),match->info);display=append(display,match->name);
+                s=m->state(std::move(full),match->info,observed);display=append(display,match->name);
                 if(i+1==components.size())return node_for(s,display,match->name);
             }
         }catch(const RemoteFailure& e){if(e.code()==RemoteError::missing)return {};throw;}
@@ -407,8 +414,10 @@ public:
         }
         auto m=owner(directory);std::lock_guard lock(m->mutex);auto& s=*directory->remote;m->refresh(s);
         if(!s.meta.directory)throw std::invalid_argument("Not a remote directory");
-        for(auto& entry:m->listing(s.path,true)){
-            auto child=m->state(remote_join(s.path,entry.info.name),entry.info);
+        Clock::time_point observed;
+        auto entries=m->listing(s.path,true,&observed);
+        for(auto& entry:entries){
+            auto child=m->state(remote_join(s.path,entry.info.name),entry.info,observed);
             result.push_back(node_for(std::move(child),append(directory->path,entry.name),entry.name));
         }
         return result;
@@ -493,11 +502,13 @@ public:
     void flush(const ProjectedNodePtr& node)override{
         if(node&&node->remote){auto m=owner(node);std::lock_guard lock(m->mutex);m->flush(*node->remote);return;}
         if(node)return;
+        std::exception_ptr error;
         for(auto& [name,m]:mounts_){
             (void)name;std::lock_guard lock(m->mutex);
             std::vector<std::shared_ptr<RemoteFileState>> pending;for(auto& [path,s]:m->pending){(void)path;pending.push_back(s);}
-            for(auto& s:pending)m->flush(*s);
+            for(auto& s:pending)try{m->flush(*s);}catch(...){if(!error)error=std::current_exception();}
         }
+        if(error)std::rethrow_exception(error);
     }
     bool set_times(const ProjectedNodePtr& node,std::optional<std::int64_t> accessed,std::optional<std::int64_t> modified)override{
         auto m=owner(node);std::lock_guard lock(m->mutex);auto& s=*node->remote;m->check_writable(s);
@@ -556,7 +567,7 @@ public:
         // Bypass the metadata cache: tokens are tied to the server revision.
         auto current=m->transport->stat(s.path);
         if(current.directory||current.size!=length||!versioned_etag(current.revision))return {};
-        if(!same_remote_version(s.meta,current))++s.epoch;
+        if(!same_remote_version(s.meta,current)){++s.epoch;m->invalidate(s.path);}
         s.meta=std::move(current);s.checked=Clock::now();
         return std::make_shared<RemoteOffloadSource>(node->remote);
     }
