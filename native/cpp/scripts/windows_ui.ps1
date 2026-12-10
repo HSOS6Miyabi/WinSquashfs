@@ -979,10 +979,12 @@ try{
   $w=Window $p 'FileList'
   foreach($name in @('link','pipe','target')){
     $entry=Wait-Until {foreach($item in (Items $w 'FileList')){if($item.Current.Name -like ($name+' *')){return $item}}} "archive entry $name"
-    if(!(Activate-TestWindow $p)){throw 'Cannot activate archive browser'}
-    $bounds=$entry.Current.BoundingRectangle
-    [WindowCapture]::RightClick([int](($bounds.Left+$bounds.Right)/2),[int](($bounds.Top+$bounds.Bottom)/2))
+    $selection=$entry.GetCurrentPattern([System.Windows.Automation.SelectionItemPattern]::Pattern)
+    $selection.Select()
+    $null=Wait-Until {$selection.Current.IsSelected} "selected archive entry $name"
+    Open-BrowserMenu $w
     $action=Find-BrowserMenuItem 'BrowserExtractSelected'
+    if(!$selection.Current.IsSelected){throw "Archive selection changed for $name"}
     if($action.Current.IsEnabled -ne ($name -eq 'target')){throw "Invalid extract availability for $name"}
     [System.Windows.Forms.SendKeys]::SendWait('{ESC}')
   }
