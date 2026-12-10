@@ -248,7 +248,7 @@ std::shared_ptr<const ArchiveTree::Directory> ArchiveTree::load(const NodePtr& d
         auto result=std::make_shared<Directory>();
         WindowsNameAllocator<WindowsNameLess> allocator(2);
         for(const auto& entry:reader_->list(directory->info.inode)) {
-            auto name=allocator.allocate(encode_windows_name(entry.name),[&](const auto& candidate){return result->names.contains(candidate);});
+            auto name=allocator.allocate(encode_windows_name(entry.name),[&](const auto& candidate){return !result->names.contains(candidate);});
             auto node=std::make_shared<Node>(Node{entry.name,std::move(name),entry.info,directory,owner_});
             result->names.emplace(node->windows_name,node);
             result->original_names.emplace(node->name,node);

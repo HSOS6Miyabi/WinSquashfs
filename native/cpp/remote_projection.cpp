@@ -72,8 +72,7 @@ std::vector<Named> mapped_names(std::vector<RemoteStat> entries){
         try{(void)remote_join("/",entry.name);}catch(const std::invalid_argument&){continue;}
         auto base=encode_windows_name(entry.name);
         if(base.empty()||base.size()>240)continue;
-        auto name=allocator.allocate(std::move(base),[&](const auto& candidate){return used.contains(candidate);});
-        used.insert(name);
+        auto name=allocator.allocate(std::move(base),[&](const auto& candidate){return used.insert(candidate).second;});
         out.push_back({std::move(name),std::move(entry)});
     }
     return out;

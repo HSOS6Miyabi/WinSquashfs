@@ -28,9 +28,9 @@ static void test_unique_names(){
         std::uint64_t lookups=0;
         auto allocate=[&](std::u16string base){
             auto name=allocator.allocate(std::move(base),[&](const auto& candidate){
-                ++lookups;return used.contains(candidate);
+                ++lookups;return used.insert(candidate).second;
             });
-            require(used.insert(name).second);return name;
+            return name;
         };
         const auto suffix=[](unsigned n){return u"~"+to_utf16(std::to_string(n));};
         require(allocate(u"Data")==u"Data");

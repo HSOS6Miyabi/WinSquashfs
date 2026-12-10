@@ -117,8 +117,7 @@ template<class T>std::vector<Named<T>> names(std::vector<T> items){
     result.reserve(items.size());
     for(auto& item:items){
         auto base=encode_windows_name(item.name.empty()?item.id:item.name);
-        auto name=allocator.allocate(std::move(base),[&](const auto& candidate){return used.contains(candidate);});
-        used.insert(name);
+        auto name=allocator.allocate(std::move(base),[&](const auto& candidate){return used.insert(candidate).second;});
         result.push_back({std::move(name),std::move(item)});
     }
     std::sort(result.begin(),result.end(),[](auto const& a,auto const& b){return WindowsNameLess{}(a.name,b.name);});

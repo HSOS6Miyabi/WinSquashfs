@@ -5,21 +5,22 @@
 #include <string>
 
 namespace archivefs {
-// Names are assigned monotonically within one directory enumeration.
+// The callback accepts an unused name and may reserve it. Names are assigned
+// monotonically within one directory enumeration.
 template<class Less>
 class WindowsNameAllocator {
 public:
     explicit WindowsNameAllocator(std::uint64_t first_suffix=1):first_suffix_(first_suffix){}
 
-    template<class Used>
-    std::u16string allocate(std::u16string base,Used&& used){
-        if(!used(base))return base;
+    template<class Available>
+    std::u16string allocate(std::u16string base,Available&& available){
+        if(available(base))return base;
         auto& next=next_suffix_.try_emplace(base,first_suffix_).first->second;
         for(;;){
             auto candidate=base+u"~";
             const auto digits=std::to_string(next++);
             candidate.append(digits.begin(),digits.end());
-            if(!used(candidate))return candidate;
+            if(available(candidate))return candidate;
         }
     }
 private:
