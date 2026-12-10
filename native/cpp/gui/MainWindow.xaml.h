@@ -14,7 +14,7 @@ private:
     bool remote_confirmation_open_=false;
     std::function<bool()> remote_dirty_;
     std::function<void()> pack_sources_changed_,browser_resize_;
-    std::uint64_t preview_revision_=0;
+    std::uint64_t page_revision_=0,preview_revision_=0;
     std::stop_source preview_stop_,device_stop_;
     std::stop_source stop_;
     std::function<void()> cancel_password_dialog_;

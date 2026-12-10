@@ -40,10 +40,12 @@ public:
     void read_exact(InodeId id, std::uint64_t offset, std::span<std::byte> output) const override {
         require(id == 2 && offset <= size_ && output.size() <= size_ - offset);
         ++reads;
+        read_bytes.fetch_add(output.size(),std::memory_order_relaxed);
         for (auto& byte : output) byte = value(offset++);
     }
     void validate_source() const override { if (!valid) throw std::runtime_error("invalid source"); }
     mutable std::atomic<unsigned> reads{0};
+    mutable std::atomic<std::uint64_t> read_bytes{0};
     std::atomic<bool> valid{true};
 private:
     const std::uint64_t size_;
@@ -177,6 +179,24 @@ int main() {
     ArchiveReader uncached(backend, 0, 256);
     require(uncached.read_at(2, 255, result) == result.size());
     require(uncached.cache_statistics().entries == 0 && backend->reads == 34);
+    // A budget smaller than a full page must not amplify small reads.
+    auto limited_backend=std::make_shared<TestBackend>();
+    ArchiveReader limited(limited_backend,128,256);
+    for(unsigned i=0;i<2;++i){
+        require(limited.read_at(2,255,result)==result.size());
+        for(std::size_t j=0;j<result.size();++j)require(result[j]==value(255+j));
+    }
+    require(limited_backend->reads==2&&limited_backend->read_bytes==2*result.size());
+    require(limited.cache_statistics().entries==0);
+    // A short file still fits in the same budget and benefits from caching.
+    auto short_backend=std::make_shared<TestBackend>(64);
+    ArchiveReader short_file(short_backend,128,256);
+    for(unsigned i=0;i<2;++i){
+        require(short_file.read_at(2,5,result)==result.size());
+        for(std::size_t j=0;j<result.size();++j)require(result[j]==value(5+j));
+    }
+    require(short_backend->reads==1&&short_backend->read_bytes==64);
+    require(short_file.cache_statistics().entries==1);
     backend->valid = false;
     require_failure([&] { reader.read_at(2, 0, result); });
     // A large sequential read must not repeatedly decompress small cache pages.
