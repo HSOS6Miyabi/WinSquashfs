@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
 #include "remote_projection.hpp"
+#include "windows_name_allocator.hpp"
 #include "remote_recovery.hpp"
 #include "decoder_backend.hpp"
 #include "archive_file_source.hpp"
@@ -66,12 +67,13 @@ struct Named{std::u16string name;RemoteStat info;};
 std::vector<Named> mapped_names(std::vector<RemoteStat> entries){
     std::sort(entries.begin(),entries.end(),[](auto& a,auto& b){return a.name<b.name;});
     std::set<std::u16string,WindowsNameLess> used;std::vector<Named> out;
+    WindowsNameAllocator<WindowsNameLess> allocator;
     for(auto& entry:entries){
         try{(void)remote_join("/",entry.name);}catch(const std::invalid_argument&){continue;}
         auto base=encode_windows_name(entry.name);
         if(base.empty()||base.size()>240)continue;
-        auto name=base;unsigned n=1;
-        while(!used.insert(name).second)name=base+u"~"+to_utf16(std::to_string(n++));
+        auto name=allocator.allocate(std::move(base),[&](const auto& candidate){return used.contains(candidate);});
+        used.insert(name);
         out.push_back({std::move(name),std::move(entry)});
     }
     return out;

@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
 #include "archive_tree.hpp"
+#include "windows_name_allocator.hpp"
 #include <array>
 #include <bit>
 #include <chrono>
@@ -245,10 +246,9 @@ std::shared_ptr<const ArchiveTree::Directory> ArchiveTree::load(const NodePtr& d
     if(!producer)return future.get();
     try {
         auto result=std::make_shared<Directory>();
+        WindowsNameAllocator<WindowsNameLess> allocator(2);
         for(const auto& entry:reader_->list(directory->info.inode)) {
-            auto base=encode_windows_name(entry.name), name=base;
-            for(std::uint64_t n=2;result->names.contains(name);++n)
-                name=base+u"~"+to_utf16(std::to_string(n));
+            auto name=allocator.allocate(encode_windows_name(entry.name),[&](const auto& candidate){return result->names.contains(candidate);});
             auto node=std::make_shared<Node>(Node{entry.name,std::move(name),entry.info,directory,owner_});
             result->names.emplace(node->windows_name,node);
             result->original_names.emplace(node->name,node);
