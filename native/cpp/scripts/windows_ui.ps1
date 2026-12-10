@@ -1175,7 +1175,10 @@ try{
     Save-WindowScreenshot $p 'alias-save-error'
     throw "Directory alias save failed: $((Control $w 'StatusText' $false).Current.Name)"
   }
-  $editor.GetCurrentPattern([System.Windows.Automation.ExpandCollapsePattern]::Pattern).Collapse()
+  $null=Control $w 'ApplyUnc'
+  $editor=Control $w 'ExtraShareEditor'
+  $expandPattern=$editor.GetCurrentPattern([System.Windows.Automation.ExpandCollapsePattern]::Pattern)
+  if($expandPattern.Current.ExpandCollapseState -eq [System.Windows.Automation.ExpandCollapseState]::Expanded){$expandPattern.Collapse()}
   $null=Control $w 'PageScroll'
   if($scroll.Current.VerticallyScrollable){$scroll.SetScrollPercent(-1,0)}
   Invoke-Control $w 'StartUnc'
@@ -1184,6 +1187,22 @@ try{
   if([IO.File]::ReadAllText($unc+'\extra.txt') -ne 'second selected file'){throw 'Wrong UNC file data'}
   $extraUnc='\\afr$\ui-extra\'+[IO.Path]::GetFileName($image)+'\extra.txt'
   if([IO.File]::ReadAllText($extraUnc) -ne 'second selected file'){throw 'Wrong additional alias data'}
+  $alias+='-updated'
+  Set-Value $w 'UncAlias' $alias
+  Invoke-Control $w 'ApplyUnc'
+  $unc='\\afr$\'+$alias+'\'+[IO.Path]::GetFileName($image)
+  $observed=@{Cancel=$false}
+  $null=Wait-Until {
+    $path=Find-Id $w 'UncImagePath'
+    $apply=Find-Id $w 'ApplyUnc'
+    $cancel=Find-Id $w 'OperationCancel'
+    if($cancel -and $cancel.Current.IsEnabled -and !$cancel.Current.IsOffscreen){$observed.Cancel=$true}
+    if(!$apply -or !$apply.Current.IsEnabled -or !$path){return $false}
+    $value=$path.GetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern).Current.Value
+    return ($value -eq $unc -and [IO.File]::Exists($unc+'\extra.txt'))
+  } 'running UNC service applies new alias and refreshes displayed archive path'
+  if($observed.Cancel){throw 'Settings application exposes a cancel action'}
+  if([IO.File]::ReadAllText($unc+'\extra.txt') -ne 'second selected file'){throw 'Wrong UNC file data after applying alias'}
   Save-WindowScreenshot $p 'unc-dark'
   foreach($id in @('UncImagePath','OpenUnc','CopyUnc','ApplyUnc','StartUnc','StopUnc')){
     if((Control $w $id $false).Current.IsOffscreen){throw "UNC action is offscreen: $id"}
